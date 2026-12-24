@@ -56,6 +56,11 @@
             <artifactId>agentscope-extensions-model-dashscope</artifactId>
         </dependency>
 
+        <dependency>
+            <groupId>io.agentscope</groupId>
+            <artifactId>agentscope-extensions-model-openai</artifactId>
+        </dependency>
+
         <!-- BYO aistio: /agentscope/* contract + HTTP self-register into Operate -->
         <dependency>
             <groupId>io.agentscope</groupId>

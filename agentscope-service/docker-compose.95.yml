@@ -1,0 +1,13 @@
+# 95 host override: keep Python AgentScope on 9082 untouched.
+# Java Service gateway stays on 18080.
+services:
+  control:
+    build:
+      context: ..
+      dockerfile: agentscope-service/docker/Dockerfile.control.95
+
+  data:
+    environment:
+      SPRING_PROFILES_ACTIVE: jdbc,fork
+      FORK_OPENAI_BASE_URL: https://dcsapi.dcs.cloud/api/aigress/unified/v1
+      FORK_OPENAI_MODEL_NAME: deepseek-v4-flash

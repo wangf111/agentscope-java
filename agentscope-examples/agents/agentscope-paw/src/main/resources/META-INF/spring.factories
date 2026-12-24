@@ -1,0 +1,2 @@
+org.springframework.context.ApplicationContextInitializer=\
+io.agentscope.claw2.web.config.ForkOpenAiModelInitializer

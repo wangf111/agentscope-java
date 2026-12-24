@@ -1,0 +1,8 @@
+# Fork profile: OpenAI-compatible model for local secondary development.
+# Activate with --spring.profiles.active=fork
+fork:
+  openai:
+    api-key: ${DASHSCOPE_API_KEY:}
+    base-url: ${CLAW_OPENAI_BASE_URL:}
+    model-name: ${CLAW_OPENAI_MODEL_NAME:}
+    stream: true

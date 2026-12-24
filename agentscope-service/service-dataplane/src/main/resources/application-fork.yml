@@ -1,0 +1,8 @@
+# Fork profile: OpenAI-compatible model for local secondary development.
+# Activate together with jdbc, e.g. SPRING_PROFILES_ACTIVE=jdbc,fork
+fork:
+  openai:
+    api-key: ${DASHSCOPE_API_KEY:}
+    base-url: ${FORK_OPENAI_BASE_URL:${CLAW_OPENAI_BASE_URL:}}
+    model-name: ${FORK_OPENAI_MODEL_NAME:${CLAW_OPENAI_MODEL_NAME:}}
+    stream: true

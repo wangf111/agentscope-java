@@ -1,0 +1,12 @@
+# Local override: host 5432 is already used by a native PostgreSQL process.
+# Internal compose networking still uses db:5432.
+services:
+  db:
+    ports:
+      - "5433:5432"
+
+  data:
+    environment:
+      SPRING_PROFILES_ACTIVE: jdbc,fork
+      FORK_OPENAI_BASE_URL: https://dcsapi.dcs.cloud/api/aigress/unified/v1
+      FORK_OPENAI_MODEL_NAME: deepseek-v4-flash

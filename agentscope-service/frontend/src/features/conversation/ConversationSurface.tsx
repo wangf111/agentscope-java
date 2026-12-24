@@ -23,7 +23,7 @@ import { Activity, Brain, Clock, Wrench, Bot, ChevronDown, ChevronRight, CircleA
 import { type ReactNode, useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { presentEvent, durationLabel, record } from './eventPresentation';
-import ReactMarkdown from 'react-markdown';
+import ForkMarkdown from '@/components/ForkMarkdown';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { cn } from '@/lib/utils';
@@ -117,7 +117,7 @@ function ToolBlock({ block }: { block: ConversationContentBlock }) {
 function ProcessBlock({ block }: { block: ConversationContentBlock }) {
   const thinking = block.kind === 'thinking';
   if (!thinking) return <div className="flex items-center gap-2 py-1 text-xs text-muted-foreground"><Clock className="h-3.5 w-3.5" /><span>{block.toolState === 'running' ? 'Requesting model…' : block.toolState === 'unavailable' ? 'Model request · end not recorded' : 'Model request finished'}</span>{block.durationMs != null && <span>· {durationLabel(block.durationMs)}</span>}</div>;
-  return <details className="rounded-lg border border-violet-200 bg-violet-50/40 text-sm"><summary className="flex cursor-pointer list-none items-center gap-2 px-3 py-2.5 text-violet-700"><Brain className="h-4 w-4" /><span className="font-medium">Thinking</span><ChevronDown className="ml-auto h-3.5 w-3.5" /></summary><div className="md-text max-h-80 overflow-auto border-t border-violet-100 px-4 py-3 leading-6 text-slate-600"><ReactMarkdown>{block.text || 'No thinking text was recorded.'}</ReactMarkdown></div></details>;
+  return <details className="rounded-lg border border-violet-200 bg-violet-50/40 text-sm"><summary className="flex cursor-pointer list-none items-center gap-2 px-3 py-2.5 text-violet-700"><Brain className="h-4 w-4" /><span className="font-medium">Thinking</span><ChevronDown className="ml-auto h-3.5 w-3.5" /></summary><div className="md-text max-h-80 overflow-auto border-t border-violet-100 px-4 py-3 leading-6 text-slate-600"><ForkMarkdown>{block.text || 'No thinking text was recorded.'}</ForkMarkdown></div></details>;
 }
 
 function MessageRow({ message }: { message: ConversationMessage }) {
@@ -144,7 +144,7 @@ function MessageRow({ message }: { message: ConversationMessage }) {
             if (block.kind === 'thinking' || block.kind === 'model') return <ProcessBlock key={block.id} block={block} />;
             if (block.kind === 'tool') return <ToolBlock key={block.id} block={block} />;
             if (block.kind === 'data') return <pre key={block.id} className="overflow-auto whitespace-pre-wrap rounded-lg bg-slate-950 p-3 font-mono text-xs text-slate-100">{pretty(block.data)}</pre>;
-            if (message.role === 'assistant') return <div key={block.id} className="md-text leading-7"><ReactMarkdown>{block.text || ''}</ReactMarkdown></div>;
+            if (message.role === 'assistant') return <div key={block.id} className="md-text leading-7"><ForkMarkdown>{block.text || ''}</ForkMarkdown></div>;
             return <div key={block.id} className="whitespace-pre-wrap leading-6">{block.text || '—'}</div>;
           })}
         </div>
