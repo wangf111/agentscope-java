@@ -774,6 +774,7 @@ export default function ChatPanel({
       </div>
       <ConversationSurface
         className="min-h-0 flex-1 rounded-none border-x-0 border-b-0 shadow-none"
+        sessionId={sessionId}
         messages={messages.map((message) => ({
           id: message.id,
           role: message.role,

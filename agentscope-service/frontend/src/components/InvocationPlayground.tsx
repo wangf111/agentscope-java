@@ -296,6 +296,7 @@ export function InvocationPlayground({
 		</div>}
         <ConversationSurface
           className="min-h-[36rem] max-h-[72vh]"
+          sessionId={sessionId || undefined}
           messages={displayedMessages}
           events={displayedEvents}
           source={sessionRef ? 'event stream' : 'API test'}

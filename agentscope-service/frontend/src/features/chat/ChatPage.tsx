@@ -166,6 +166,7 @@ function ChatWorkspace({ chat, onChanged, initialDraft = '' }: { chat: Chat; onC
     </div>
     <ConversationSurface
       className="min-h-[42rem] max-h-[calc(100vh-15rem)]"
+      sessionId={chat.runtimeSessionId}
       messages={[...messages, ...optimistic]}
       events={events}
       source="personal chat"

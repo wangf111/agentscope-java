@@ -333,6 +333,7 @@ export default function OperateSessionDetailPage() {
 
       <ConversationSurface
         className="min-h-[42rem] max-h-[78vh]"
+        sessionId={s?.sessionId || sessionId}
         messages={runtimeEventsToMessages(eventTimeline.events)}
         events={runtimeEventsToConversation(eventTimeline.events)}
         source="event stream"

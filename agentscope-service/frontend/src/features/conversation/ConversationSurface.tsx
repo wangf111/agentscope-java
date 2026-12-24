@@ -27,6 +27,7 @@ import ForkMarkdown from '@/components/ForkMarkdown';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { cn } from '@/lib/utils';
+import { ForkMcpAppHost, ForkMcpAppSessionContext } from './ForkMcpAppHost';
 import type {
   ConversationContentBlock,
   ConversationEvent,
@@ -60,6 +61,7 @@ export interface ConversationSurfaceProps {
   loadingEarlierEvents?: boolean;
   hasEarlierEvents?: boolean;
   defaultView?: 'conversation' | 'events';
+  sessionId?: string;
 }
 
 function pretty(value: unknown): string {
@@ -95,6 +97,9 @@ function ToolBlock({ block }: { block: ConversationContentBlock }) {
         <Badge tone={failed ? 'danger' : block.result !== undefined ? 'success' : 'default'}>{failed ? block.toolState : block.result !== undefined ? 'Completed' : block.toolState === 'unavailable' ? 'Result not recorded' : 'Awaiting result'}</Badge>
         {block.durationMs != null && <span className="ml-auto text-xs text-muted-foreground">{durationLabel(block.durationMs)}</span>}
       </button>
+      {block.toolName && block.result !== undefined && !failed && (
+        <ForkMcpAppHost toolName={block.toolName} toolInput={block.text || block.data} toolOutput={block.result} />
+      )}
       {open && (
         <div className="grid gap-3 border-t border-border p-3">
           {(block.text || block.data != null) && (
@@ -210,6 +215,7 @@ export function ConversationSurface({
   loadingEarlierEvents,
   hasEarlierEvents,
   defaultView = 'conversation',
+  sessionId,
 }: ConversationSurfaceProps) {
   const [view, setView] = useState(defaultView);
   const [filter, setFilter] = useState('all');
@@ -227,6 +233,7 @@ export function ConversationSurface({
   }, [messages, accessory, view]);
 
   return (
+    <ForkMcpAppSessionContext.Provider value={sessionId}>
     <section className={cn('flex min-h-[32rem] flex-col overflow-hidden rounded-2xl border border-border bg-background shadow-sm', className)}>
       <header className="flex flex-wrap items-center gap-3 border-b border-border px-4 py-3">
         <div className="flex rounded-lg bg-muted p-1">
@@ -289,5 +296,6 @@ export function ConversationSurface({
         </form>
       )}
     </section>
+    </ForkMcpAppSessionContext.Provider>
   );
 }

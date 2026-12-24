@@ -38,8 +38,8 @@ spring:
               uri: ${builder.data-plane-url}
               order: 0
               predicates:
-                # user.message + event log + SSE stream + hands-stats
-                - Path=/api/sessions/*/events/**,/api/sessions/*/hands-stats
+                # user.message + event log + SSE stream + hands-stats + MCP Apps
+                - Path=/api/sessions/*/events/**,/api/sessions/*/hands-stats,/api/sessions/*/mcp-apps/**
             - id: data-environment-work
               uri: ${builder.data-plane-url}
               order: 0

@@ -74,6 +74,23 @@ class GatewayRouteTableTest {
     }
 
     @Test
+    void mcpAppSessionApisUseDataPlaneRoute() {
+        StepVerifier.create(
+                        routeLocator
+                                .getRoutes()
+                                .filter(route -> "data-session-turn".equals(route.getId()))
+                                .flatMap(
+                                        route ->
+                                                route.getPredicate()
+                                                        .apply(
+                                                                MockServerWebExchange.from(
+                                                                        MockServerHttpRequest.get(
+                                                                                "/api/sessions/s1/mcp-apps/resolve")))))
+                .expectNext(true)
+                .verifyComplete();
+    }
+
+    @Test
     void automationWebhookUsesControlApiRoute() {
         StepVerifier.create(
                         routeLocator
