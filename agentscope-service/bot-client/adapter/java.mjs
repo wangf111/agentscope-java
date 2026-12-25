@@ -233,4 +233,16 @@ export async function adminCreateUser(token, username, password) {
   });
 }
 
+export async function adminListUsers(token) {
+  return javaFetch("/api/admin/users", { token });
+}
+
+export async function adminResetPassword(token, userId, password) {
+  return javaFetch(`/api/admin/users/${encodeURIComponent(userId)}/password`, {
+    method: "PATCH",
+    token,
+    body: { newPassword: password },
+  });
+}
+
 export { TENANT, NAMESPACE };

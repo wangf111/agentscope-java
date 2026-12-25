@@ -46,6 +46,11 @@ export const api = {
       method: "POST",
       body: JSON.stringify({ username, password }),
     }),
+  completeSso: (ticket: string) =>
+    request<any>("/bot-plaza/auth/sso/complete", {
+      method: "POST",
+      body: JSON.stringify({ ticket }),
+    }),
   register: (username: string, password: string, display_name: string) =>
     request<any>("/bot-plaza/auth/register", {
       method: "POST",

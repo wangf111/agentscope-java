@@ -13,7 +13,7 @@ npm run adapter
 npm run dev
 ```
 
-浏览器打开 `http://localhost:52774`，使用 Java 账号登录。本地默认是 `admin` / `admin`。
+浏览器打开 `http://localhost:52774`，使用 Java 账号登录。本地默认是 `admin` / `admin`。登录按钮下方的 BGI 图标走公司统一登录（UMS / IAM）。
 
 适配层默认监听 `52775`，Java 网关默认 `http://localhost:28080`。本地打断生成需要数据面端口，`docker-compose.local.yml` 已把数据面映射到 `18082`。可用环境变量覆盖：
 
@@ -24,4 +24,8 @@ npm run dev
 - `JAVA_NAMESPACE`
 - `BOT_ADAPTER_PORT`
 - `BUILDER_INTERNAL_TOKEN`
-- `JAVA_ADMIN_USERNAME` / `JAVA_ADMIN_PASSWORD`（注册新账号时用来调用管理接口）
+- `JAVA_ADMIN_USERNAME` / `JAVA_ADMIN_PASSWORD`（注册新账号、统一登录自动建号时用来调用管理接口）
+- `BOT_PUBLIC_BASE`（默认 `http://localhost:52774`）
+- `OAUTH2_UMS_CLIENT_ID` / `OAUTH2_UMS_CLIENT_SECRET`
+- `OAUTH2_UMS_AUTHORIZATION_URI` / `OAUTH2_UMS_TOKEN_URI` / `OAUTH2_UMS_USER_INFO_URI`
+- `OAUTH2_UMS_REDIRECT_URI`（默认 `{BOT_PUBLIC_BASE}/bot-plaza/auth/sso/callback`）

@@ -1,5 +1,7 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { api, clearToken, getToken, setToken } from "./api";
+import bgiSsoLogo from "./assets/bgi-sso-logo.png";
+import { claimSsoTicket, sharedSsoBoot } from "./ssoBoot";
 import { ForkMcpAppHost, toolBlocks } from "./ForkMcpAppHost";
 import { groupFaces } from "./groupAvatar";
 import { GroupAvatar, Sidebar, type View } from "./Sidebar";
@@ -105,12 +107,31 @@ export default function App() {
   }
 
   useEffect(() => {
-    if (!getToken()) {
-      setReady(true);
-      return;
+    const params = new URLSearchParams(window.location.search);
+    const ticket = params.get("sso_ticket") || "";
+    const ssoError = params.get("sso_error") || "";
+    if (ticket || ssoError) {
+      window.history.replaceState(null, "", window.location.pathname);
     }
-    refresh(true)
-      .catch(() => clearToken())
+    const boot = async () => {
+      if (ticket && claimSsoTicket(ticket)) {
+        const user = await api.completeSso(ticket);
+        setToken(user.token);
+      }
+      if (!getToken()) {
+        if (ssoError) setError(ssoError);
+        return;
+      }
+      setError("");
+      await refresh(true);
+    };
+    sharedSsoBoot(boot)
+      .catch((err) => {
+        if (getToken()) return;
+        clearToken();
+        setUser(null);
+        setError(err instanceof Error ? err.message : "登录失败");
+      })
       .finally(() => setReady(true));
   }, []);
 
@@ -124,6 +145,7 @@ export default function App() {
   if (!user) {
     return (
       <Login
+        initialError={error}
         onDone={async () => {
           setNavOpen(false);
           setDetailOpen(false);
@@ -260,12 +282,12 @@ function CredentialSetup({ onSaved }: { onSaved: () => void }) {
   );
 }
 
-function Login({ onDone }: { onDone: () => Promise<void> }) {
+function Login({ onDone, initialError = "" }: { onDone: () => Promise<void>; initialError?: string }) {
   const [username, setUsername] = useState("admin");
   const [password, setPassword] = useState("admin");
   const [displayName, setDisplayName] = useState("");
   const [registering, setRegistering] = useState(false);
-  const [error, setError] = useState("");
+  const [error, setError] = useState(initialError);
 
   async function submit(event: FormEvent) {
     event.preventDefault();
@@ -293,6 +315,21 @@ function Login({ onDone }: { onDone: () => Promise<void> }) {
         <input type="password" value={password} onChange={(e) => setPassword(e.target.value)} placeholder="密码" />
         {error ? <div className="error">{error}</div> : null}
         <button type="submit">{registering ? "注册并进入" : "登录"}</button>
+        {!registering ? (
+          <div className="sso-entry">
+            <button
+              type="button"
+              className="sso-entry__btn"
+              title="统一登录"
+              aria-label="统一登录"
+              onClick={() => {
+                window.location.href = "/bot-plaza/auth/sso/start";
+              }}
+            >
+              <img src={bgiSsoLogo} alt="" className="sso-entry__logo" />
+            </button>
+          </div>
+        ) : null}
         <button
           type="button"
           className="ghost"

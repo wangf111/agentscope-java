@@ -62,6 +62,33 @@ img { display: block; }
   background: transparent;
   color: var(--muted);
 }
+.sso-entry {
+  display: flex;
+  justify-content: center;
+  margin-top: 20px;
+}
+.login-card .sso-entry__btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: auto;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  cursor: pointer;
+}
+.sso-entry__logo {
+  width: 32px;
+  height: 32px;
+  border-radius: 50%;
+  box-shadow: 0 2px 8px rgb(15 23 42 / 12%);
+  transition: transform 0.15s ease, box-shadow 0.15s ease;
+}
+.sso-entry__btn:hover .sso-entry__logo {
+  transform: translateY(-1px) scale(1.06);
+  box-shadow: 0 4px 12px rgb(14 165 233 / 35%);
+}
 
 .app {
   height: 100%;

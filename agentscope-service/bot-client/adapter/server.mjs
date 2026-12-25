@@ -13,6 +13,8 @@ import {
 import {
   abortSession,
   adminCreateUser,
+  adminListUsers,
+  adminResetPassword,
   archiveAgent,
   createAgent,
   createAutomation,
@@ -47,6 +49,14 @@ import {
   workspaceRoot,
 } from "./workspace.mjs";
 import { isScopedChatTitle, privateChatTitle, scopedChatTitle } from "./sessions.mjs";
+import {
+  buildAuthorizeUrl,
+  createSsoSession,
+  exchangeUmsCode,
+  fetchUmsProfile,
+  loadUmsConfig,
+} from "./sso.mjs";
+import { randomUUID } from "node:crypto";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(__dirname, "..");
@@ -57,6 +67,7 @@ const ADMIN_PASSWORD = process.env.JAVA_ADMIN_PASSWORD || "admin";
 
 const store = new PlazaStore(path.join(DATA_DIR, "plaza.json"));
 const tokens = new Map();
+const ssoSession = createSsoSession();
 
 function plazaRoles(javaRoles = []) {
   const roles = new Set(javaRoles);
@@ -67,6 +78,11 @@ function plazaRoles(javaRoles = []) {
     roles.add("owner");
   }
   return [...roles];
+}
+
+function redirect(res, location) {
+  res.writeHead(302, { Location: location, "Cache-Control": "no-store" });
+  res.end();
 }
 
 function json(res, status, body) {
@@ -139,10 +155,11 @@ async function currentUser(req) {
     session = { token, userId: me.userId, username: me.username, roles: me.roles || [] };
     tokens.set(token, session);
   }
+  const existing = store.state.users[session.userId];
   const user = store.upsertUser({
     id: session.userId,
     username: session.username,
-    display_name: session.username,
+    display_name: existing?.display_name || session.username,
     roles: plazaRoles(session.roles),
   });
   return { ...user, token };
@@ -366,6 +383,34 @@ function mapSchedule(item) {
   };
 }
 
+async function loginSsoUser(profile) {
+  const username = String(profile.username || "").trim();
+  if (!username) {
+    const error = new Error("IAM 未返回用户名");
+    error.status = 401;
+    throw error;
+  }
+  const stored = store.ssoPassword(username);
+  if (stored) {
+    try {
+      return await loginJava(username, stored);
+    } catch {
+      // Password may have been reset; recreate the local mapping below.
+    }
+  }
+  const admin = await loginJava(ADMIN_USER, ADMIN_PASSWORD);
+  const users = await adminListUsers(admin.token);
+  const existing = (Array.isArray(users) ? users : users.items || []).find((item) => item.username === username);
+  const password = stored || `Sso-${randomUUID()}`;
+  if (!existing) {
+    await adminCreateUser(admin.token, username, password);
+  } else {
+    await adminResetPassword(admin.token, existing.userId, password);
+  }
+  store.setSsoPassword(username, password);
+  return loginJava(username, password);
+}
+
 async function handle(req, res) {
   const url = new URL(req.url, `http://${req.headers.host}`);
   const { pathname } = url;
@@ -396,6 +441,74 @@ async function handle(req, res) {
     } catch (error) {
       fail(res, error.status || 401, "用户名或密码错误");
     }
+    return;
+  }
+
+  if (method === "GET" && pathname === "/bot-plaza/auth/sso/start") {
+    const config = loadUmsConfig();
+    if (!config.clientId || !config.clientSecret) {
+      fail(res, 500, "未配置公司统一登录");
+      return;
+    }
+    const state = ssoSession.issueState();
+    redirect(
+      res,
+      buildAuthorizeUrl({
+        authorizationUri: config.authorizationUri,
+        clientId: config.clientId,
+        redirectUri: config.redirectUri,
+        state,
+      }),
+    );
+    return;
+  }
+
+  if (method === "GET" && pathname === "/bot-plaza/auth/sso/callback") {
+    const config = loadUmsConfig();
+    const home = `${config.publicBase}/`;
+    try {
+      const code = url.searchParams.get("code") || "";
+      const state = url.searchParams.get("state") || "";
+      if (!code || !ssoSession.takeState(state)) {
+        throw new Error("统一登录状态无效，请重试");
+      }
+      const token = await exchangeUmsCode(config, code);
+      const profile = await fetchUmsProfile(config, token.accessToken);
+      const login = await loginSsoUser(profile);
+      const ticket = ssoSession.issueTicket({
+        token: login.token,
+        userId: login.userId,
+        username: login.username,
+        displayName: profile.displayName,
+        roles: login.roles || [],
+      });
+      redirect(res, `${home}?sso_ticket=${encodeURIComponent(ticket)}`);
+    } catch (error) {
+      redirect(res, `${home}?sso_error=${encodeURIComponent(error.message || "统一登录失败")}`);
+    }
+    return;
+  }
+
+  if (method === "POST" && pathname === "/bot-plaza/auth/sso/complete") {
+    const body = await readJson(req);
+    const payload = ssoSession.takeTicket(body.ticket);
+    if (!payload?.token) {
+      fail(res, 401, "统一登录已失效，请重试");
+      return;
+    }
+    tokens.set(payload.token, {
+      token: payload.token,
+      userId: payload.userId,
+      username: payload.username,
+      roles: payload.roles || [],
+    });
+    const user = store.upsertUser({
+      id: payload.userId,
+      username: payload.username,
+      display_name: payload.displayName || payload.username,
+      roles: plazaRoles(payload.roles || []),
+    });
+    json(res, 200, { ...user, token: payload.token });
     return;
   }
 

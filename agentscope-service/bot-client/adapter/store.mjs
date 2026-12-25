@@ -47,6 +47,7 @@ function emptyState() {
     handoffs: [],
     sessions: {},
     schedules: {},
+    ssoAccounts: {},
   };
 }
 
@@ -59,6 +60,7 @@ export class PlazaStore {
       this.state = { ...emptyState(), ...JSON.parse(fs.readFileSync(filePath, "utf8")) };
     }
     if (!this.state.templates?.length) this.state.templates = emptyState().templates;
+    if (!this.state.ssoAccounts) this.state.ssoAccounts = {};
     this.save();
   }
 
@@ -87,6 +89,16 @@ export class PlazaStore {
     this.state.users[user.id] = { ...current, ...user };
     this.save();
     return this.state.users[user.id];
+  }
+
+  ssoPassword(username) {
+    return this.state.ssoAccounts?.[username] || "";
+  }
+
+  setSsoPassword(username, password) {
+    this.state.ssoAccounts = this.state.ssoAccounts || {};
+    this.state.ssoAccounts[username] = password;
+    this.save();
   }
 
   setPrimary(userId, agentId) {
