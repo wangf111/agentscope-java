@@ -557,7 +557,7 @@ export function Sidebar({
         </div>
       ) : null}
       {searching ? (
-        <div className="sheet-mask" onClick={() => setSearching(false)}>
+        <div className="sheet-mask" onClick={() => { setSearching(false); setQuery(""); }}>
           <div className="sheet search-sheet" onClick={(event) => event.stopPropagation()}>
             <input
               className="field"
@@ -575,6 +575,7 @@ export function Sidebar({
                     className="search-item"
                     onClick={() => {
                       setSearching(false);
+                      setQuery("");
                       onOpen({ kind: "bot", agentId: bot.agent_id });
                     }}
                   >
