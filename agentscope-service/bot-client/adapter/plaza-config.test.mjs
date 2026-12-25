@@ -306,3 +306,49 @@ it("buildConnectorBindingPayload strips blank/mask secrets and sanitizeConnector
   assert.equal(sanitized.secrets.token, SECRET_MASK);
   assert.equal(sanitized.secrets.optional, "");
 });
+
+it("buildDingtalkCreateProperties defaults and forwards progressFeedback fields", () => {
+  const def = buildDingtalkCreateProperties({
+    properties: { appKey: "ak-1", appSecret: "as-1" },
+  });
+  assert.equal(def.progressFeedback, "receipt");
+  assert.equal(def.showThinkingSummary, true);
+  assert.equal(def.thinkingSummaryMaxChars, 600);
+  assert.equal(def.aiCardContentKey, "content");
+
+  const card = buildDingtalkCreateProperties({
+    properties: {
+      appKey: "ak-2",
+      appSecret: "as-2",
+      progressFeedback: "card",
+      showThinkingSummary: false,
+      thinkingSummaryMaxChars: 800,
+      aiCardTemplateId: "tpl-1.schema",
+      aiCardContentKey: "md",
+    },
+  });
+  assert.equal(card.progressFeedback, "card");
+  assert.equal(card.showThinkingSummary, false);
+  assert.equal(card.thinkingSummaryMaxChars, 800);
+  assert.equal(card.aiCardTemplateId, "tpl-1.schema");
+  assert.equal(card.aiCardContentKey, "md");
+});
+
+it("buildDingtalkUpdateProperties forwards progress config without requiring credentials", () => {
+  const patch = buildDingtalkUpdateProperties({
+    properties: {
+      progressFeedback: "card",
+      showThinkingSummary: true,
+      thinkingSummaryMaxChars: 450,
+      aiCardTemplateId: "tpl-2.schema",
+      aiCardContentKey: "content",
+    },
+  });
+  assert.deepEqual(patch, {
+    progressFeedback: "card",
+    showThinkingSummary: true,
+    thinkingSummaryMaxChars: 450,
+    aiCardTemplateId: "tpl-2.schema",
+    aiCardContentKey: "content",
+  });
+});

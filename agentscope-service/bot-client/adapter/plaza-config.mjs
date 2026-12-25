@@ -225,6 +225,41 @@ function extractAllowUnboundDm(body) {
 /** Create must store the submitted credentials. Do not substitute placeholders.
  * When robotCode is omitted or blank, default it to appKey.
  */
+
+function extractProgressConfig(body) {
+  const props = body?.properties && typeof body.properties === "object" ? body.properties : {};
+  const out = {};
+  const rawMode = props.progressFeedback ?? props.progress_feedback ?? body?.progressFeedback ?? body?.progress_feedback;
+  if (typeof rawMode === "string" && rawMode.trim()) {
+    const mode = rawMode.trim().toLowerCase();
+    if (["off", "receipt", "card"].includes(mode)) {
+      out.progressFeedback = mode;
+    }
+  }
+  for (const candidate of [props.showThinkingSummary, props.show_thinking_summary, body?.showThinkingSummary, body?.show_thinking_summary]) {
+    if (typeof candidate === "boolean") {
+      out.showThinkingSummary = candidate;
+      break;
+    }
+  }
+  const rawMax = props.thinkingSummaryMaxChars ?? props.thinking_summary_max_chars ?? body?.thinkingSummaryMaxChars ?? body?.thinking_summary_max_chars;
+  if (rawMax !== undefined && rawMax !== null && rawMax !== "") {
+    const parsed = Number(rawMax);
+    if (Number.isInteger(parsed) && parsed > 0 && parsed <= 2000) {
+      out.thinkingSummaryMaxChars = parsed;
+    }
+  }
+  const rawTpl = props.aiCardTemplateId ?? props.ai_card_template_id ?? body?.aiCardTemplateId ?? body?.ai_card_template_id;
+  if (typeof rawTpl === "string") {
+    out.aiCardTemplateId = rawTpl.trim();
+  }
+  const rawKey = props.aiCardContentKey ?? props.ai_card_content_key ?? body?.aiCardContentKey ?? body?.ai_card_content_key;
+  if (typeof rawKey === "string" && rawKey.trim()) {
+    out.aiCardContentKey = rawKey.trim();
+  }
+  return out;
+}
+
 export function buildDingtalkCreateProperties(body) {
   const src = credentialSource(body);
   if (!usableCredential(src.appKey) || !usableCredential(src.appSecret)) {
@@ -234,11 +269,17 @@ export function buildDingtalkCreateProperties(body) {
   }
   const appKey = src.appKey.trim();
   const robotCode = usableCredential(src.robotCode) ? src.robotCode.trim() : appKey;
+  const progress = extractProgressConfig(body);
   return {
     appKey,
     appSecret: src.appSecret,
     robotCode,
     allowUnboundDm: Boolean(extractAllowUnboundDm(body)),
+    progressFeedback: progress.progressFeedback ?? "receipt",
+    showThinkingSummary: progress.showThinkingSummary ?? true,
+    thinkingSummaryMaxChars: progress.thinkingSummaryMaxChars ?? 600,
+    ...(progress.aiCardTemplateId ? { aiCardTemplateId: progress.aiCardTemplateId } : {}),
+    aiCardContentKey: progress.aiCardContentKey ?? "content",
   };
 }
 
@@ -269,6 +310,8 @@ export function buildDingtalkUpdateProperties(body, currentProperties = {}) {
   if (typeof allowUnboundDm === "boolean") {
     next.allowUnboundDm = allowUnboundDm;
   }
+  const progress = extractProgressConfig(body);
+  Object.assign(next, progress);
   return Object.keys(next).length ? next : undefined;
 }
 

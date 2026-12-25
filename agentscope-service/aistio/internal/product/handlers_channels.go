@@ -18,6 +18,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"strconv"
 	"strings"
@@ -341,6 +342,103 @@ func normalizeDingTalkProperties(typ string, props map[string]any) map[string]an
 	} else {
 		out["robotCode"] = robotCode
 	}
+	// Progress feedback & thinking summary fields
+	if raw, ok := out["progress_feedback"]; ok {
+		if _, exists := out["progressFeedback"]; !exists {
+			out["progressFeedback"] = raw
+		}
+		delete(out, "progress_feedback")
+	}
+	mode := "receipt"
+	if raw, ok := out["progressFeedback"]; ok && raw != nil {
+		if s, ok := raw.(string); ok {
+			trimmed := strings.ToLower(strings.TrimSpace(s))
+			if trimmed != "" {
+				mode = trimmed
+			}
+		} else {
+			mode = strings.ToLower(strings.TrimSpace(fmt.Sprint(raw)))
+		}
+	}
+	out["progressFeedback"] = mode
+
+	if raw, ok := out["show_thinking_summary"]; ok {
+		if _, exists := out["showThinkingSummary"]; !exists {
+			out["showThinkingSummary"] = raw
+		}
+		delete(out, "show_thinking_summary")
+	}
+	if raw, ok := out["showThinkingSummary"]; ok && raw != nil {
+		if b, isBool := raw.(bool); isBool {
+			out["showThinkingSummary"] = b
+		} else {
+			s := strings.ToLower(strings.TrimSpace(fmt.Sprint(raw)))
+			out["showThinkingSummary"] = s != "false" && s != "0"
+		}
+	} else {
+		out["showThinkingSummary"] = true
+	}
+
+	if raw, ok := out["thinking_summary_max_chars"]; ok {
+		if _, exists := out["thinkingSummaryMaxChars"]; !exists {
+			out["thinkingSummaryMaxChars"] = raw
+		}
+		delete(out, "thinking_summary_max_chars")
+	}
+	if raw, ok := out["thinkingSummaryMaxChars"]; ok && raw != nil {
+		switch n := raw.(type) {
+		case int:
+			out["thinkingSummaryMaxChars"] = n
+		case int64:
+			out["thinkingSummaryMaxChars"] = int(n)
+		case float64:
+			if n == float64(int(n)) {
+				out["thinkingSummaryMaxChars"] = int(n)
+			} else {
+				out["thinkingSummaryMaxChars"] = n
+			}
+		case string:
+			trimmed := strings.TrimSpace(n)
+			if trimmed == "" {
+				out["thinkingSummaryMaxChars"] = 600
+			} else if parsed, err := strconv.Atoi(trimmed); err == nil {
+				out["thinkingSummaryMaxChars"] = parsed
+			} else {
+				out["thinkingSummaryMaxChars"] = trimmed
+			}
+		}
+	} else {
+		out["thinkingSummaryMaxChars"] = 600
+	}
+
+	if raw, ok := out["ai_card_template_id"]; ok {
+		if _, exists := out["aiCardTemplateId"]; !exists {
+			out["aiCardTemplateId"] = raw
+		}
+		delete(out, "ai_card_template_id")
+	}
+	if raw, ok := out["aiCardTemplateId"]; ok && raw != nil {
+		tpl := strings.TrimSpace(fmt.Sprint(raw))
+		if tpl == "" {
+			delete(out, "aiCardTemplateId")
+		} else {
+			out["aiCardTemplateId"] = tpl
+		}
+	}
+
+	if raw, ok := out["ai_card_content_key"]; ok {
+		if _, exists := out["aiCardContentKey"]; !exists {
+			out["aiCardContentKey"] = raw
+		}
+		delete(out, "ai_card_content_key")
+	}
+	contentKey := "content"
+	if raw, ok := out["aiCardContentKey"]; ok && raw != nil {
+		if trimmed := strings.TrimSpace(fmt.Sprint(raw)); trimmed != "" {
+			contentKey = trimmed
+		}
+	}
+	out["aiCardContentKey"] = contentKey
 	return out
 }
 

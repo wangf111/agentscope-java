@@ -1,3 +1,4 @@
+import { DingTalkProgressFields, type DingTalkProgressValue, normalizeProgressValue, progressModeLabel } from "./components/DingTalkProgressFields";
 import { ConnectorMarketplaceView } from "./ConnectorMarketplaceView";
 import { BotConnectorsSection } from "./BotConnectorsSection";
 import { useEffect, useRef, useState, type FormEvent } from "react";
@@ -1004,7 +1005,14 @@ function Detail({
   const [dingAppSecret, setDingAppSecret] = useState("");
   const [dingRobotCode, setDingRobotCode] = useState("");
   const [dingAllowUnboundDm, setDingAllowUnboundDm] = useState(false);
-  const [channelEdits, setChannelEdits] = useState<Record<string, { appKey: string; appSecret: string; robotCode: string; useAppKeyAsRobotCode: boolean; allowUnboundDm?: boolean }>>({});
+  const [dingProgress, setDingProgress] = useState<DingTalkProgressValue>({
+    progressFeedback: "receipt",
+    showThinkingSummary: true,
+    thinkingSummaryMaxChars: 600,
+    aiCardTemplateId: "",
+    aiCardContentKey: "content",
+  });
+  const [channelEdits, setChannelEdits] = useState<Record<string, { appKey: string; appSecret: string; robotCode: string; useAppKeyAsRobotCode: boolean; allowUnboundDm?: boolean; progress?: DingTalkProgressValue }>>({});
   const [artifactPreview, setArtifactPreview] = useState("");
   const [artifactName, setArtifactName] = useState("");
   const [renaming, setRenaming] = useState(false);
@@ -1305,6 +1313,7 @@ function Detail({
               {(channels || []).map((channel: any) => {
                 const edit = channelEdits[channel.channel_id] || { appKey: "", appSecret: "", robotCode: "", useAppKeyAsRobotCode: false };
                 const editAllowUnboundDm = edit.allowUnboundDm ?? Boolean(channel.properties?.allowUnboundDm);
+                const editProgress = edit.progress ?? normalizeProgressValue(channel.properties);
                 const secretMask = channel.properties?.appSecret ? "********" : "未保存";
                 return (
                 <div key={channel.channel_id} className="config-card">
@@ -1312,7 +1321,7 @@ function Detail({
                     <div>
                       <div>{channel.channel_id}</div>
                       <div className="muted">{channel.type} · {channel.disabled !== false ? "已停用" : "启用"} · {channel.started ? "已启动" : "未启动"} · {channel.properties?.allowUnboundDm ? "全员免绑定" : "需绑定账号"} · 默认 Agent {channel.default_agent_id || "—"}</div>
-                      <div className="muted">App Secret {secretMask}</div>
+                      <div className="muted">App Secret {secretMask} · 进度反馈：{progressModeLabel(channel.properties?.progressFeedback)}</div>
                     </div>
                     <div className="row-actions">
                       <button
@@ -1404,14 +1413,29 @@ function Detail({
                       />
                       全员免绑定（免 /bind 直接私聊）
                     </label>
+                    <DingTalkProgressFields
+                      idPrefix={"edit-" + channel.channel_id}
+                      value={editProgress}
+                      onChange={(next) =>
+                        setChannelEdits((prev) => ({
+                          ...prev,
+                          [channel.channel_id]: { ...edit, progress: next },
+                        }))
+                      }
+                    />
                     <button
                       className="soft-btn"
                       onClick={async () => {
                         if (view.kind !== "bot") return;
                         setChannelError("");
                         try {
-                          const properties: Record<string, string | boolean> = {
+                          const properties: Record<string, string | boolean | number> = {
                             allowUnboundDm: editAllowUnboundDm,
+                            progressFeedback: editProgress.progressFeedback,
+                            showThinkingSummary: editProgress.showThinkingSummary,
+                            thinkingSummaryMaxChars: Math.max(100, Math.min(2000, Math.round(editProgress.thinkingSummaryMaxChars || 600))),
+                            aiCardTemplateId: editProgress.aiCardTemplateId.trim(),
+                            aiCardContentKey: editProgress.aiCardContentKey.trim() || "content",
                           };
                           if (edit.appKey.trim()) properties.appKey = edit.appKey.trim();
                           if (edit.appSecret && edit.appSecret !== "********") properties.appSecret = edit.appSecret;
@@ -1423,7 +1447,7 @@ function Detail({
                           });
                           setChannelEdits((prev) => ({
                             ...prev,
-                            [channel.channel_id]: { appKey: "", appSecret: "", robotCode: "", useAppKeyAsRobotCode: false, allowUnboundDm: undefined },
+                            [channel.channel_id]: { appKey: "", appSecret: "", robotCode: "", useAppKeyAsRobotCode: false, allowUnboundDm: undefined, progress: undefined },
                           }));
                           await loadChannels(view.agentId);
                         } catch (error: any) {
@@ -1468,6 +1492,11 @@ function Detail({
                     />
                     全员免绑定（免 /bind 直接私聊）
                   </label>
+                  <DingTalkProgressFields
+                    idPrefix="create-ding"
+                    value={dingProgress}
+                    onChange={setDingProgress}
+                  />
                   <button
                     className="soft-btn"
                     onClick={async () => {
@@ -1477,10 +1506,15 @@ function Detail({
                         return;
                       }
                       try {
-                        const properties: Record<string, string | boolean> = {
+                        const properties: Record<string, string | boolean | number> = {
                           appKey: dingAppKey.trim(),
                           appSecret: dingAppSecret,
                           allowUnboundDm: dingAllowUnboundDm,
+                          progressFeedback: dingProgress.progressFeedback,
+                          showThinkingSummary: dingProgress.showThinkingSummary,
+                          thinkingSummaryMaxChars: Math.max(100, Math.min(2000, Math.round(dingProgress.thinkingSummaryMaxChars || 600))),
+                          aiCardTemplateId: dingProgress.aiCardTemplateId.trim(),
+                          aiCardContentKey: dingProgress.aiCardContentKey.trim() || "content",
                         };
                         if (dingRobotCode.trim()) properties.robotCode = dingRobotCode.trim();
                         await api.createBotChannel(view.agentId, {

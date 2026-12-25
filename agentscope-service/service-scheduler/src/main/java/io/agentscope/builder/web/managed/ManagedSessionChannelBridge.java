@@ -92,13 +92,29 @@ public class ManagedSessionChannelBridge {
      * optional structured {@code speaker} metadata for model context injection) and waits for the
      * assistant reply.
      */
+    @FunctionalInterface
+    public interface EventListener {
+        void onEvent(String eventType, Map<String, Object> payload);
+    }
+
     public Mono<String> dispatchAndAwaitReply(
             String ownerId,
             String agentId,
             String externalKey,
             String text,
             Map<String, Object> speaker) {
-        return Mono.fromCallable(() -> doDispatch(ownerId, agentId, externalKey, text, speaker))
+        return dispatchAndAwaitReply(ownerId, agentId, externalKey, text, speaker, null);
+    }
+
+    public Mono<String> dispatchAndAwaitReply(
+            String ownerId,
+            String agentId,
+            String externalKey,
+            String text,
+            Map<String, Object> speaker,
+            EventListener listener) {
+        return Mono.fromCallable(
+                        () -> doDispatch(ownerId, agentId, externalKey, text, speaker, listener))
                 .subscribeOn(Schedulers.boundedElastic());
     }
 
@@ -113,10 +129,11 @@ public class ManagedSessionChannelBridge {
             String agentId,
             String externalKey,
             String text,
-            Map<String, Object> speaker) {
+            Map<String, Object> speaker,
+            EventListener listener) {
         ManagedSessionDto session = findOrCreateSession(ownerId, agentId, externalKey);
         long after = postUserMessage(ownerId, session.id(), text, speaker);
-        return awaitReply(ownerId, session.id(), after);
+        return awaitReply(ownerId, session.id(), after, listener);
     }
 
     /** Resolves the active session for the conversation, creating one on first contact. */
@@ -180,7 +197,8 @@ public class ManagedSessionChannelBridge {
      * Polls the persisted event log until the turn terminates. Returns the last {@code
      * agent.message} text seen, or a fallback notice when the turn ends without one.
      */
-    private String awaitReply(String ownerId, String sessionId, long after) {
+    private String awaitReply(
+            String ownerId, String sessionId, long after, EventListener listener) {
         long deadline = System.currentTimeMillis() + replyTimeoutMs;
         String reply = null;
         while (System.currentTimeMillis() < deadline) {
@@ -207,6 +225,17 @@ public class ManagedSessionChannelBridge {
             if (events != null) {
                 for (SessionEventDto e : events) {
                     after = Math.max(after, e.seq());
+                    if (listener != null && e.type() != null) {
+                        try {
+                            listener.onEvent(e.type(), e.payload());
+                        } catch (Exception listenerEx) {
+                            log.debug(
+                                    "session event listener failed (session={}, type={}): {}",
+                                    sessionId,
+                                    e.type(),
+                                    listenerEx.getMessage());
+                        }
+                    }
                     if (SessionEventTypes.AGENT_MESSAGE.equals(e.type())) {
                         String text = payloadText(e.payload());
                         if (text != null && !text.isBlank()) {
