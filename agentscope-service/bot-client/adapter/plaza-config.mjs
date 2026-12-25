@@ -188,6 +188,14 @@ function usableCredential(value) {
   return typeof value === "string" && value.trim() !== "" && value !== SECRET_MASK;
 }
 
+function extractAllowUnboundDm(body) {
+  const props = body?.properties && typeof body.properties === "object" ? body.properties : {};
+  for (const candidate of [props.allowUnboundDm, props.allow_unbound_dm, body?.allowUnboundDm, body?.allow_unbound_dm]) {
+    if (typeof candidate === "boolean") return candidate;
+  }
+  return undefined;
+}
+
 /** Create must store the submitted credentials. Do not substitute placeholders.
  * When robotCode is omitted or blank, default it to appKey.
  */
@@ -204,6 +212,7 @@ export function buildDingtalkCreateProperties(body) {
     appKey,
     appSecret: src.appSecret,
     robotCode,
+    allowUnboundDm: Boolean(extractAllowUnboundDm(body)),
   };
 }
 
@@ -229,6 +238,10 @@ export function buildDingtalkUpdateProperties(body, currentProperties = {}) {
     next.robotCodeSameAsAppKey = true;
   } else if (usableCredential(src.robotCode)) {
     next.robotCode = src.robotCode.trim();
+  }
+  const allowUnboundDm = extractAllowUnboundDm(body);
+  if (typeof allowUnboundDm === "boolean") {
+    next.allowUnboundDm = allowUnboundDm;
   }
   return Object.keys(next).length ? next : undefined;
 }

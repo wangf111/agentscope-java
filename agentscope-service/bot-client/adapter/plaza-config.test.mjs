@@ -226,3 +226,51 @@ describe("dingtalk credential save stays disabled", () => {
     assert.equal(nextFromNew.robotCode, newAppKey);
   });
 });
+
+it("buildDingtalkCreateProperties supports allowUnboundDm default false and explicit true", () => {
+  const def = buildDingtalkCreateProperties({
+    properties: { appKey: "k-def", appSecret: "s-def" },
+  });
+  assert.equal(def.allowUnboundDm, false);
+
+  const camel = buildDingtalkCreateProperties({
+    properties: { appKey: "k-on", appSecret: "s-on", allowUnboundDm: true },
+  });
+  assert.equal(camel.allowUnboundDm, true);
+
+  const snake = buildDingtalkCreateProperties({
+    allow_unbound_dm: true,
+    properties: { appKey: "k-sn", appSecret: "s-sn" },
+  });
+  assert.equal(snake.allowUnboundDm, true);
+});
+
+it("buildDingtalkUpdateProperties toggles allowUnboundDm alone while keeping forcedDisabled true", () => {
+  const on = buildDingtalkUpdateProperties({
+    properties: { allowUnboundDm: true },
+    disabled: false,
+  });
+  assert.deepEqual(on, { allowUnboundDm: true });
+  assert.equal(forcedDisabled(), true);
+
+  const off = buildDingtalkUpdateProperties({
+    allow_unbound_dm: false,
+  });
+  assert.deepEqual(off, { allowUnboundDm: false });
+});
+
+it("redactSecretsDeep preserves boolean allowUnboundDm while masking secrets", () => {
+  const out = redactSecretsDeep({
+    channel_id: "dingtalk-pub-1",
+    properties: {
+      appKey: "raw-ak",
+      appSecret: "raw-as",
+      robotCode: "raw-rc",
+      allowUnboundDm: true,
+    },
+  });
+  assert.equal(out.properties.allowUnboundDm, true);
+  assert.equal(out.properties.appSecret, "********");
+  assert.equal(out.properties.appKey, "********");
+  assert.equal(out.properties.robotCode, "********");
+});

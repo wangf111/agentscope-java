@@ -991,7 +991,8 @@ function Detail({
   const [dingAppKey, setDingAppKey] = useState("");
   const [dingAppSecret, setDingAppSecret] = useState("");
   const [dingRobotCode, setDingRobotCode] = useState("");
-  const [channelEdits, setChannelEdits] = useState<Record<string, { appKey: string; appSecret: string; robotCode: string; useAppKeyAsRobotCode: boolean }>>({});
+  const [dingAllowUnboundDm, setDingAllowUnboundDm] = useState(false);
+  const [channelEdits, setChannelEdits] = useState<Record<string, { appKey: string; appSecret: string; robotCode: string; useAppKeyAsRobotCode: boolean; allowUnboundDm?: boolean }>>({});
   const [artifactPreview, setArtifactPreview] = useState("");
   const [artifactName, setArtifactName] = useState("");
   const [renaming, setRenaming] = useState(false);
@@ -1358,13 +1359,14 @@ function Detail({
               <div className="muted">保存到新建的停用钉钉渠道，并绑定当前 Bot。App Secret 不会回显明文。</div>
               {(channels || []).map((channel: any) => {
                 const edit = channelEdits[channel.channel_id] || { appKey: "", appSecret: "", robotCode: "", useAppKeyAsRobotCode: false };
+                const editAllowUnboundDm = edit.allowUnboundDm ?? Boolean(channel.properties?.allowUnboundDm);
                 const secretMask = channel.properties?.appSecret ? "********" : "未保存";
                 return (
                 <div key={channel.channel_id} className="config-card">
                   <div className="schedule-row">
                     <div>
                       <div>{channel.channel_id}</div>
-                      <div className="muted">{channel.type} · {channel.disabled !== false ? "已停用" : "启用"} · {channel.started ? "已启动" : "未启动"} · 默认 Agent {channel.default_agent_id || "—"}</div>
+                      <div className="muted">{channel.type} · {channel.disabled !== false ? "已停用" : "启用"} · {channel.started ? "已启动" : "未启动"} · {channel.properties?.allowUnboundDm ? "全员免绑定" : "需绑定账号"} · 默认 Agent {channel.default_agent_id || "—"}</div>
                       <div className="muted">App Secret {secretMask}</div>
                     </div>
                     <div className="row-actions">
@@ -1440,13 +1442,32 @@ function Detail({
                       />
                       使用 App Key 作为 Robot Code
                     </label>
+                    <label className="muted" style={{ display: "inline-flex", alignItems: "center", gap: 4, fontSize: 12 }}>
+                      <input
+                        type="checkbox"
+                        aria-label="更新全员免绑定（免 /bind 直接私聊）"
+                        checked={editAllowUnboundDm}
+                        onChange={(event) =>
+                          setChannelEdits((prev) => ({
+                            ...prev,
+                            [channel.channel_id]: {
+                              ...edit,
+                              allowUnboundDm: event.target.checked,
+                            },
+                          }))
+                        }
+                      />
+                      全员免绑定（免 /bind 直接私聊）
+                    </label>
                     <button
                       className="soft-btn"
                       onClick={async () => {
                         if (view.kind !== "bot") return;
                         setChannelError("");
                         try {
-                          const properties: Record<string, string> = {};
+                          const properties: Record<string, string | boolean> = {
+                            allowUnboundDm: editAllowUnboundDm,
+                          };
                           if (edit.appKey.trim()) properties.appKey = edit.appKey.trim();
                           if (edit.appSecret && edit.appSecret !== "********") properties.appSecret = edit.appSecret;
                           if (!edit.useAppKeyAsRobotCode && edit.robotCode.trim()) properties.robotCode = edit.robotCode.trim();
@@ -1457,7 +1478,7 @@ function Detail({
                           });
                           setChannelEdits((prev) => ({
                             ...prev,
-                            [channel.channel_id]: { appKey: "", appSecret: "", robotCode: "", useAppKeyAsRobotCode: false },
+                            [channel.channel_id]: { appKey: "", appSecret: "", robotCode: "", useAppKeyAsRobotCode: false, allowUnboundDm: undefined },
                           }));
                           await loadChannels(view.agentId);
                         } catch (error: any) {
@@ -1493,6 +1514,15 @@ function Detail({
                     value={dingRobotCode}
                     onChange={(event) => setDingRobotCode(event.target.value)}
                   />
+                  <label className="muted" style={{ display: "inline-flex", alignItems: "center", gap: 4, fontSize: 12 }}>
+                    <input
+                      type="checkbox"
+                      aria-label="全员免绑定（免 /bind 直接私聊）"
+                      checked={dingAllowUnboundDm}
+                      onChange={(event) => setDingAllowUnboundDm(event.target.checked)}
+                    />
+                    全员免绑定（免 /bind 直接私聊）
+                  </label>
                   <button
                     className="soft-btn"
                     onClick={async () => {
@@ -1502,9 +1532,10 @@ function Detail({
                         return;
                       }
                       try {
-                        const properties: Record<string, string> = {
+                        const properties: Record<string, string | boolean> = {
                           appKey: dingAppKey.trim(),
                           appSecret: dingAppSecret,
+                          allowUnboundDm: dingAllowUnboundDm,
                         };
                         if (dingRobotCode.trim()) properties.robotCode = dingRobotCode.trim();
                         await api.createBotChannel(view.agentId, {
@@ -1514,6 +1545,7 @@ function Detail({
                         setDingAppKey("");
                         setDingAppSecret("");
                         setDingRobotCode("");
+                        setDingAllowUnboundDm(false);
                         await loadChannels(view.agentId);
                       } catch (error: any) {
                         setChannelError(error?.message || "创建钉钉渠道失败");

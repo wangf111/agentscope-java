@@ -297,7 +297,44 @@ func (s *Server) receiveChannelInbound(c *gin.Context) {
 			writeErr(c, 503, "identity authority temporarily unavailable")
 			return
 		}
-		c.JSON(200, gin.H{"reply": "请先在控制台 Channel 页面生成绑定码，并私聊机器人完成账号绑定。"})
+		chProps := propsAsMap(parseJSONRaw(deref(ch.PropertiesJSON)))
+		if !boolProp(chProps, "allowUnboundDm", "allow_unbound_dm") || !s.isPublicNamespaceOwner(ctx, ch.OwnerID) {
+			c.JSON(200, gin.H{"reply": "请先在控制台 Channel 页面生成绑定码，并私聊机器人完成账号绑定。"})
+			return
+		}
+		cfg, cfgErr := s.loadChannelWorkSettings(ctx, ch.ChannelID)
+		if cfgErr != nil {
+			writeErr(c, 503, "channel settings unavailable")
+			return
+		}
+		if cfg.Enabled || in.PeerKind != "DIRECT" {
+			c.JSON(200, gin.H{"reply": "请先为此 Channel 启用工作接待并选择 Agent 或 Team。"})
+			return
+		}
+		agentID := strings.TrimSpace(channelLegacyTarget(ch, in))
+		if agentID == "" {
+			writeErr(c, 409, "chat target unavailable")
+			return
+		}
+		agent, loadErr := s.loadAgent(ctx, ch.OwnerID, agentID)
+		if loadErr != nil || agent.OwnerID != ch.OwnerID || !strings.HasPrefix(agent.OwnerID, "namespace:") {
+			var existsElsewhere bool
+			_ = s.db.Pool.QueryRow(ctx, "SELECT EXISTS(SELECT 1 FROM agents WHERE agent_id=$1 AND archived_at IS NULL)", agentID).Scan(&existsElsewhere)
+			if existsElsewhere {
+				writeErr(c, 403, "chat target forbidden")
+				return
+			}
+			writeErr(c, 409, "chat target unavailable")
+			return
+		}
+		speaker := s.lookupChannelSpeaker(ctx, "", in)
+		c.JSON(200, gin.H{
+			"chat":        true,
+			"ownerId":     agent.OwnerID,
+			"agentId":     agent.AgentID,
+			"externalKey": channelUnboundExternalKey(ch, in),
+			"speaker":     speaker,
+		})
 		return
 	}
 	n, _, err := s.channelActor(ctx, ch, user, true)
@@ -589,6 +626,18 @@ func channelLegacyExternalKey(ch channelRow, in ChannelInbound, user string) str
 	}
 	// Even MAIN belongs to the verified personal owner, never arbitrary speakers.
 	return "verified-channel:" + ch.ChannelID + ":" + user + ":" + slot
+}
+
+func channelUnboundExternalKey(ch channelRow, in ChannelInbound) string {
+	senderKey := strings.TrimSpace(in.SenderStaffID)
+	if senderKey == "" {
+		senderKey = strings.TrimSpace(in.SenderID)
+	}
+	slot := in.addressKey()
+	if strings.EqualFold(deref(ch.DmScope), "MAIN") {
+		slot = "main"
+	}
+	return "unbound-channel:" + ch.ChannelID + ":" + senderKey + ":" + slot
 }
 
 var errAgentAccessDenied = errors.New("agent access denied")

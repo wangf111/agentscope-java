@@ -291,15 +291,36 @@ func boolProp(m map[string]any, keys ...string) bool {
 	return false
 }
 
-// normalizeDingTalkProperties fills dingtalk robotCode from appKey whenever
-// robotCode is omitted/blank or the caller explicitly requests restoring default.
-func normalizeDingTalkProperties(typ string, props map[string]any) map[string]any {
+func normalizeAllowUnboundDmInput(props map[string]any) map[string]any {
 	out := map[string]any{}
 	for k, v := range props {
 		out[k] = v
 	}
+	if raw, ok := out["allowUnboundDm"]; ok {
+		b, _ := raw.(bool)
+		out["allowUnboundDm"] = b
+		delete(out, "allow_unbound_dm")
+	} else if raw, ok := out["allow_unbound_dm"]; ok {
+		b, _ := raw.(bool)
+		out["allowUnboundDm"] = b
+		delete(out, "allow_unbound_dm")
+	}
+	return out
+}
+
+// normalizeDingTalkProperties fills dingtalk robotCode from appKey whenever
+// robotCode is omitted/blank or the caller explicitly requests restoring default,
+// and normalizes allowUnboundDm / allow_unbound_dm into a canonical boolean allowUnboundDm.
+func normalizeDingTalkProperties(typ string, props map[string]any) map[string]any {
+	out := normalizeAllowUnboundDmInput(props)
 	if typ != "dingtalk" {
 		return out
+	}
+	if raw, ok := out["allowUnboundDm"]; ok {
+		b, _ := raw.(bool)
+		out["allowUnboundDm"] = b
+	} else {
+		out["allowUnboundDm"] = false
 	}
 	sameAsAppKey := boolProp(out, "robotCodeSameAsAppKey", "robot_code_same_as_app_key")
 	delete(out, "robotCodeSameAsAppKey")
@@ -321,6 +342,36 @@ func normalizeDingTalkProperties(typ string, props map[string]any) map[string]an
 		out["robotCode"] = robotCode
 	}
 	return out
+}
+
+func (s *Server) isPublicNamespaceOwner(ctx context.Context, owner string) bool {
+	if !strings.HasPrefix(owner, "namespace:") || s.channelWork == nil {
+		return false
+	}
+	ns, err := s.channelWork.Namespace(ctx, owner)
+	return err == nil && ns != nil && (ns.Kind == "global" || ns.Kind == "shared")
+}
+
+func (s *Server) validateUnboundChannelPolicy(ctx context.Context, owner string, props map[string]any, defaultAgentID *string) (int, string) {
+	if !boolProp(props, "allowUnboundDm", "allow_unbound_dm") {
+		return 0, ""
+	}
+	if !s.isPublicNamespaceOwner(ctx, owner) {
+		return http.StatusForbidden, "allowUnboundDm is only allowed for public/shared namespace channels"
+	}
+	if defaultAgentID != nil && strings.TrimSpace(*defaultAgentID) != "" {
+		agentID := strings.TrimSpace(*defaultAgentID)
+		a, err := s.loadAgent(ctx, owner, agentID)
+		if err != nil || a.OwnerID != owner || !strings.HasPrefix(a.OwnerID, "namespace:") {
+			var existsElsewhere bool
+			_ = s.db.Pool.QueryRow(ctx, "SELECT EXISTS(SELECT 1 FROM agents WHERE agent_id=$1 AND archived_at IS NULL)", agentID).Scan(&existsElsewhere)
+			if existsElsewhere {
+				return http.StatusForbidden, "allowUnboundDm channel can only bind agents in the same public namespace"
+			}
+			return http.StatusNotFound, "agent not found"
+		}
+	}
+	return 0, ""
 }
 
 func (s *Server) createChannel(c *gin.Context) {
@@ -348,6 +399,10 @@ func (s *Server) createChannel(c *gin.Context) {
 		return
 	}
 	owner := currentResourceOwner(c)
+	if status, msg := s.validateUnboundChannelPolicy(c.Request.Context(), owner, incomingProps, req.DefaultAgentID); status != 0 {
+		writeErr(c, status, msg)
+		return
+	}
 	if req.DefaultAgentID != nil && strings.TrimSpace(*req.DefaultAgentID) != "" {
 		if _, err := s.resolveAccessibleAgent(c.Request.Context(), owner, currentUserID(c), strings.TrimSpace(*req.DefaultAgentID)); err != nil {
 			if errors.Is(err, errAgentAccessDenied) {
@@ -430,11 +485,19 @@ func (s *Server) updateChannel(c *gin.Context) {
 			return
 		}
 	}
-	existingProps := propsAsMap(parseJSONRaw(deref(ch.PropertiesJSON)))
-	incomingProps := propsAsMap(req.Properties)
+	existingProps := normalizeAllowUnboundDmInput(propsAsMap(parseJSONRaw(deref(ch.PropertiesJSON))))
+	incomingProps := normalizeAllowUnboundDmInput(propsAsMap(req.Properties))
 	mergedProps := normalizeDingTalkProperties(typ, mergeChannelPropertiesMap(existingProps, incomingProps))
 	if missing, err := validateChannelProperties(typ, mergedProps, existingProps, true); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error(), "missingFields": missing})
+		return
+	}
+	effectiveDefaultAgent := ch.DefaultAgentID
+	if req.DefaultAgentID != nil {
+		effectiveDefaultAgent = req.DefaultAgentID
+	}
+	if status, msg := s.validateUnboundChannelPolicy(c.Request.Context(), ch.OwnerID, mergedProps, effectiveDefaultAgent); status != 0 {
+		writeErr(c, status, msg)
 		return
 	}
 	if req.DefaultAgentID != nil && strings.TrimSpace(*req.DefaultAgentID) != "" {
@@ -540,6 +603,16 @@ func (s *Server) setChannelDefault(c *gin.Context) {
 	owner := currentResourceOwner(c)
 	agentID := c.Param("id")
 	channelID := c.Param("channelId")
+	ch, err := s.loadChannel(c.Request.Context(), channelID)
+	if err != nil || ch.OwnerID != owner {
+		writeErr(c, http.StatusNotFound, "Channel not found: "+channelID)
+		return
+	}
+	chProps := propsAsMap(parseJSONRaw(deref(ch.PropertiesJSON)))
+	if status, msg := s.validateUnboundChannelPolicy(c.Request.Context(), ch.OwnerID, chProps, &agentID); status != 0 {
+		writeErr(c, status, msg)
+		return
+	}
 	if _, err := s.resolveAccessibleAgent(c.Request.Context(), owner, currentUserID(c), agentID); err != nil {
 		if errors.Is(err, errAgentAccessDenied) {
 			writeErr(c, http.StatusForbidden, "agent access denied")
