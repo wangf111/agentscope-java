@@ -991,7 +991,7 @@ function Detail({
   const [dingAppKey, setDingAppKey] = useState("");
   const [dingAppSecret, setDingAppSecret] = useState("");
   const [dingRobotCode, setDingRobotCode] = useState("");
-  const [channelEdits, setChannelEdits] = useState<Record<string, { appKey: string; appSecret: string; robotCode: string }>>({});
+  const [channelEdits, setChannelEdits] = useState<Record<string, { appKey: string; appSecret: string; robotCode: string; useAppKeyAsRobotCode: boolean }>>({});
   const [artifactPreview, setArtifactPreview] = useState("");
   const [artifactName, setArtifactName] = useState("");
   const [renaming, setRenaming] = useState(false);
@@ -1357,7 +1357,7 @@ function Detail({
               <h3>即时通讯（钉钉）</h3>
               <div className="muted">保存到新建的停用钉钉渠道，并绑定当前 Bot。App Secret 不会回显明文。</div>
               {(channels || []).map((channel: any) => {
-                const edit = channelEdits[channel.channel_id] || { appKey: "", appSecret: "", robotCode: "" };
+                const edit = channelEdits[channel.channel_id] || { appKey: "", appSecret: "", robotCode: "", useAppKeyAsRobotCode: false };
                 const secretMask = channel.properties?.appSecret ? "********" : "未保存";
                 return (
                 <div key={channel.channel_id} className="config-card">
@@ -1417,10 +1417,29 @@ function Detail({
                     />
                     <input
                       aria-label="更新 Robot Code"
-                      placeholder="Robot Code，留空则不改"
-                      value={edit.robotCode}
+                      placeholder={edit.useAppKeyAsRobotCode ? "将恢复为 App Key" : "Robot Code，留空则不改"}
+                      disabled={edit.useAppKeyAsRobotCode}
+                      value={edit.useAppKeyAsRobotCode ? "" : edit.robotCode}
                       onChange={(event) => setChannelEdits((prev) => ({ ...prev, [channel.channel_id]: { ...edit, robotCode: event.target.value } }))}
                     />
+                    <label className="muted" style={{ display: "inline-flex", alignItems: "center", gap: 4, fontSize: 12 }}>
+                      <input
+                        type="checkbox"
+                        aria-label="使用 App Key 作为 Robot Code"
+                        checked={edit.useAppKeyAsRobotCode}
+                        onChange={(event) =>
+                          setChannelEdits((prev) => ({
+                            ...prev,
+                            [channel.channel_id]: {
+                              ...edit,
+                              useAppKeyAsRobotCode: event.target.checked,
+                              robotCode: event.target.checked ? "" : edit.robotCode,
+                            },
+                          }))
+                        }
+                      />
+                      使用 App Key 作为 Robot Code
+                    </label>
                     <button
                       className="soft-btn"
                       onClick={async () => {
@@ -1430,9 +1449,16 @@ function Detail({
                           const properties: Record<string, string> = {};
                           if (edit.appKey.trim()) properties.appKey = edit.appKey.trim();
                           if (edit.appSecret && edit.appSecret !== "********") properties.appSecret = edit.appSecret;
-                          if (edit.robotCode.trim()) properties.robotCode = edit.robotCode.trim();
-                          await api.patchBotChannel(view.agentId, channel.channel_id, { properties, disabled: true });
-                          setChannelEdits((prev) => ({ ...prev, [channel.channel_id]: { appKey: "", appSecret: "", robotCode: "" } }));
+                          if (!edit.useAppKeyAsRobotCode && edit.robotCode.trim()) properties.robotCode = edit.robotCode.trim();
+                          await api.patchBotChannel(view.agentId, channel.channel_id, {
+                            properties,
+                            robot_code_same_as_app_key: edit.useAppKeyAsRobotCode || undefined,
+                            disabled: true,
+                          });
+                          setChannelEdits((prev) => ({
+                            ...prev,
+                            [channel.channel_id]: { appKey: "", appSecret: "", robotCode: "", useAppKeyAsRobotCode: false },
+                          }));
                           await loadChannels(view.agentId);
                         } catch (error: any) {
                           setChannelError(error?.message || "更新钉钉凭据失败");
@@ -1463,7 +1489,7 @@ function Detail({
                   />
                   <input
                     aria-label="Robot Code"
-                    placeholder="Robot Code"
+                    placeholder="Robot Code（留空默认使用 App Key）"
                     value={dingRobotCode}
                     onChange={(event) => setDingRobotCode(event.target.value)}
                   />
@@ -1471,18 +1497,19 @@ function Detail({
                     className="soft-btn"
                     onClick={async () => {
                       setChannelError("");
-                      if (!dingAppKey.trim() || !dingAppSecret || !dingRobotCode.trim()) {
-                        setChannelError("请填写 App Key、App Secret 和 Robot Code");
+                      if (!dingAppKey.trim() || !dingAppSecret) {
+                        setChannelError("请填写 App Key 和 App Secret");
                         return;
                       }
                       try {
+                        const properties: Record<string, string> = {
+                          appKey: dingAppKey.trim(),
+                          appSecret: dingAppSecret,
+                        };
+                        if (dingRobotCode.trim()) properties.robotCode = dingRobotCode.trim();
                         await api.createBotChannel(view.agentId, {
                           disabled: true,
-                          properties: {
-                            appKey: dingAppKey.trim(),
-                            appSecret: dingAppSecret,
-                            robotCode: dingRobotCode.trim(),
-                          },
+                          properties,
                         });
                         setDingAppKey("");
                         setDingAppSecret("");

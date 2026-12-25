@@ -67,7 +67,7 @@ public record DingTalkChannelProperties(
             throw new IllegalArgumentException("dingtalk.appSecret is required");
         }
         if (robotCode == null || robotCode.isBlank()) {
-            throw new IllegalArgumentException("dingtalk.robotCode is required");
+            robotCode = appKey;
         }
         if (mode == null || mode.isBlank()) {
             mode = MODE_STREAM;

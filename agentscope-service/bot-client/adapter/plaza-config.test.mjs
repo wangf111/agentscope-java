@@ -199,4 +199,30 @@ describe("dingtalk credential save stays disabled", () => {
     assert.equal(Object.prototype.hasOwnProperty.call(next, "appSecret"), false);
     assert.equal(Object.prototype.hasOwnProperty.call(next, "appKey"), false);
   });
+
+  it("defaults robotCode to appKey on create when robotCode is omitted or blank", () => {
+    const appKey = ["local", "fake", "appkey"].join("-");
+    const appSecret = ["local", "fake", "secret"].join("-");
+    const omitted = buildDingtalkCreateProperties({ properties: { appKey, appSecret } });
+    assert.equal(omitted.robotCode, appKey);
+    const blank = buildDingtalkCreateProperties({ properties: { appKey, appSecret, robotCode: "   " } });
+    assert.equal(blank.robotCode, appKey);
+  });
+
+  it("restores robotCode to appKey on update when robot_code_same_as_app_key is true", () => {
+    const currentAppKey = ["local", "fake", "existing", "ak"].join("-");
+    const nextFromCurrent = buildDingtalkUpdateProperties(
+      { robot_code_same_as_app_key: true, properties: {} },
+      { appKey: currentAppKey },
+    );
+    assert.equal(nextFromCurrent.robotCode, currentAppKey);
+    assert.equal(nextFromCurrent.robotCodeSameAsAppKey, true);
+
+    const newAppKey = ["local", "fake", "new", "ak"].join("-");
+    const nextFromNew = buildDingtalkUpdateProperties(
+      { robot_code_same_as_app_key: true, properties: { appKey: newAppKey } },
+      { appKey: currentAppKey },
+    );
+    assert.equal(nextFromNew.robotCode, newAppKey);
+  });
 });

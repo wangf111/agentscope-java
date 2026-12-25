@@ -76,6 +76,8 @@ public class ChannelWorkBridge {
         body.put("messageId", metadata.getOrDefault("channelMessageId", ""));
         body.put("replyToId", metadata.getOrDefault("channelReplyToId", ""));
         body.put("threadId", metadata.getOrDefault("channelThreadId", ""));
+        body.put("senderNick", stringMeta(metadata, "senderNick"));
+        body.put("senderStaffId", stringMeta(metadata, "senderStaffId"));
         body.put("text", message.getTextContent());
         return control.post()
                 .uri("/api/internal/channels/inbound")
@@ -90,7 +92,8 @@ public class ChannelWorkBridge {
                                                 result.ownerId(),
                                                 result.agentId(),
                                                 result.externalKey(),
-                                                message.getTextContent())
+                                                message.getTextContent(),
+                                                result.speaker())
                                         .map(ChannelWorkBridge::reply);
                             }
                             return result.reply() == null || result.reply().isBlank()
@@ -166,13 +169,20 @@ public class ChannelWorkBridge {
         return value == null ? "" : value;
     }
 
+    private static String stringMeta(Map<String, Object> metadata, String key) {
+        if (metadata == null) return "";
+        Object val = metadata.get(key);
+        return val == null ? "" : String.valueOf(val).trim();
+    }
+
     record Intake(
             Boolean accepted,
             Boolean chat,
             String reply,
             String ownerId,
             String agentId,
-            String externalKey) {}
+            String externalKey,
+            Map<String, Object> speaker) {}
 
     record Delivery(
             String id,

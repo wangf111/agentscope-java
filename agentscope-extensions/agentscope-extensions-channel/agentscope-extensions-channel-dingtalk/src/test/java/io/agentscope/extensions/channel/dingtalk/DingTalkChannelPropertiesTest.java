@@ -74,4 +74,23 @@ class DingTalkChannelPropertiesTest {
                                         "robotCode", "r",
                                         "aesKey", "too-short")));
     }
+
+    @Test
+    void fallsBackRobotCodeToAppKeyWhenOmittedOrBlank() {
+        DingTalkChannelProperties omitted =
+                DingTalkChannelProperties.from(
+                        "c1", Map.of("appKey", "ding-app-1", "appSecret", "s"));
+        assertEquals("ding-app-1", omitted.robotCode());
+
+        DingTalkChannelProperties blank =
+                DingTalkChannelProperties.from(
+                        "c1", Map.of("appKey", "ding-app-2", "appSecret", "s", "robotCode", "   "));
+        assertEquals("ding-app-2", blank.robotCode());
+
+        DingTalkChannelProperties explicit =
+                DingTalkChannelProperties.from(
+                        "c1",
+                        Map.of("appKey", "ding-app-3", "appSecret", "s", "robotCode", "custom-rc"));
+        assertEquals("custom-rc", explicit.robotCode());
+    }
 }

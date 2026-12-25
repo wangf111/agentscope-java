@@ -188,31 +188,48 @@ function usableCredential(value) {
   return typeof value === "string" && value.trim() !== "" && value !== SECRET_MASK;
 }
 
-/** Create must store the submitted credentials. Do not substitute placeholders. */
+/** Create must store the submitted credentials. Do not substitute placeholders.
+ * When robotCode is omitted or blank, default it to appKey.
+ */
 export function buildDingtalkCreateProperties(body) {
   const src = credentialSource(body);
-  if (!usableCredential(src.appKey) || !usableCredential(src.appSecret) || !usableCredential(src.robotCode)) {
-    const error = new Error("请填写 App Key、App Secret 和 Robot Code");
+  if (!usableCredential(src.appKey) || !usableCredential(src.appSecret)) {
+    const error = new Error("请填写 App Key 和 App Secret");
     error.status = 400;
     throw error;
   }
+  const appKey = src.appKey.trim();
+  const robotCode = usableCredential(src.robotCode) ? src.robotCode.trim() : appKey;
   return {
-    appKey: src.appKey.trim(),
+    appKey,
     appSecret: src.appSecret,
-    robotCode: src.robotCode.trim(),
+    robotCode,
   };
 }
 
 /** Update sends only fields the caller actually changed.
  * Blank values and the mask ******** are omitted so existing credentials stay.
+ * When robot_code_same_as_app_key / robotCodeSameAsAppKey is true, restore robotCode to appKey.
  * Returns undefined when nothing should be written, so the control plane keeps stored properties.
  */
-export function buildDingtalkUpdateProperties(body) {
+export function buildDingtalkUpdateProperties(body, currentProperties = {}) {
   const src = credentialSource(body);
   const next = {};
   if (usableCredential(src.appKey)) next.appKey = src.appKey.trim();
   if (usableCredential(src.appSecret)) next.appSecret = src.appSecret;
-  if (usableCredential(src.robotCode)) next.robotCode = src.robotCode.trim();
+  const sameAsAppKey = Boolean(
+    body?.robot_code_same_as_app_key ||
+      body?.robotCodeSameAsAppKey ||
+      body?.properties?.robot_code_same_as_app_key ||
+      body?.properties?.robotCodeSameAsAppKey,
+  );
+  if (sameAsAppKey) {
+    const fallbackAppKey = next.appKey || (usableCredential(currentProperties?.appKey) ? currentProperties.appKey.trim() : "");
+    next.robotCode = fallbackAppKey;
+    next.robotCodeSameAsAppKey = true;
+  } else if (usableCredential(src.robotCode)) {
+    next.robotCode = src.robotCode.trim();
+  }
   return Object.keys(next).length ? next : undefined;
 }
 

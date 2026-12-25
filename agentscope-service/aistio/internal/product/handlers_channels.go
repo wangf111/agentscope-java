@@ -17,6 +17,7 @@ package product
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"strconv"
 	"strings"
@@ -259,6 +260,69 @@ func mergeChannelProperties(existingJSON *string, incoming any) string {
 	return mustJSON(existing)
 }
 
+func mergeChannelPropertiesMap(existing map[string]any, incoming map[string]any) map[string]any {
+	out := map[string]any{}
+	for k, v := range existing {
+		out[k] = v
+	}
+	for k, v := range incoming {
+		if channelSecretKeys[k] {
+			if str, ok := v.(string); ok && str == secretMask {
+				continue
+			}
+		}
+		if v == nil {
+			delete(out, k)
+		} else {
+			out[k] = v
+		}
+	}
+	return out
+}
+
+func boolProp(m map[string]any, keys ...string) bool {
+	for _, k := range keys {
+		if v, ok := m[k]; ok {
+			if b, ok := v.(bool); ok && b {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// normalizeDingTalkProperties fills dingtalk robotCode from appKey whenever
+// robotCode is omitted/blank or the caller explicitly requests restoring default.
+func normalizeDingTalkProperties(typ string, props map[string]any) map[string]any {
+	out := map[string]any{}
+	for k, v := range props {
+		out[k] = v
+	}
+	if typ != "dingtalk" {
+		return out
+	}
+	sameAsAppKey := boolProp(out, "robotCodeSameAsAppKey", "robot_code_same_as_app_key")
+	delete(out, "robotCodeSameAsAppKey")
+	delete(out, "robot_code_same_as_app_key")
+	appKey, _ := out["appKey"].(string)
+	appKey = strings.TrimSpace(appKey)
+	if appKey != "" {
+		out["appKey"] = appKey
+	}
+	robotCode, _ := out["robotCode"].(string)
+	robotCode = strings.TrimSpace(robotCode)
+	if sameAsAppKey || robotCode == "" {
+		if appKey != "" {
+			out["robotCode"] = appKey
+		} else {
+			delete(out, "robotCode")
+		}
+	} else {
+		out["robotCode"] = robotCode
+	}
+	return out
+}
+
 func (s *Server) createChannel(c *gin.Context) {
 	var req channelUpsertReq
 	if err := c.ShouldBindJSON(&req); err != nil {
@@ -278,12 +342,22 @@ func (s *Server) createChannel(c *gin.Context) {
 		writeTextErr(c, http.StatusBadRequest, "Unknown channel type: "+typ)
 		return
 	}
-	incomingProps := propsAsMap(req.Properties)
+	incomingProps := normalizeDingTalkProperties(typ, propsAsMap(req.Properties))
 	if missing, err := validateChannelProperties(typ, incomingProps, nil, false); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error(), "missingFields": missing})
 		return
 	}
 	owner := currentResourceOwner(c)
+	if req.DefaultAgentID != nil && strings.TrimSpace(*req.DefaultAgentID) != "" {
+		if _, err := s.resolveAccessibleAgent(c.Request.Context(), owner, currentUserID(c), strings.TrimSpace(*req.DefaultAgentID)); err != nil {
+			if errors.Is(err, errAgentAccessDenied) {
+				writeErr(c, http.StatusForbidden, "agent access denied")
+				return
+			}
+			writeErr(c, http.StatusNotFound, "agent not found")
+			return
+		}
+	}
 	disabled := false
 	if req.Disabled != nil {
 		disabled = *req.Disabled
@@ -301,7 +375,7 @@ func (s *Server) createChannel(c *gin.Context) {
 		dmScope = &s
 	}
 	now := nowMillis()
-	props := mergeChannelProperties(nil, req.Properties)
+	props := mergeChannelProperties(nil, incomingProps)
 	bindings := "[]"
 	if req.Bindings != nil {
 		bindings = mustJSON(req.Bindings)
@@ -358,16 +432,20 @@ func (s *Server) updateChannel(c *gin.Context) {
 	}
 	existingProps := propsAsMap(parseJSONRaw(deref(ch.PropertiesJSON)))
 	incomingProps := propsAsMap(req.Properties)
-	mergedForCheck := map[string]any{}
-	for k, v := range existingProps {
-		mergedForCheck[k] = v
-	}
-	for k, v := range incomingProps {
-		mergedForCheck[k] = v
-	}
-	if missing, err := validateChannelProperties(typ, mergedForCheck, existingProps, true); err != nil {
+	mergedProps := normalizeDingTalkProperties(typ, mergeChannelPropertiesMap(existingProps, incomingProps))
+	if missing, err := validateChannelProperties(typ, mergedProps, existingProps, true); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error(), "missingFields": missing})
 		return
+	}
+	if req.DefaultAgentID != nil && strings.TrimSpace(*req.DefaultAgentID) != "" {
+		if _, err := s.resolveAccessibleAgent(c.Request.Context(), ch.OwnerID, currentUserID(c), strings.TrimSpace(*req.DefaultAgentID)); err != nil {
+			if errors.Is(err, errAgentAccessDenied) {
+				writeErr(c, http.StatusForbidden, "agent access denied")
+				return
+			}
+			writeErr(c, http.StatusNotFound, "agent not found")
+			return
+		}
 	}
 	dmScope := ch.DmScope
 	if req.DmScope != nil {
@@ -390,7 +468,10 @@ func (s *Server) updateChannel(c *gin.Context) {
 	if req.Disabled != nil {
 		disabled = *req.Disabled
 	}
-	props := mergeChannelProperties(ch.PropertiesJSON, req.Properties)
+	props := deref(ch.PropertiesJSON)
+	if req.Properties != nil || typ != ch.Type {
+		props = mustJSON(mergedProps)
+	}
 	bindings := deref(ch.BindingsJSON)
 	if req.Bindings != nil {
 		bindings = mustJSON(req.Bindings)
@@ -459,7 +540,11 @@ func (s *Server) setChannelDefault(c *gin.Context) {
 	owner := currentResourceOwner(c)
 	agentID := c.Param("id")
 	channelID := c.Param("channelId")
-	if _, err := s.loadAgent(c.Request.Context(), owner, agentID); err != nil {
+	if _, err := s.resolveAccessibleAgent(c.Request.Context(), owner, currentUserID(c), agentID); err != nil {
+		if errors.Is(err, errAgentAccessDenied) {
+			writeErr(c, http.StatusForbidden, "agent access denied")
+			return
+		}
 		writeErr(c, http.StatusNotFound, "agent not found")
 		return
 	}

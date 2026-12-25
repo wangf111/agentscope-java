@@ -139,8 +139,70 @@ public class SessionTurnRunner {
      * actually be processed.
      */
     public void runTurnAsync(ManagedSessionDto session, String userMessage, Runnable onAdmitted) {
-        Msg userMsg = Msg.builder().role(MsgRole.USER).textContent(userMessage).build();
+        runTurnAsync(session, userMessage, null, onAdmitted);
+    }
+
+    /**
+     * Runs a turn asynchronously with optional structured {@code speaker} identity metadata. The
+     * speaker context is injected only into the model input message (Scheme A), keeping the
+     * persisted {@code user.message} event text verbatim for chat UI rendering.
+     */
+    public void runTurnAsync(
+            ManagedSessionDto session,
+            String userMessage,
+            Map<String, Object> speaker,
+            Runnable onAdmitted) {
+        String modelInput = formatUserInputWithSpeaker(userMessage, speaker);
+        Msg userMsg = Msg.builder().role(MsgRole.USER).textContent(modelInput).build();
         runTurnAsync(session, List.of(userMsg), onAdmitted);
+    }
+
+    static String formatUserInputWithSpeaker(String userMessage, Map<String, Object> speaker) {
+        if (speaker == null || speaker.isEmpty()) {
+            return userMessage;
+        }
+        String displayName = firstNonBlank(speaker, "displayName", "display_name");
+        String username = firstNonBlank(speaker, "username");
+        String dingtalkNick = firstNonBlank(speaker, "dingtalkNick", "senderNick");
+        String senderStaffId = firstNonBlank(speaker, "senderStaffId", "sender_staff_id");
+        if (displayName == null
+                && username == null
+                && dingtalkNick == null
+                && senderStaffId == null) {
+            return userMessage;
+        }
+        StringBuilder sb = new StringBuilder();
+        sb.append("[当前说话人身份]\n");
+        if (displayName != null) {
+            sb.append("- 系统用户显示名: ").append(displayName).append("\n");
+        }
+        if (username != null) {
+            sb.append("- 系统用户名: ").append(username).append("\n");
+        }
+        if (dingtalkNick != null) {
+            sb.append("- 钉钉昵称: ").append(dingtalkNick).append("\n");
+        }
+        if (senderStaffId != null) {
+            sb.append("- 钉钉员工ID: ").append(senderStaffId).append("\n");
+        }
+        sb.append("\n");
+        if (userMessage != null) {
+            sb.append(userMessage);
+        }
+        return sb.toString();
+    }
+
+    private static String firstNonBlank(Map<String, Object> map, String... keys) {
+        for (String key : keys) {
+            Object v = map.get(key);
+            if (v != null) {
+                String s = String.valueOf(v).trim();
+                if (!s.isEmpty()) {
+                    return s;
+                }
+            }
+        }
+        return null;
     }
 
     /**

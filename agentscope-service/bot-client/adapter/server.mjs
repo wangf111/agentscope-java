@@ -1599,7 +1599,7 @@ async function handle(req, res) {
         defaultAgentId: forwardedDefaultAgentId(body.default_agent_id, current.defaultAgentId),
         disabled: true,
       };
-      const nextProperties = buildDingtalkUpdateProperties(body);
+      const nextProperties = buildDingtalkUpdateProperties(body, current.properties);
       if (nextProperties) payload.properties = nextProperties;
       const updated = await updateChannel(user.token, channelId, payload);
       json(res, 200, redactSecretsDeep(mapChannel(updated)));

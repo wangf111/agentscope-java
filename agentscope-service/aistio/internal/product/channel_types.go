@@ -49,7 +49,7 @@ var supportedChannelTypes = []ChannelTypeSpec{
 		Fields: []ChannelFieldSpec{
 			{Key: "appKey", Label: "App Key", Required: true, InputType: "text"},
 			{Key: "appSecret", Label: "App Secret", Required: true, Secret: true, InputType: "password"},
-			{Key: "robotCode", Label: "Robot Code", Required: true, InputType: "text"},
+			{Key: "robotCode", Label: "Robot Code", Required: false, InputType: "text", Hint: "Defaults to App Key when omitted"},
 			{Key: "apiBase", Label: "API Base", Required: false, InputType: "text", Advanced: true, Hint: "Default https://api.dingtalk.com"},
 			{Key: "oapiBase", Label: "OAPI Base", Required: false, InputType: "text", Advanced: true, Hint: "Default https://oapi.dingtalk.com"},
 			{Key: "streamRegisterUrl", Label: "Stream Register URL", Required: false, InputType: "text", Advanced: true},

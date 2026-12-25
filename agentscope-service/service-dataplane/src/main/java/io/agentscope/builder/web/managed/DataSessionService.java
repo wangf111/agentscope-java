@@ -182,9 +182,10 @@ public class DataSessionService {
             Runnable onAdmitted) {
         ManagedSessionDto session = get(ownerId, sessionId);
         String userMessage = extractUserMessage(messagePayload);
+        Map<String, Object> speaker = extractSpeaker(messagePayload);
         // Turn lease is acquired inside runTurnAsync on this thread; CONFLICT throws before
         // status flips to running.
-        turnRunner.runTurnAsync(session, userMessage, onAdmitted);
+        turnRunner.runTurnAsync(session, userMessage, speaker, onAdmitted);
     }
 
     /** Resolves the full control-plane session payload (snapshot, mounts, environment). */
@@ -206,5 +207,22 @@ public class DataSessionService {
             }
         }
         return String.valueOf(payload);
+    }
+
+    static Map<String, Object> extractSpeaker(Map<String, Object> payload) {
+        if (payload == null) {
+            return Map.of();
+        }
+        Object raw = payload.get("speaker");
+        if (!(raw instanceof Map<?, ?> map) || map.isEmpty()) {
+            return Map.of();
+        }
+        Map<String, Object> out = new LinkedHashMap<>();
+        for (Map.Entry<?, ?> entry : map.entrySet()) {
+            if (entry.getKey() != null && entry.getValue() != null) {
+                out.put(String.valueOf(entry.getKey()), entry.getValue());
+            }
+        }
+        return out;
     }
 }

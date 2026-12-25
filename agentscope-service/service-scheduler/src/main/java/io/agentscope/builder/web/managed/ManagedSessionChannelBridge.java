@@ -84,19 +84,38 @@ public class ManagedSessionChannelBridge {
      */
     public Mono<String> dispatchAndAwaitReply(
             String ownerId, String agentId, String externalKey, String text) {
-        return Mono.fromCallable(() -> doDispatch(ownerId, agentId, externalKey, text))
+        return dispatchAndAwaitReply(ownerId, agentId, externalKey, text, null);
+    }
+
+    /**
+     * Posts {@code text} as a user message (keeping {@code payload.text} verbatim and attaching
+     * optional structured {@code speaker} metadata for model context injection) and waits for the
+     * assistant reply.
+     */
+    public Mono<String> dispatchAndAwaitReply(
+            String ownerId,
+            String agentId,
+            String externalKey,
+            String text,
+            Map<String, Object> speaker) {
+        return Mono.fromCallable(() -> doDispatch(ownerId, agentId, externalKey, text, speaker))
                 .subscribeOn(Schedulers.boundedElastic());
     }
 
     /** @deprecated use {@link #dispatchAndAwaitReply(String, String, String, String)} */
     @Deprecated
     public Mono<String> dispatchAndAwaitReply(String ownerId, String agentId, String text) {
-        return dispatchAndAwaitReply(ownerId, agentId, null, text);
+        return dispatchAndAwaitReply(ownerId, agentId, null, text, null);
     }
 
-    private String doDispatch(String ownerId, String agentId, String externalKey, String text) {
+    private String doDispatch(
+            String ownerId,
+            String agentId,
+            String externalKey,
+            String text,
+            Map<String, Object> speaker) {
         ManagedSessionDto session = findOrCreateSession(ownerId, agentId, externalKey);
-        long after = postUserMessage(ownerId, session.id(), text);
+        long after = postUserMessage(ownerId, session.id(), text, speaker);
         return awaitReply(ownerId, session.id(), after);
     }
 
@@ -123,7 +142,13 @@ public class ManagedSessionChannelBridge {
      * Posts the user message; returns the highest persisted event sequence so the reply poll can
      * start strictly after the inbound events.
      */
-    private long postUserMessage(String ownerId, String sessionId, String text) {
+    private long postUserMessage(
+            String ownerId, String sessionId, String text, Map<String, Object> speaker) {
+        Map<String, Object> payload = new LinkedHashMap<>();
+        payload.put("text", text);
+        if (speaker != null && !speaker.isEmpty()) {
+            payload.put("speaker", speaker);
+        }
         Map<String, Object> body =
                 Map.of(
                         "events",
@@ -132,7 +157,7 @@ public class ManagedSessionChannelBridge {
                                         "type",
                                         SessionEventTypes.USER_MESSAGE,
                                         "payload",
-                                        Map.of("text", text))));
+                                        payload)));
         List<SessionEventDto> persisted =
                 dataPlane
                         .post()

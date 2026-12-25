@@ -22,14 +22,19 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
+import static org.mockito.Mockito.when;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.sun.net.httpserver.HttpServer;
 import io.agentscope.core.message.Msg;
 import io.agentscope.core.message.MsgRole;
+import io.agentscope.extensions.channel.dingtalk.DingTalkInboundMapper;
 import io.agentscope.extensions.channel.feishu.FeishuAccessTokenProvider;
 import io.agentscope.extensions.channel.feishu.FeishuInboundMapper;
 import io.agentscope.extensions.channel.feishu.FeishuOutboundClient;
@@ -38,9 +43,11 @@ import io.agentscope.harness.agent.gateway.channel.OutboundAddress;
 import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
+import java.util.Map;
 import java.util.concurrent.atomic.AtomicReference;
 import org.junit.jupiter.api.Test;
 import org.springframework.web.reactive.function.client.WebClient;
+import reactor.core.publisher.Mono;
 
 class ChannelWorkBridgeTest {
     private static final ObjectMapper JSON = new ObjectMapper();
@@ -180,5 +187,62 @@ class ChannelWorkBridgeTest {
 
     private static String url(HttpServer server) {
         return "http://127.0.0.1:" + server.getAddress().getPort();
+    }
+
+    @Test
+    void dingtalkInboundForwardsSpeakerMetadataAndPassesSpeakerToSessionBridge() throws Exception {
+        HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        AtomicReference<JsonNode> received = new AtomicReference<>();
+        server.createContext(
+                "/",
+                exchange -> {
+                    received.set(JSON.readTree(exchange.getRequestBody()));
+                    String resp =
+                            "{\"chat\":true,\"ownerId\":\"namespace:default:default\",\"agentId\":\"agent-1\",\"externalKey\":\"verified-channel:ch-1:u1:slot\",\"speaker\":{\"userId\":\"u1\",\"username\":\"zhangsan\",\"displayName\":\"张三\",\"dingtalkNick\":\"钉钉张三\",\"senderStaffId\":\"staff-1\"}}";
+                    byte[] response = resp.getBytes(StandardCharsets.UTF_8);
+                    exchange.getResponseHeaders().add("Content-Type", "application/json");
+                    exchange.sendResponseHeaders(200, response.length);
+                    exchange.getResponseBody().write(response);
+                    exchange.close();
+                });
+        server.start();
+        try {
+            var chat = mock(ManagedSessionChannelBridge.class);
+            when(chat.dispatchAndAwaitReply(
+                            eq("namespace:default:default"),
+                            eq("agent-1"),
+                            eq("verified-channel:ch-1:u1:slot"),
+                            eq("我是谁"),
+                            any()))
+                    .thenReturn(Mono.just("你是张三"));
+            var bridge =
+                    new ChannelWorkBridge(
+                            WebClient.create(url(server)), chat, new ChannelManager());
+            String dtPayload =
+                    "{\"conversationId\":\"cid-1\",\"conversationType\":\"1\",\"msgId\":\"msg-dt-1\",\"senderStaffId\":\"staff-1\",\"senderNick\":\"钉钉张三\",\"msgtype\":\"text\",\"text\":{\"content\":\"我是谁\"}}";
+            var in =
+                    new DingTalkInboundMapper("ch-1", "app-1")
+                            .map(JSON.readTree(dtPayload))
+                            .orElseThrow();
+            Msg reply = bridge.receive(in).block(Duration.ofSeconds(5));
+            assertEquals("你是张三", reply.getTextContent());
+            assertEquals("钉钉张三", received.get().path("senderNick").asText());
+            assertEquals("staff-1", received.get().path("senderStaffId").asText());
+            verify(chat)
+                    .dispatchAndAwaitReply(
+                            eq("namespace:default:default"),
+                            eq("agent-1"),
+                            eq("verified-channel:ch-1:u1:slot"),
+                            eq("我是谁"),
+                            eq(
+                                    Map.of(
+                                            "userId", "u1",
+                                            "username", "zhangsan",
+                                            "displayName", "张三",
+                                            "dingtalkNick", "钉钉张三",
+                                            "senderStaffId", "staff-1")));
+        } finally {
+            server.stop(0);
+        }
     }
 }
