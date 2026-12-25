@@ -4,6 +4,7 @@ import {
   buildCronAutomationBody,
   buildPlaceholderDingtalkProperties,
   channelsForAgent,
+  forwardedDefaultAgentId,
   filterSchedulesByAgent,
   mapAutomationRun,
   mapChannel,
@@ -135,5 +136,23 @@ describe("channels + redact", () => {
     assert.equal(body.enabled, false);
     assert.equal(body.execution.assigneeRef, "bot-a");
     assert.equal(body.triggers[0].schedule, "0 9 * * *");
+  });
+});
+
+describe("channel unbind forwarding", () => {
+  it("forwards empty string when unbind sends null", () => {
+    assert.equal(forwardedDefaultAgentId(null, "bot-a"), "");
+  });
+
+  it("forwards empty string when unbind sends empty string", () => {
+    assert.equal(forwardedDefaultAgentId("", "bot-a"), "");
+  });
+
+  it("keeps current binding when default_agent_id is omitted", () => {
+    assert.equal(forwardedDefaultAgentId(undefined, "bot-a"), "bot-a");
+  });
+
+  it("forwards an explicit new default agent", () => {
+    assert.equal(forwardedDefaultAgentId("bot-b", "bot-a"), "bot-b");
   });
 });

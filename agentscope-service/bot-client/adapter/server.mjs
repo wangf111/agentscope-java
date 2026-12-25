@@ -62,6 +62,7 @@ import {
   mergeMcpServers,
   mergeToolsWithMcp,
   redactSecretsDeep,
+  forwardedDefaultAgentId,
 } from "./plaza-config.mjs";
 import {
   listArtifacts,
@@ -1584,7 +1585,7 @@ async function handle(req, res) {
       const updated = await updateChannel(user.token, channelId, {
         type: current.type,
         dmScope: current.dmScope,
-        defaultAgentId: body.default_agent_id === null ? null : body.default_agent_id || current.defaultAgentId,
+        defaultAgentId: forwardedDefaultAgentId(body.default_agent_id, current.defaultAgentId),
         disabled: body.disabled ?? current.disabled,
         properties: current.properties,
       });

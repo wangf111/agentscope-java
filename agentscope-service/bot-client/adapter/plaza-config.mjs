@@ -161,3 +161,15 @@ export function redactSecretsDeep(value) {
   }
   return out;
 }
+
+/** Decide defaultAgentId forwarded to control-plane PUT.
+ * Unbind (null or "") must forward "" so the control plane clears the binding.
+ * Do not use || on an empty string, which would restore the previous binding.
+ * Omitted field keeps the current binding.
+ */
+export function forwardedDefaultAgentId(incoming, currentDefaultAgentId) {
+  if (incoming === null || incoming === "") return "";
+  if (incoming === undefined) return currentDefaultAgentId ?? "";
+  return incoming;
+}
+
