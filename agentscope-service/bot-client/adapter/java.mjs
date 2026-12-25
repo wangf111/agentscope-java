@@ -9,9 +9,13 @@ export function javaConfig() {
   return { JAVA_BASE, TENANT, NAMESPACE };
 }
 
-export async function javaFetch(pathname, { method = "GET", token, body, headers = {}, raw = false } = {}) {
+export async function javaFetch(pathname, { method = "GET", token, body, headers = {}, raw = false, scope = true } = {}) {
   const requestHeaders = { ...headers };
   if (token) requestHeaders.Authorization = `Bearer ${token}`;
+  if (scope) {
+    if (!requestHeaders["x-agentscope-tenant"]) requestHeaders["x-agentscope-tenant"] = TENANT;
+    if (!requestHeaders["x-agentscope-namespace"]) requestHeaders["x-agentscope-namespace"] = NAMESPACE;
+  }
   let payload = body;
   if (body !== undefined && typeof body === "object" && !(body instanceof Uint8Array) && !Buffer.isBuffer(body)) {
     requestHeaders["Content-Type"] = requestHeaders["Content-Type"] || "application/json";
@@ -243,6 +247,98 @@ export async function adminResetPassword(token, userId, password) {
     token,
     body: { newPassword: password },
   });
+}
+
+export async function deleteAutomation(token, id, expectedVersion) {
+  return javaFetch(
+    `/api/v1/automations/${encodeURIComponent(id)}?expectedVersion=${encodeURIComponent(expectedVersion)}`,
+    { method: "DELETE", token },
+  );
+}
+
+export async function triggerAutomation(token, id, { test = false, idempotencyKey } = {}) {
+  const headers = {};
+  if (idempotencyKey) headers["Idempotency-Key"] = idempotencyKey;
+  const query = test ? "?test=true" : "";
+  return javaFetch(`/api/v1/automations/${encodeURIComponent(id)}/trigger${query}`, {
+    method: "POST",
+    token,
+    headers,
+    body: {},
+  });
+}
+
+export async function listAutomationRuns(token, id, { limit = 25, offset = 0 } = {}) {
+  const data = await javaFetch(
+    `/api/v1/automations/${encodeURIComponent(id)}/runs?limit=${limit}&offset=${offset}`,
+    { token },
+  );
+  return data.items || [];
+}
+
+export async function getAutomationRun(token, id, runId) {
+  return javaFetch(
+    `/api/v1/automations/${encodeURIComponent(id)}/runs/${encodeURIComponent(runId)}`,
+    { token },
+  );
+}
+
+export async function previewAutomationSchedule(token, schedule, timezone) {
+  return javaFetch("/api/v1/automations/schedule-preview", {
+    method: "POST",
+    token,
+    body: { schedule, timezone },
+  });
+}
+
+export async function getAgentDefinition(token, agentId) {
+  return javaFetch(`/api/v1/agents/${encodeURIComponent(agentId)}/definition`, { token });
+}
+
+export async function patchAgentDefinition(token, agentId, definition) {
+  return javaFetch(`/api/v1/agents/${encodeURIComponent(agentId)}/definition`, {
+    method: "PATCH",
+    token,
+    body: definition,
+  });
+}
+
+export async function listChannels(token) {
+  const data = await javaFetch("/api/channels", { token });
+  if (Array.isArray(data)) return data;
+  if (Array.isArray(data?.items)) return data.items;
+  if (Array.isArray(data?.channels)) return data.channels;
+  return [];
+}
+
+export async function listChannelTypes(token) {
+  return javaFetch("/api/channels/types", { token });
+}
+
+export async function createChannel(token, body) {
+  return javaFetch("/api/channels", { method: "POST", token, body });
+}
+
+export async function updateChannel(token, channelId, body) {
+  return javaFetch(`/api/channels/${encodeURIComponent(channelId)}`, {
+    method: "PUT",
+    token,
+    body,
+  });
+}
+
+export async function deleteChannel(token, channelId) {
+  return javaFetch(`/api/channels/${encodeURIComponent(channelId)}`, {
+    method: "DELETE",
+    token,
+  });
+}
+
+export async function setChannelDefaultAgent(token, agentId, channelId) {
+  return javaFetch(
+    `/api/agents/${encodeURIComponent(agentId)}/channels/${encodeURIComponent(channelId)}/default`,
+    { method: "POST", token, body: {} },
+  );
 }
 
 export { TENANT, NAMESPACE };

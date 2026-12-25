@@ -977,14 +977,43 @@ function Detail({
   const [exampleTask, setExampleTask] = useState("");
   const [scheduleError, setScheduleError] = useState("");
   const [schedules, setSchedules] = useState<any[]>([]);
+  const [scheduleName, setScheduleName] = useState("例行任务");
+  const [scheduleCron, setScheduleCron] = useState("0 9 * * 1-5");
+  const [scheduleTz, setScheduleTz] = useState("Asia/Shanghai");
+  const [scheduleRuns, setScheduleRuns] = useState<Record<string, any[]>>({});
+  const [expandedRunId, setExpandedRunId] = useState("");
+  const [mcpServers, setMcpServers] = useState<any[]>([]);
+  const [mcpName, setMcpName] = useState("demo-mcp");
+  const [mcpUrl, setMcpUrl] = useState("https://mcp.example.local/sse");
+  const [mcpError, setMcpError] = useState("");
+  const [channels, setChannels] = useState<any[]>([]);
+  const [channelError, setChannelError] = useState("");
   const [artifactPreview, setArtifactPreview] = useState("");
   const [artifactName, setArtifactName] = useState("");
   const [renaming, setRenaming] = useState(false);
   const [renameValue, setRenameValue] = useState("");
 
-  async function loadSchedules() {
-    const data = await api.schedules();
+  async function loadSchedules(agentId?: string) {
+    const data = await api.schedules(agentId || (view.kind === "bot" ? view.agentId : ""));
     setSchedules(data.schedules || data.items || []);
+  }
+
+  async function loadMcp(agentId: string) {
+    const data = await api.botMcp(agentId);
+    setMcpServers(data.mcp_servers || []);
+  }
+
+  async function loadChannels(agentId: string) {
+    const data = await api.botChannels(agentId);
+    setChannels(data.channels || data.items || []);
+  }
+
+  async function loadBotConfig(agentId: string) {
+    await Promise.all([
+      loadSchedules(agentId),
+      loadMcp(agentId).catch(() => setMcpServers([])),
+      loadChannels(agentId).catch(() => setChannels([])),
+    ]);
   }
 
   useEffect(() => {
@@ -997,9 +1026,13 @@ function Detail({
         setRules(data.profile?.rules || "");
         setExampleTask(data.profile?.example_task || "");
       }).catch(() => undefined);
+      loadBotConfig(view.agentId).catch(() => undefined);
+    } else {
+      setSchedules([]);
+      setMcpServers([]);
+      setChannels([]);
     }
     if (view.kind === "group") api.group(view.groupId).then(setGroup).catch(() => undefined);
-    loadSchedules().catch(() => undefined);
   }, [view]);
 
   useEffect(() => {
@@ -1031,32 +1064,41 @@ function Detail({
 
   async function addSchedule() {
     setScheduleError("");
-    if (view.kind !== "bot" || !detail?.session_id) {
-      setScheduleError("请先保存模型凭证，再添加例行任务。");
+    if (view.kind !== "bot") {
+      setScheduleError("请先打开一个 Bot。");
       return;
     }
-    const creds = await api.credentials();
-    const first = (creds.credentials || [])[0];
-    if (!first) {
-      setScheduleError("请先保存模型凭证，再添加例行任务。");
+    const cron = scheduleCron.trim();
+    const timezone = scheduleTz.trim() || "Asia/Shanghai";
+    if (!cron) {
+      setScheduleError("请填写 cron 表达式。");
       return;
     }
-    await api.createSchedule({
-      name: `${detail.name} 例行任务`,
-      description: "客户端创建的例行任务",
-      cron_expression: "*/30 9-21 * * *",
-      timezone: "Asia/Shanghai",
-      agent_id: view.agentId,
-      chat_model_config: {
-        type: first.data?.type || "moonshot_credential",
-        credential_id: first.id,
-        model: CREDENTIAL_PRESETS[first.data?.type || "moonshot_credential"]?.model || "qwen-plus",
-        parameters: {},
-      },
-      enabled: true,
-      stateful: true,
-    });
-    await loadSchedules();
+    try {
+      await api.previewSchedule(cron, timezone);
+    } catch (error: any) {
+      setScheduleError(error?.message || "cron 表达式无效");
+      return;
+    }
+    try {
+      await api.createSchedule({
+        name: scheduleName.trim() || `${detail?.name || "Bot"} 例行任务`,
+        description: "Bot 广场自定义定时任务（验收用，建议创建后停用）",
+        cron_expression: cron,
+        timezone,
+        agent_id: view.agentId,
+        enabled: false,
+      });
+      await loadSchedules(view.agentId);
+      setScheduleError("");
+    } catch (error: any) {
+      setScheduleError(error?.message || "创建定时任务失败");
+    }
+  }
+
+  async function refreshRuns(scheduleId: string) {
+    const data = await api.scheduleRuns(scheduleId);
+    setScheduleRuns((prev) => ({ ...prev, [scheduleId]: data.runs || data.items || [] }));
   }
 
   return (
@@ -1134,39 +1176,250 @@ function Detail({
               </div>
             ) : null}
             <div className="block">
-              <h3>例行任务</h3>
-              {(schedules || [])
-                .filter((item) => view.kind !== "bot" || item.agent_id === view.agentId)
-                .map((item) => {
-                  const enabled = item.data?.enabled !== false;
-                  return (
-                    <div key={item.id} className="schedule-row">
+              <h3>定时任务</h3>
+              <div className="muted">按当前 Bot 过滤（execution.assigneeRef）。验收请用自定义 cron，创建后保持停用，或手动触发一次查看运行记录。</div>
+              {(schedules || []).map((item) => {
+                const enabled = item.data?.enabled !== false && item.enabled !== false;
+                const runs = scheduleRuns[item.id] || [];
+                return (
+                  <div key={item.id} className="config-card">
+                    <div className="schedule-row">
                       <div>
                         <div>{item.data?.name || item.name}</div>
-                        <div className="muted">{item.data?.cron_expression || "定时任务"} · {enabled ? "运行中" : "已关闭"}</div>
+                        <div className="muted">{item.data?.cron_expression || "—"} · {item.data?.timezone || "Asia/Shanghai"} · {enabled ? "运行中" : "已停用"}</div>
                       </div>
-                      <button
-                        className={`switch${enabled ? " on" : ""}`}
-                        onClick={async () => {
-                          await api.patchSchedule(item.id, { enabled: !enabled });
-                          await loadSchedules();
-                        }}
-                      />
+                      <div className="row-actions">
+                        <button
+                          className={`switch${enabled ? " on" : ""}`}
+                          title={enabled ? "停用" : "启用"}
+                          onClick={async () => {
+                            await api.patchSchedule(item.id, { enabled: !enabled });
+                            await loadSchedules(view.kind === "bot" ? view.agentId : "");
+                          }}
+                        />
+                        <button
+                          className="soft-btn"
+                          onClick={async () => {
+                            setScheduleError("");
+                            try {
+                              await api.triggerSchedule(item.id, { test: true });
+                              await refreshRuns(item.id);
+                            } catch (error: any) {
+                              setScheduleError(error?.message || "手动触发失败");
+                            }
+                          }}
+                        >
+                          手动触发
+                        </button>
+                        <button
+                          className="soft-btn"
+                          onClick={async () => {
+                            await refreshRuns(item.id);
+                          }}
+                        >
+                          运行记录
+                        </button>
+                        <button
+                          className="soft-btn danger"
+                          onClick={async () => {
+                            await api.deleteSchedule(item.id);
+                            await loadSchedules(view.kind === "bot" ? view.agentId : "");
+                          }}
+                        >
+                          删除
+                        </button>
+                      </div>
                     </div>
-                  );
-                })}
+                    {runs.length ? (
+                      <div className="run-list">
+                        {runs.map((run: any) => (
+                          <button
+                            key={run.id}
+                            className="run-row"
+                            onClick={() => setExpandedRunId(expandedRunId === run.id ? "" : run.id)}
+                          >
+                            <span>{run.status || "unknown"}</span>
+                            <span className="muted">{run.source || ""} · {run.created_at || run.started_at || ""}</span>
+                            {expandedRunId === run.id && run.output ? (
+                              <pre className="run-output">{String(run.output).slice(0, 1200)}</pre>
+                            ) : null}
+                          </button>
+                        ))}
+                      </div>
+                    ) : null}
+                  </div>
+                );
+              })}
               {view.kind === "bot" ? (
-                <button className="soft-btn" onClick={addSchedule}>添加每 30 分钟任务</button>
+                <div className="config-form">
+                  <input className="field" value={scheduleName} onChange={(e) => setScheduleName(e.target.value)} placeholder="任务名称" />
+                  <input className="field" value={scheduleCron} onChange={(e) => setScheduleCron(e.target.value)} placeholder="cron，例如 0 9 * * 1-5" />
+                  <input className="field" value={scheduleTz} onChange={(e) => setScheduleTz(e.target.value)} placeholder="时区 Asia/Shanghai" />
+                  <button className="soft-btn" onClick={addSchedule}>新建定时任务（默认停用）</button>
+                </div>
               ) : (
-                <div className="muted">打开一个 Bot 后可以设置例行任务。</div>
+                <div className="muted">打开一个 Bot 后可以设置定时任务。</div>
               )}
               {scheduleError ? <div className="error">{scheduleError}</div> : null}
             </div>
             <div className="block">
-              <h3>建议</h3>
+              <h3>连接器（MCP）</h3>
+              <div className="muted">写入当前 Agent 的 mcpServers；本刀只做保存与读回，凭据用占位符。</div>
+              {(mcpServers || []).map((server: any, index: number) => (
+                <div key={`${server.name}-${index}`} className="config-card">
+                  <div className="schedule-row">
+                    <div>
+                      <div>{server.name}</div>
+                      <div className="muted">{server.url || server.command || "—"}</div>
+                    </div>
+                    <div className="row-actions">
+                      <button
+                        className="soft-btn"
+                        onClick={async () => {
+                          if (view.kind !== "bot") return;
+                          setMcpError("");
+                          const nextUrl = window.prompt("修改 MCP URL", server.url || "");
+                          if (nextUrl == null) return;
+                          try {
+                            const next = mcpServers.map((item: any, i: number) =>
+                              i === index ? { ...item, url: nextUrl.trim() } : item,
+                            );
+                            const saved = await api.saveBotMcp(view.agentId, next);
+                            setMcpServers(saved.mcp_servers || next);
+                          } catch (error: any) {
+                            setMcpError(error?.message || "修改失败");
+                          }
+                        }}
+                      >
+                        修改
+                      </button>
+                      <button
+                        className="soft-btn danger"
+                        onClick={async () => {
+                          if (view.kind !== "bot") return;
+                          setMcpError("");
+                          try {
+                            const next = mcpServers.filter((_: any, i: number) => i !== index);
+                            const saved = await api.saveBotMcp(view.agentId, next);
+                            setMcpServers(saved.mcp_servers || next);
+                          } catch (error: any) {
+                            setMcpError(error?.message || "删除失败");
+                          }
+                        }}
+                      >
+                        删除
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              ))}
               {view.kind === "bot" ? (
-                <button className="soft-btn" onClick={addSchedule}>创建例行任务</button>
+                <div className="config-form">
+                  <input className="field" value={mcpName} onChange={(e) => setMcpName(e.target.value)} placeholder="连接名（字母数字_-）" />
+                  <input className="field" value={mcpUrl} onChange={(e) => setMcpUrl(e.target.value)} placeholder="https://..." />
+                  <button
+                    className="soft-btn"
+                    onClick={async () => {
+                      setMcpError("");
+                      const name = mcpName.trim();
+                      const url = mcpUrl.trim();
+                      if (!name || !url) {
+                        setMcpError("请填写连接名和 URL");
+                        return;
+                      }
+                      try {
+                        const next = [
+                          ...mcpServers.filter((item: any) => item.name !== name),
+                          {
+                            name,
+                            url,
+                            headers: { Authorization: "Bearer PLACEHOLDER_TOKEN" },
+                          },
+                        ];
+                        const saved = await api.saveBotMcp(view.agentId, next);
+                        setMcpServers(saved.mcp_servers || next);
+                      } catch (error: any) {
+                        setMcpError(error?.message || "保存 MCP 失败");
+                      }
+                    }}
+                  >
+                    保存 MCP 连接
+                  </button>
+                </div>
               ) : null}
+              {mcpError ? <div className="error">{mcpError}</div> : null}
+            </div>
+            <div className="block">
+              <h3>即时通讯（钉钉）</h3>
+              <div className="muted">第一期只做钉钉；一律以停用状态保存占位凭据，绑定到当前 Bot。</div>
+              {(channels || []).map((channel: any) => (
+                <div key={channel.channel_id} className="config-card">
+                  <div className="schedule-row">
+                    <div>
+                      <div>{channel.channel_id}</div>
+                      <div className="muted">{channel.type} · {channel.disabled !== false ? "已停用" : "启用"} · 默认 Agent {channel.default_agent_id || "—"}</div>
+                    </div>
+                    <div className="row-actions">
+                      <button
+                        className="soft-btn"
+                        onClick={async () => {
+                          if (view.kind !== "bot") return;
+                          setChannelError("");
+                          try {
+                            await api.patchBotChannel(view.agentId, channel.channel_id, { default_agent_id: null });
+                            await loadChannels(view.agentId);
+                          } catch (error: any) {
+                            setChannelError(error?.message || "解绑失败");
+                          }
+                        }}
+                      >
+                        解绑
+                      </button>
+                      <button
+                        className="soft-btn danger"
+                        onClick={async () => {
+                          if (view.kind !== "bot") return;
+                          setChannelError("");
+                          try {
+                            await api.deleteBotChannel(view.agentId, channel.channel_id);
+                            await loadChannels(view.agentId);
+                          } catch (error: any) {
+                            setChannelError(error?.message || "删除失败");
+                          }
+                        }}
+                      >
+                        删除
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              ))}
+              {view.kind === "bot" ? (
+                <button
+                  className="soft-btn"
+                  onClick={async () => {
+                    setChannelError("");
+                    try {
+                      await api.createBotChannel(view.agentId, {
+                        properties: {
+                          appKey: "PLACEHOLDER_APP_KEY",
+                          appSecret: "PLACEHOLDER_APP_SECRET",
+                          robotCode: "PLACEHOLDER_ROBOT_CODE",
+                        },
+                      });
+                      await loadChannels(view.agentId);
+                    } catch (error: any) {
+                      setChannelError(error?.message || "创建钉钉渠道失败");
+                    }
+                  }}
+                >
+                  添加钉钉渠道（占位·停用）
+                </button>
+              ) : null}
+              {channelError ? <div className="error">{channelError}</div> : null}
+            </div>
+            <div className="block">
+              <h3>建议</h3>
               {view.kind === "bot" && home?.primary_bot_id !== view.agentId ? (
                 <button
                   className="soft-btn"

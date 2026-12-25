@@ -1,0 +1,163 @@
+/** Pure helpers for Bot plaza schedule / MCP / channel config. */
+
+export function mapSchedule(item) {
+  const triggers = Array.isArray(item.triggers) ? item.triggers : [];
+  const trigger =
+    triggers.find((entry) => entry.type === "cron") ||
+    (item.triggerType === "cron" ? item.triggerConfig || {} : {}) ||
+    {};
+  const agentId =
+    item.execution?.assigneeRef ||
+    item.assigneeRef ||
+    item.assignee ||
+    item.triggerConfig?.assigneeRef ||
+    "";
+  const cronExpression =
+    trigger.schedule ||
+    item.triggerConfig?.schedule ||
+    (typeof item.schedule === "string" ? item.schedule : "") ||
+    "";
+  const timezone = trigger.timezone || item.triggerConfig?.timezone || item.timezone || "Asia/Shanghai";
+  return {
+    id: item.id,
+    name: item.name,
+    agent_id: agentId,
+    enabled: item.enabled !== false,
+    version: item.version,
+    data: {
+      name: item.name,
+      enabled: item.enabled !== false,
+      cron_expression: cronExpression,
+      timezone,
+      agent_id: agentId,
+    },
+  };
+}
+
+/** Filter automations by assigneeRef (execution.assigneeRef). */
+export function filterSchedulesByAgent(items, agentId) {
+  if (!agentId) return items;
+  return items.filter((item) => item.agent_id === agentId || item.data?.agent_id === agentId);
+}
+
+export function mapAutomationRun(run) {
+  return {
+    id: run.id,
+    status: run.status,
+    source: run.source || run.triggerType || "",
+    created_at: run.createdAt || "",
+    started_at: run.startedAt || "",
+    completed_at: run.completedAt || "",
+    output: typeof run.output === "string" ? run.output : run.output == null ? "" : JSON.stringify(run.output),
+  };
+}
+
+export function buildCronAutomationBody({
+  tenant,
+  namespace,
+  name,
+  description,
+  agentId,
+  cronExpression,
+  timezone,
+  enabled = true,
+}) {
+  return {
+    tenant,
+    namespace,
+    name: name || "例行任务",
+    description: description || "",
+    enabled: enabled !== false,
+    execution: {
+      runbook: description || name || "按计划执行例行任务",
+      assigneeType: "agent",
+      assigneeRef: agentId,
+      outputMode: "run_only",
+      completionPolicy: "automatic",
+      concurrencyPolicy: "skip",
+      queueTimeoutSeconds: 60,
+      runTimeoutSeconds: 600,
+    },
+    triggers: [
+      {
+        id: crypto.randomUUID(),
+        type: "cron",
+        enabled: true,
+        schedule: cronExpression,
+        timezone: timezone || "Asia/Shanghai",
+      },
+    ],
+  };
+}
+
+export function mergeMcpServers(currentServers, nextServers) {
+  const list = Array.isArray(nextServers) ? nextServers : [];
+  for (const server of list) {
+    if (!server || typeof server.name !== "string" || !/^[A-Za-z0-9_-]{1,64}$/.test(server.name)) {
+      throw new Error("MCP 连接名只能包含字母、数字、下划线和连字符，最长 64");
+    }
+    if (server.url && !/^https?:\/\//.test(server.url)) {
+      throw new Error("MCP 连接 URL 必须以 http:// 或 https:// 开头");
+    }
+  }
+  return list;
+}
+
+/** Preserve non-mcp toolsets; sync mcp_toolset entries to match servers. */
+export function mergeToolsWithMcp(currentTools, servers) {
+  const tools = Array.isArray(currentTools) ? currentTools : [];
+  const kept = tools.filter((t) => t?.type !== "mcp_toolset");
+  const byName = new Map(
+    tools.filter((t) => t?.type === "mcp_toolset").map((t) => [t.mcpServerName, t]),
+  );
+  for (const server of servers) {
+    const existing = byName.get(server.name);
+    kept.push(
+      existing || {
+        type: "mcp_toolset",
+        mcpServerName: server.name,
+        defaultConfig: { enabled: true, permissionPolicy: { type: "always_ask" } },
+        configs: [],
+      },
+    );
+  }
+  return kept;
+}
+
+export function buildPlaceholderDingtalkProperties() {
+  return {
+    appKey: "PLACEHOLDER_APP_KEY",
+    appSecret: "PLACEHOLDER_APP_SECRET",
+    robotCode: "PLACEHOLDER_ROBOT_CODE",
+  };
+}
+
+export function mapChannel(channel) {
+  return {
+    channel_id: channel.channelId || channel.channel_id || "",
+    type: channel.type || "",
+    disabled: channel.disabled !== false,
+    default_agent_id: channel.defaultAgentId || channel.default_agent_id || "",
+    started: Boolean(channel.started),
+    last_error: channel.lastError || channel.last_error || "",
+    properties: channel.properties || {},
+  };
+}
+
+export function channelsForAgent(channels, agentId) {
+  return (channels || []).filter((ch) => (ch.default_agent_id || ch.defaultAgentId) === agentId);
+}
+
+export function redactSecretsDeep(value) {
+  if (Array.isArray(value)) return value.map(redactSecretsDeep);
+  if (!value || typeof value !== "object") return value;
+  const out = {};
+  for (const [k, v] of Object.entries(value)) {
+    if (/secret|password|token|apikey|api_key|authorization/i.test(k) && typeof v === "string" && v && v !== "********") {
+      out[k] = "********";
+    } else {
+      out[k] = redactSecretsDeep(v);
+    }
+  }
+  return out;
+}

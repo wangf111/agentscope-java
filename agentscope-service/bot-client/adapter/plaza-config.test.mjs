@@ -1,0 +1,139 @@
+import assert from "node:assert/strict";
+import { describe, it } from "node:test";
+import {
+  buildCronAutomationBody,
+  buildPlaceholderDingtalkProperties,
+  channelsForAgent,
+  filterSchedulesByAgent,
+  mapAutomationRun,
+  mapChannel,
+  mapSchedule,
+  mergeMcpServers,
+  mergeToolsWithMcp,
+  redactSecretsDeep,
+} from "./plaza-config.mjs";
+
+describe("mapSchedule + filter", () => {
+  it("maps cron trigger and assigneeRef", () => {
+    const mapped = mapSchedule({
+      id: "a1",
+      name: "daily",
+      enabled: true,
+      execution: { assigneeRef: "bot-a" },
+      triggers: [{ type: "cron", schedule: "0 9 * * 1-5", timezone: "Asia/Shanghai" }],
+    });
+    assert.equal(mapped.agent_id, "bot-a");
+    assert.equal(mapped.data.cron_expression, "0 9 * * 1-5");
+    assert.equal(mapped.data.timezone, "Asia/Shanghai");
+  });
+
+  it("maps list summary assignee field", () => {
+    const mapped = mapSchedule({
+      id: "a2",
+      name: "summary",
+      enabled: true,
+      assignee: "bot-b",
+      triggers: null,
+    });
+    assert.equal(mapped.agent_id, "bot-b");
+  });
+
+  it("filters by assigneeRef", () => {
+    const items = [
+      mapSchedule({ id: "1", name: "x", execution: { assigneeRef: "bot-a" }, triggers: [] }),
+      mapSchedule({ id: "2", name: "y", execution: { assigneeRef: "bot-b" }, triggers: [] }),
+    ];
+    assert.deepEqual(
+      filterSchedulesByAgent(items, "bot-a").map((i) => i.id),
+      ["1"],
+    );
+  });
+});
+
+describe("MCP merge helpers", () => {
+  it("validates and replaces mcp servers", () => {
+    const servers = mergeMcpServers([], [
+      { name: "demo-mcp", url: "https://example.com/sse", headers: { Authorization: "Bearer PLACEHOLDER_TOKEN" } },
+    ]);
+    assert.equal(servers.length, 1);
+    assert.equal(servers[0].name, "demo-mcp");
+  });
+
+  it("rejects bad names and urls", () => {
+    assert.throws(() => mergeMcpServers([], [{ name: "bad name", url: "https://x" }]));
+    assert.throws(() => mergeMcpServers([], [{ name: "ok", url: "ftp://x" }]));
+  });
+
+  it("preserves non-mcp tools and syncs mcp_toolset", () => {
+    const tools = mergeToolsWithMcp(
+      [
+        { type: "builtin", name: "search" },
+        { type: "mcp_toolset", mcpServerName: "old", defaultConfig: { enabled: true } },
+      ],
+      [{ name: "demo-mcp", url: "https://example.com" }],
+    );
+    assert.equal(tools.some((t) => t.type === "builtin"), true);
+    assert.equal(tools.filter((t) => t.type === "mcp_toolset").length, 1);
+    assert.equal(tools.find((t) => t.type === "mcp_toolset").mcpServerName, "demo-mcp");
+  });
+});
+
+describe("channels + redact", () => {
+  it("builds placeholder dingtalk properties", () => {
+    const props = buildPlaceholderDingtalkProperties();
+    assert.equal(props.appKey, "PLACEHOLDER_APP_KEY");
+    assert.equal(props.appSecret, "PLACEHOLDER_APP_SECRET");
+  });
+
+  it("filters channels by default agent", () => {
+    const items = channelsForAgent(
+      [
+        mapChannel({ channelId: "c1", type: "dingtalk", disabled: true, defaultAgentId: "bot-a", properties: {} }),
+        mapChannel({ channelId: "c2", type: "dingtalk", disabled: true, defaultAgentId: "bot-b", properties: {} }),
+      ],
+      "bot-a",
+    );
+    assert.equal(items.length, 1);
+    assert.equal(items[0].channel_id, "c1");
+    assert.equal(items[0].disabled, true);
+  });
+
+  it("redacts secret-looking fields", () => {
+    const redacted = redactSecretsDeep({
+      appSecret: "real-secret",
+      Authorization: "Bearer real-token",
+      nested: { api_key: "abc", keep: "ok" },
+    });
+    assert.equal(redacted.appSecret, "********");
+    assert.equal(redacted.Authorization, "********");
+    assert.equal(redacted.nested.api_key, "********");
+    assert.equal(redacted.nested.keep, "ok");
+  });
+
+  it("maps automation run", () => {
+    const run = mapAutomationRun({
+      id: "r1",
+      status: "completed",
+      source: "manual",
+      createdAt: "2026-01-01T00:00:00Z",
+      output: { text: "ok" },
+    });
+    assert.equal(run.status, "completed");
+    assert.match(run.output, /ok/);
+  });
+
+  it("buildCronAutomationBody sets assigneeRef and cron", () => {
+    const body = buildCronAutomationBody({
+      tenant: "default",
+      namespace: "default",
+      name: "t",
+      agentId: "bot-a",
+      cronExpression: "0 9 * * *",
+      timezone: "Asia/Shanghai",
+      enabled: false,
+    });
+    assert.equal(body.enabled, false);
+    assert.equal(body.execution.assigneeRef, "bot-a");
+    assert.equal(body.triggers[0].schedule, "0 9 * * *");
+  });
+});

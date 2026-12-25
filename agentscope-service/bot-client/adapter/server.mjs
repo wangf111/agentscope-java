@@ -18,13 +18,21 @@ import {
   archiveAgent,
   createAgent,
   createAutomation,
+  createChannel,
   createChat,
+  deleteAutomation,
+  deleteChannel,
   getAgent,
+  getAgentDefinition,
   getAutomation,
+  getAutomationRun,
   getControlSession,
   interruptRuntimeSession,
   listAgents,
+  listAutomationRuns,
   listAutomations,
+  listChannelTypes,
+  listChannels,
   listChatAgents,
   listChats,
   listEvents,
@@ -32,12 +40,29 @@ import {
   meJava,
   NAMESPACE,
   openEventStream,
+  patchAgentDefinition,
+  previewAutomationSchedule,
   renameAgent,
   resolveRuntimeSession,
   sendTurn,
+  setChannelDefaultAgent,
   TENANT,
+  triggerAutomation,
   updateAutomation,
+  updateChannel,
 } from "./java.mjs";
+import {
+  buildCronAutomationBody,
+  buildPlaceholderDingtalkProperties,
+  channelsForAgent,
+  filterSchedulesByAgent,
+  mapAutomationRun,
+  mapChannel,
+  mapSchedule,
+  mergeMcpServers,
+  mergeToolsWithMcp,
+  redactSecretsDeep,
+} from "./plaza-config.mjs";
 import {
   listArtifacts,
   prepareWorkspace,
@@ -364,23 +389,6 @@ async function proxyJava(req, res, user, pathname, search = "") {
     "Cache-Control": "no-store",
   });
   res.end(text);
-}
-
-function mapSchedule(item) {
-  const trigger = (item.triggers || []).find((entry) => entry.type === "cron") || {};
-  const agentId = item.execution?.assigneeRef || store.state.schedules[item.id] || "";
-  return {
-    id: item.id,
-    name: item.name,
-    agent_id: agentId,
-    data: {
-      name: item.name,
-      enabled: item.enabled !== false,
-      cron_expression: trigger.schedule || item.triggerConfig?.schedule || "",
-      timezone: trigger.timezone || "Asia/Shanghai",
-      agent_id: agentId,
-    },
-  };
 }
 
 async function loginSsoUser(profile) {
@@ -1341,42 +1349,91 @@ async function handle(req, res) {
   }
 
   if (method === "GET" && (pathname === "/schedule/" || pathname === "/schedule")) {
-    const items = (await listAutomations(user.token)).map(mapSchedule);
+    const agentId = url.searchParams.get("agent_id") || "";
+    let items = (await listAutomations(user.token)).map(mapSchedule);
+    items = filterSchedulesByAgent(items, agentId);
+    // List summaries often omit triggers; enrich when cron is missing so refresh can读回.
+    items = await Promise.all(
+      items.map(async (item) => {
+        if (item.data?.cron_expression) return item;
+        try {
+          const detail = await getAutomation(user.token, item.id);
+          return mapSchedule(detail.automation || detail);
+        } catch {
+          return item;
+        }
+      }),
+    );
+    if (agentId) items = filterSchedulesByAgent(items, agentId);
     json(res, 200, { schedules: items, items });
     return;
   }
   if (method === "POST" && (pathname === "/schedule/" || pathname === "/schedule")) {
     const body = await readJson(req);
-    const created = await createAutomation(user.token, {
-      tenant: TENANT,
-      namespace: NAMESPACE,
-      name: body.name || "例行任务",
-      description: body.description || "",
-      enabled: body.enabled !== false,
-      execution: {
-        runbook: body.description || body.name || "按计划执行例行任务",
-        assigneeType: "agent",
-        assigneeRef: body.agent_id,
-        outputMode: "run_only",
-        completionPolicy: "automatic",
-        concurrencyPolicy: "skip",
-        queueTimeoutSeconds: 60,
-        runTimeoutSeconds: 600,
-      },
-      triggers: [
-        {
-          id: id(),
-          type: "cron",
-          enabled: true,
-          schedule: body.cron_expression || "*/30 9-21 * * *",
-          timezone: body.timezone || "Asia/Shanghai",
-        },
-      ],
-    });
+    if (!body.agent_id) return fail(res, 400, "缺少 agent_id");
+    const cronExpression = String(body.cron_expression || "").trim();
+    const timezone = body.timezone || "Asia/Shanghai";
+    if (!cronExpression) return fail(res, 400, "请填写 cron 表达式");
+    try {
+      await previewAutomationSchedule(user.token, cronExpression, timezone);
+    } catch (error) {
+      return fail(res, error.status || 400, error.message || "cron 表达式无效");
+    }
+    const created = await createAutomation(
+      user.token,
+      buildCronAutomationBody({
+        tenant: TENANT,
+        namespace: NAMESPACE,
+        name: body.name || "例行任务",
+        description: body.description || "",
+        agentId: body.agent_id,
+        cronExpression,
+        timezone,
+        enabled: body.enabled !== false,
+      }),
+    );
     const automation = created.automation || created;
-    store.state.schedules[automation.id] = body.agent_id;
-    store.save();
     json(res, 200, mapSchedule(automation));
+    return;
+  }
+  if (method === "POST" && pathname === "/schedule/preview") {
+    const body = await readJson(req);
+    try {
+      const preview = await previewAutomationSchedule(
+        user.token,
+        String(body.cron_expression || body.schedule || "").trim(),
+        body.timezone || "Asia/Shanghai",
+      );
+      json(res, 200, preview);
+    } catch (error) {
+      fail(res, error.status || 400, error.message || "cron 表达式无效");
+    }
+    return;
+  }
+  const scheduleRunMatch = pathname.match(/^\/schedule\/([^/]+)\/runs(?:\/([^/]+))?$/);
+  if (scheduleRunMatch) {
+    const scheduleId = scheduleRunMatch[1];
+    const runId = scheduleRunMatch[2];
+    if (method === "GET" && !runId) {
+      const items = (await listAutomationRuns(user.token, scheduleId)).map(mapAutomationRun);
+      json(res, 200, { runs: items, items });
+      return;
+    }
+    if (method === "GET" && runId) {
+      const detail = await getAutomationRun(user.token, scheduleId, runId);
+      const run = detail.run || detail;
+      json(res, 200, { run: mapAutomationRun(run), detail: redactSecretsDeep(detail) });
+      return;
+    }
+  }
+  const scheduleTriggerMatch = pathname.match(/^\/schedule\/([^/]+)\/trigger$/);
+  if (scheduleTriggerMatch && method === "POST") {
+    const body = await readJson(req).catch(() => ({}));
+    const triggered = await triggerAutomation(user.token, scheduleTriggerMatch[1], {
+      test: Boolean(body?.test),
+      idempotencyKey: body?.idempotency_key || randomUUID(),
+    });
+    json(res, 200, redactSecretsDeep(triggered));
     return;
   }
   const scheduleMatch = pathname.match(/^\/schedule\/([^/]+)$/);
@@ -1384,18 +1441,157 @@ async function handle(req, res) {
     const body = await readJson(req);
     const current = await getAutomation(user.token, scheduleMatch[1]);
     const automation = current.automation || current;
+    const nextTriggers = Array.isArray(body.triggers)
+      ? body.triggers
+      : automation.triggers || [];
+    if (body.cron_expression) {
+      const timezone = body.timezone || nextTriggers.find((t) => t.type === "cron")?.timezone || "Asia/Shanghai";
+      try {
+        await previewAutomationSchedule(user.token, String(body.cron_expression).trim(), timezone);
+      } catch (error) {
+        return fail(res, error.status || 400, error.message || "cron 表达式无效");
+      }
+      const cron = nextTriggers.find((t) => t.type === "cron");
+      if (cron) {
+        cron.schedule = String(body.cron_expression).trim();
+        cron.timezone = timezone;
+      } else {
+        nextTriggers.push({
+          id: id(),
+          type: "cron",
+          enabled: true,
+          schedule: String(body.cron_expression).trim(),
+          timezone,
+        });
+      }
+    }
     const updated = await updateAutomation(user.token, scheduleMatch[1], {
       tenant: automation.tenant || TENANT,
       namespace: automation.namespace || NAMESPACE,
-      name: automation.name,
-      description: automation.description || "",
+      name: body.name || automation.name,
+      description: body.description ?? automation.description ?? "",
       enabled: body.enabled ?? automation.enabled,
       execution: automation.execution,
-      triggers: automation.triggers,
+      triggers: nextTriggers,
       expectedVersion: automation.version,
     });
     json(res, 200, mapSchedule(updated.automation || updated));
     return;
+  }
+  if (scheduleMatch && method === "DELETE") {
+    const current = await getAutomation(user.token, scheduleMatch[1]);
+    const automation = current.automation || current;
+    const archived = await deleteAutomation(user.token, scheduleMatch[1], automation.version);
+    json(res, 200, { ok: true, automation: mapSchedule(archived.automation || archived) });
+    return;
+  }
+
+  const mcpMatchBot = pathname.match(/^\/bot-plaza\/bots\/([^/]+)\/mcp(?:\/([^/]+))?$/);
+  if (mcpMatchBot) {
+    const agentId = mcpMatchBot[1];
+    const serverName = mcpMatchBot[2] ? decodeURIComponent(mcpMatchBot[2]) : "";
+    const defBody = await getAgentDefinition(user.token, agentId);
+    const definition = defBody.definition || defBody;
+    if (method === "GET" && !serverName) {
+      json(res, 200, redactSecretsDeep({
+        mcp_servers: definition.mcpServers || [],
+        tools: definition.tools || [],
+      }));
+      return;
+    }
+    if (method === "PUT" && !serverName) {
+      const body = await readJson(req);
+      const servers = mergeMcpServers(definition.mcpServers || [], body.mcp_servers || body.mcpServers || []);
+      const tools = mergeToolsWithMcp(definition.tools || [], servers);
+      const complete = {
+        name: definition.name,
+        description: definition.description,
+        system: definition.system,
+        model: definition.model,
+        maxIters: definition.maxIters,
+        tools,
+        mcpServers: servers,
+        skills: definition.skills,
+        workspacePath: definition.workspacePath,
+        workspaceId: definition.workspaceId,
+        defaultEnvironmentId: definition.defaultEnvironmentId,
+        defaultVaultIds: definition.defaultVaultIds,
+        defaultMemoryStoreIds: definition.defaultMemoryStoreIds,
+        version: definition.version,
+      };
+      const saved = await patchAgentDefinition(user.token, agentId, complete);
+      const next = saved.definition || saved;
+      json(res, 200, redactSecretsDeep({
+        mcp_servers: next.mcpServers || [],
+        tools: next.tools || [],
+      }));
+      return;
+    }
+    return fail(res, 405, "不支持的 MCP 操作");
+  }
+
+  const channelBotMatch = pathname.match(/^\/bot-plaza\/bots\/([^/]+)\/channels(?:\/([^/]+))?$/);
+  if (channelBotMatch) {
+    const agentId = channelBotMatch[1];
+    const channelId = channelBotMatch[2] ? decodeURIComponent(channelBotMatch[2]) : "";
+    if (method === "GET" && !channelId) {
+      const all = await listChannels(user.token);
+      const items = channelsForAgent(all.map(mapChannel), agentId).map(redactSecretsDeep);
+      json(res, 200, { channels: items, items });
+      return;
+    }
+    if (method === "POST" && !channelId) {
+      const body = await readJson(req);
+      const type = body.type || "dingtalk";
+      if (type !== "dingtalk") return fail(res, 400, "本阶段仅支持钉钉渠道");
+      const newId =
+        String(body.channel_id || body.channelId || "").trim() ||
+        `dingtalk-${agentId.slice(0, 8)}-${Date.now().toString(36)}`;
+      const properties = {
+        ...buildPlaceholderDingtalkProperties(),
+        ...(body.properties && typeof body.properties === "object" ? body.properties : {}),
+      };
+      // Always force disabled + placeholder secrets for this slice.
+      properties.appKey = properties.appKey || "PLACEHOLDER_APP_KEY";
+      properties.appSecret = "PLACEHOLDER_APP_SECRET";
+      properties.robotCode = properties.robotCode || "PLACEHOLDER_ROBOT_CODE";
+      const created = await createChannel(user.token, {
+        channelId: newId,
+        type: "dingtalk",
+        dmScope: body.dm_scope || "PER_PEER",
+        defaultAgentId: agentId,
+        disabled: true,
+        properties,
+      });
+      try {
+        await setChannelDefaultAgent(user.token, agentId, newId);
+      } catch {
+        // create already set defaultAgentId; binding endpoint is best-effort
+      }
+      json(res, 200, redactSecretsDeep(mapChannel(created)));
+      return;
+    }
+    if (method === "DELETE" && channelId) {
+      await deleteChannel(user.token, channelId);
+      json(res, 200, { ok: true });
+      return;
+    }
+    if (method === "PATCH" && channelId) {
+      const body = await readJson(req);
+      const all = await listChannels(user.token);
+      const current = (Array.isArray(all) ? all : []).find((item) => item.channelId === channelId);
+      if (!current) return fail(res, 404, "渠道不存在");
+      const updated = await updateChannel(user.token, channelId, {
+        type: current.type,
+        dmScope: current.dmScope,
+        defaultAgentId: body.default_agent_id === null ? null : body.default_agent_id || current.defaultAgentId,
+        disabled: body.disabled ?? current.disabled,
+        properties: current.properties,
+      });
+      json(res, 200, redactSecretsDeep(mapChannel(updated)));
+      return;
+    }
+    return fail(res, 405, "不支持的渠道操作");
   }
 
   fail(res, 404, `未实现接口 ${method} ${pathname}`);

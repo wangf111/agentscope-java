@@ -245,11 +245,50 @@ export const api = {
         },
       }),
     }),
-  schedules: () => request<any>("/schedule/"),
+  schedules: (agentId = "") =>
+    request<any>(`/schedule/${agentId ? `?agent_id=${encodeURIComponent(agentId)}` : ""}`),
   createSchedule: (body: Record<string, unknown>) =>
     request("/schedule/", { method: "POST", body: JSON.stringify(body) }),
   patchSchedule: (id: string, body: Record<string, unknown>) =>
     request(`/schedule/${id}`, { method: "PATCH", body: JSON.stringify(body) }),
+  deleteSchedule: (id: string) =>
+    request(`/schedule/${id}`, { method: "DELETE" }),
+  previewSchedule: (cron_expression: string, timezone = "Asia/Shanghai") =>
+    request<any>("/schedule/preview", {
+      method: "POST",
+      body: JSON.stringify({ cron_expression, timezone }),
+    }),
+  triggerSchedule: (id: string, body: Record<string, unknown> = {}) =>
+    request<any>(`/schedule/${id}/trigger`, {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
+  scheduleRuns: (id: string) => request<any>(`/schedule/${id}/runs`),
+  scheduleRun: (id: string, runId: string) =>
+    request<any>(`/schedule/${id}/runs/${runId}`),
+  botMcp: (agentId: string) =>
+    request<any>(`/bot-plaza/bots/${agentId}/mcp`),
+  saveBotMcp: (agentId: string, mcp_servers: unknown[]) =>
+    request<any>(`/bot-plaza/bots/${agentId}/mcp`, {
+      method: "PUT",
+      body: JSON.stringify({ mcp_servers }),
+    }),
+  botChannels: (agentId: string) =>
+    request<any>(`/bot-plaza/bots/${agentId}/channels`),
+  createBotChannel: (agentId: string, body: Record<string, unknown> = {}) =>
+    request<any>(`/bot-plaza/bots/${agentId}/channels`, {
+      method: "POST",
+      body: JSON.stringify({ type: "dingtalk", ...body }),
+    }),
+  patchBotChannel: (agentId: string, channelId: string, body: Record<string, unknown>) =>
+    request<any>(`/bot-plaza/bots/${agentId}/channels/${encodeURIComponent(channelId)}`, {
+      method: "PATCH",
+      body: JSON.stringify(body),
+    }),
+  deleteBotChannel: (agentId: string, channelId: string) =>
+    request(`/bot-plaza/bots/${agentId}/channels/${encodeURIComponent(channelId)}`, {
+      method: "DELETE",
+    }),
   credentials: () => request<any>("/credential/"),
   createCredential: (data: Record<string, unknown>) =>
     request("/credential/", { method: "POST", body: JSON.stringify({ data }) }),
