@@ -311,6 +311,10 @@ export async function listChannels(token) {
   return [];
 }
 
+export async function getChannel(token, channelId) {
+  return javaFetch(`/api/channels/${encodeURIComponent(channelId)}`, { token });
+}
+
 export async function listChannelTypes(token) {
   return javaFetch("/api/channels/types", { token });
 }

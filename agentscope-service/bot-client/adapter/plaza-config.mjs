@@ -153,7 +153,7 @@ export function redactSecretsDeep(value) {
   if (!value || typeof value !== "object") return value;
   const out = {};
   for (const [k, v] of Object.entries(value)) {
-    if (/secret|password|token|apikey|api_key|authorization/i.test(k) && typeof v === "string" && v && v !== "********") {
+    if (/secret|password|token|apikey|api_key|appkey|app_key|robotcode|robot_code|authorization/i.test(k) && typeof v === "string" && v && v !== "********") {
       out[k] = "********";
     } else {
       out[k] = redactSecretsDeep(v);
@@ -173,3 +173,50 @@ export function forwardedDefaultAgentId(incoming, currentDefaultAgentId) {
   return incoming;
 }
 
+export const SECRET_MASK = "********";
+
+function credentialSource(body) {
+  const props = body?.properties && typeof body.properties === "object" ? body.properties : {};
+  return {
+    appKey: props.appKey ?? body?.appKey,
+    appSecret: props.appSecret ?? body?.appSecret,
+    robotCode: props.robotCode ?? body?.robotCode,
+  };
+}
+
+function usableCredential(value) {
+  return typeof value === "string" && value.trim() !== "" && value !== SECRET_MASK;
+}
+
+/** Create must store the submitted credentials. Do not substitute placeholders. */
+export function buildDingtalkCreateProperties(body) {
+  const src = credentialSource(body);
+  if (!usableCredential(src.appKey) || !usableCredential(src.appSecret) || !usableCredential(src.robotCode)) {
+    const error = new Error("请填写 App Key、App Secret 和 Robot Code");
+    error.status = 400;
+    throw error;
+  }
+  return {
+    appKey: src.appKey.trim(),
+    appSecret: src.appSecret,
+    robotCode: src.robotCode.trim(),
+  };
+}
+
+/** Update sends only fields the caller actually changed.
+ * Blank values and the mask ******** are omitted so existing credentials stay.
+ * Returns undefined when nothing should be written, so the control plane keeps stored properties.
+ */
+export function buildDingtalkUpdateProperties(body) {
+  const src = credentialSource(body);
+  const next = {};
+  if (usableCredential(src.appKey)) next.appKey = src.appKey.trim();
+  if (usableCredential(src.appSecret)) next.appSecret = src.appSecret;
+  if (usableCredential(src.robotCode)) next.robotCode = src.robotCode.trim();
+  return Object.keys(next).length ? next : undefined;
+}
+
+/** Saving credentials must keep the channel disabled, even if the request asks to enable it. */
+export function forcedDisabled() {
+  return true;
+}

@@ -988,6 +988,10 @@ function Detail({
   const [mcpError, setMcpError] = useState("");
   const [channels, setChannels] = useState<any[]>([]);
   const [channelError, setChannelError] = useState("");
+  const [dingAppKey, setDingAppKey] = useState("");
+  const [dingAppSecret, setDingAppSecret] = useState("");
+  const [dingRobotCode, setDingRobotCode] = useState("");
+  const [channelEdits, setChannelEdits] = useState<Record<string, { appKey: string; appSecret: string; robotCode: string }>>({});
   const [artifactPreview, setArtifactPreview] = useState("");
   const [artifactName, setArtifactName] = useState("");
   const [renaming, setRenaming] = useState(false);
@@ -1351,13 +1355,17 @@ function Detail({
             </div>
             <div className="block">
               <h3>即时通讯（钉钉）</h3>
-              <div className="muted">第一期只做钉钉；一律以停用状态保存占位凭据，绑定到当前 Bot。</div>
-              {(channels || []).map((channel: any) => (
+              <div className="muted">保存到新建的停用钉钉渠道，并绑定当前 Bot。App Secret 不会回显明文。</div>
+              {(channels || []).map((channel: any) => {
+                const edit = channelEdits[channel.channel_id] || { appKey: "", appSecret: "", robotCode: "" };
+                const secretMask = channel.properties?.appSecret ? "********" : "未保存";
+                return (
                 <div key={channel.channel_id} className="config-card">
                   <div className="schedule-row">
                     <div>
                       <div>{channel.channel_id}</div>
-                      <div className="muted">{channel.type} · {channel.disabled !== false ? "已停用" : "启用"} · 默认 Agent {channel.default_agent_id || "—"}</div>
+                      <div className="muted">{channel.type} · {channel.disabled !== false ? "已停用" : "启用"} · {channel.started ? "已启动" : "未启动"} · 默认 Agent {channel.default_agent_id || "—"}</div>
+                      <div className="muted">App Secret {secretMask}</div>
                     </div>
                     <div className="row-actions">
                       <button
@@ -1392,29 +1400,102 @@ function Detail({
                       </button>
                     </div>
                   </div>
+                  <div className="cred-bar">
+                    <input
+                      aria-label="更新 App Key"
+                      placeholder="App Key，留空则不改"
+                      value={edit.appKey}
+                      onChange={(event) => setChannelEdits((prev) => ({ ...prev, [channel.channel_id]: { ...edit, appKey: event.target.value } }))}
+                    />
+                    <input
+                      aria-label="更新 App Secret"
+                      type="password"
+                      placeholder="App Secret，留空则不改"
+                      value={edit.appSecret}
+                      autoComplete="new-password"
+                      onChange={(event) => setChannelEdits((prev) => ({ ...prev, [channel.channel_id]: { ...edit, appSecret: event.target.value } }))}
+                    />
+                    <input
+                      aria-label="更新 Robot Code"
+                      placeholder="Robot Code，留空则不改"
+                      value={edit.robotCode}
+                      onChange={(event) => setChannelEdits((prev) => ({ ...prev, [channel.channel_id]: { ...edit, robotCode: event.target.value } }))}
+                    />
+                    <button
+                      className="soft-btn"
+                      onClick={async () => {
+                        if (view.kind !== "bot") return;
+                        setChannelError("");
+                        try {
+                          const properties: Record<string, string> = {};
+                          if (edit.appKey.trim()) properties.appKey = edit.appKey.trim();
+                          if (edit.appSecret && edit.appSecret !== "********") properties.appSecret = edit.appSecret;
+                          if (edit.robotCode.trim()) properties.robotCode = edit.robotCode.trim();
+                          await api.patchBotChannel(view.agentId, channel.channel_id, { properties, disabled: true });
+                          setChannelEdits((prev) => ({ ...prev, [channel.channel_id]: { appKey: "", appSecret: "", robotCode: "" } }));
+                          await loadChannels(view.agentId);
+                        } catch (error: any) {
+                          setChannelError(error?.message || "更新钉钉凭据失败");
+                        }
+                      }}
+                    >
+                      保存凭据（保持停用）
+                    </button>
+                  </div>
                 </div>
-              ))}
+                );
+              })}
               {view.kind === "bot" ? (
-                <button
-                  className="soft-btn"
-                  onClick={async () => {
-                    setChannelError("");
-                    try {
-                      await api.createBotChannel(view.agentId, {
-                        properties: {
-                          appKey: "PLACEHOLDER_APP_KEY",
-                          appSecret: "PLACEHOLDER_APP_SECRET",
-                          robotCode: "PLACEHOLDER_ROBOT_CODE",
-                        },
-                      });
-                      await loadChannels(view.agentId);
-                    } catch (error: any) {
-                      setChannelError(error?.message || "创建钉钉渠道失败");
-                    }
-                  }}
-                >
-                  添加钉钉渠道（占位·停用）
-                </button>
+                <div className="cred-bar">
+                  <input
+                    aria-label="App Key"
+                    placeholder="App Key"
+                    value={dingAppKey}
+                    onChange={(event) => setDingAppKey(event.target.value)}
+                  />
+                  <input
+                    aria-label="App Secret"
+                    type="password"
+                    placeholder="App Secret"
+                    value={dingAppSecret}
+                    autoComplete="new-password"
+                    onChange={(event) => setDingAppSecret(event.target.value)}
+                  />
+                  <input
+                    aria-label="Robot Code"
+                    placeholder="Robot Code"
+                    value={dingRobotCode}
+                    onChange={(event) => setDingRobotCode(event.target.value)}
+                  />
+                  <button
+                    className="soft-btn"
+                    onClick={async () => {
+                      setChannelError("");
+                      if (!dingAppKey.trim() || !dingAppSecret || !dingRobotCode.trim()) {
+                        setChannelError("请填写 App Key、App Secret 和 Robot Code");
+                        return;
+                      }
+                      try {
+                        await api.createBotChannel(view.agentId, {
+                          disabled: true,
+                          properties: {
+                            appKey: dingAppKey.trim(),
+                            appSecret: dingAppSecret,
+                            robotCode: dingRobotCode.trim(),
+                          },
+                        });
+                        setDingAppKey("");
+                        setDingAppSecret("");
+                        setDingRobotCode("");
+                        await loadChannels(view.agentId);
+                      } catch (error: any) {
+                        setChannelError(error?.message || "创建钉钉渠道失败");
+                      }
+                    }}
+                  >
+                    保存钉钉渠道（停用）
+                  </button>
+                </div>
               ) : null}
               {channelError ? <div className="error">{channelError}</div> : null}
             </div>

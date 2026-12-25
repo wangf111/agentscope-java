@@ -33,6 +33,7 @@ import {
   listAutomations,
   listChannelTypes,
   listChannels,
+  getChannel,
   listChatAgents,
   listChats,
   listEvents,
@@ -53,7 +54,8 @@ import {
 } from "./java.mjs";
 import {
   buildCronAutomationBody,
-  buildPlaceholderDingtalkProperties,
+  buildDingtalkCreateProperties,
+  buildDingtalkUpdateProperties,
   channelsForAgent,
   filterSchedulesByAgent,
   mapAutomationRun,
@@ -1537,7 +1539,18 @@ async function handle(req, res) {
     const channelId = channelBotMatch[2] ? decodeURIComponent(channelBotMatch[2]) : "";
     if (method === "GET" && !channelId) {
       const all = await listChannels(user.token);
-      const items = channelsForAgent(all.map(mapChannel), agentId).map(redactSecretsDeep);
+      const mapped = channelsForAgent(all.map(mapChannel), agentId);
+      const items = [];
+      for (const item of mapped) {
+        let detail = null;
+        try {
+          detail = await getChannel(user.token, item.channel_id);
+        } catch {
+          detail = null;
+        }
+        const merged = detail ? mapChannel({ ...item, ...detail, channelId: item.channel_id }) : item;
+        items.push(redactSecretsDeep(merged));
+      }
       json(res, 200, { channels: items, items });
       return;
     }
@@ -1548,14 +1561,12 @@ async function handle(req, res) {
       const newId =
         String(body.channel_id || body.channelId || "").trim() ||
         `dingtalk-${agentId.slice(0, 8)}-${Date.now().toString(36)}`;
-      const properties = {
-        ...buildPlaceholderDingtalkProperties(),
-        ...(body.properties && typeof body.properties === "object" ? body.properties : {}),
-      };
-      // Always force disabled + placeholder secrets for this slice.
-      properties.appKey = properties.appKey || "PLACEHOLDER_APP_KEY";
-      properties.appSecret = "PLACEHOLDER_APP_SECRET";
-      properties.robotCode = properties.robotCode || "PLACEHOLDER_ROBOT_CODE";
+      let properties;
+      try {
+        properties = buildDingtalkCreateProperties(body);
+      } catch (error) {
+        return fail(res, error.status || 400, error.message);
+      }
       const created = await createChannel(user.token, {
         channelId: newId,
         type: "dingtalk",
@@ -1582,13 +1593,15 @@ async function handle(req, res) {
       const all = await listChannels(user.token);
       const current = (Array.isArray(all) ? all : []).find((item) => item.channelId === channelId);
       if (!current) return fail(res, 404, "渠道不存在");
-      const updated = await updateChannel(user.token, channelId, {
+      const payload = {
         type: current.type,
         dmScope: current.dmScope,
         defaultAgentId: forwardedDefaultAgentId(body.default_agent_id, current.defaultAgentId),
-        disabled: body.disabled ?? current.disabled,
-        properties: current.properties,
-      });
+        disabled: true,
+      };
+      const nextProperties = buildDingtalkUpdateProperties(body);
+      if (nextProperties) payload.properties = nextProperties;
+      const updated = await updateChannel(user.token, channelId, payload);
       json(res, 200, redactSecretsDeep(mapChannel(updated)));
       return;
     }

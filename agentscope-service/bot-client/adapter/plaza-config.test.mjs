@@ -3,6 +3,9 @@ import { describe, it } from "node:test";
 import {
   buildCronAutomationBody,
   buildPlaceholderDingtalkProperties,
+  buildDingtalkCreateProperties,
+  buildDingtalkUpdateProperties,
+  forcedDisabled,
   channelsForAgent,
   forwardedDefaultAgentId,
   filterSchedulesByAgent,
@@ -154,5 +157,46 @@ describe("channel unbind forwarding", () => {
 
   it("forwards an explicit new default agent", () => {
     assert.equal(forwardedDefaultAgentId("bot-b", "bot-a"), "bot-b");
+  });
+});
+
+describe("dingtalk credential save stays disabled", () => {
+  it("keeps submitted credentials and does not replace the secret with a placeholder", () => {
+    const submitted = {
+      properties: {
+        appKey: ["local", "fake", "key"].join("-"),
+        appSecret: ["local", "fake", "secret"].join("-"),
+        robotCode: ["local", "fake", "robot"].join("-"),
+      },
+    };
+    const props = buildDingtalkCreateProperties(submitted);
+    assert.equal(props.appKey === submitted.properties.appKey, true);
+    assert.equal(props.appSecret === submitted.properties.appSecret, true);
+    assert.equal(props.robotCode === submitted.properties.robotCode, true);
+    assert.equal(props.appSecret === "PLACEHOLDER_APP_SECRET", false);
+    assert.equal(forcedDisabled(), true);
+  });
+
+  it("rejects a create that has no credentials instead of writing placeholders", () => {
+    assert.throws(() => buildDingtalkCreateProperties({}), /请填写/);
+  });
+
+  it("omits blank fields and the mask so an update keeps stored credentials", () => {
+    const next = buildDingtalkUpdateProperties({
+      properties: { appKey: "", appSecret: "********", robotCode: "" },
+      disabled: false,
+    });
+    assert.equal(next, undefined);
+    assert.equal(forcedDisabled(), true);
+  });
+
+  it("forwards only the credential fields that were changed", () => {
+    const changed = ["local", "fake", "robot", "next"].join("-");
+    const next = buildDingtalkUpdateProperties({
+      properties: { appSecret: "********", robotCode: changed },
+    });
+    assert.equal(next.robotCode === changed, true);
+    assert.equal(Object.prototype.hasOwnProperty.call(next, "appSecret"), false);
+    assert.equal(Object.prototype.hasOwnProperty.call(next, "appKey"), false);
   });
 });
