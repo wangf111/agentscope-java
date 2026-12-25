@@ -196,6 +196,7 @@ func (s *Server) Register(r gin.IRouter) {
 	s.registerWorkspace(r)
 	s.registerWorkspaces(r)
 	s.registerMarketplaces(r)
+	s.registerConnectors(r)
 	s.registerChannels(r)
 	s.registerAdmin(r)
 	s.registerEnvironments(r)

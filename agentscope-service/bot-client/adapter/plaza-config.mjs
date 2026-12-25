@@ -90,8 +90,28 @@ export function buildCronAutomationBody({
   };
 }
 
+function preserveMaskedMap(currentMap, nextMap) {
+  if (!nextMap || typeof nextMap !== "object") return nextMap;
+  const prev = currentMap && typeof currentMap === "object" ? currentMap : {};
+  const out = {};
+  for (const [k, v] of Object.entries(nextMap)) {
+    if (v === SECRET_MASK && typeof prev[k] === "string" && prev[k]) {
+      out[k] = prev[k];
+    } else {
+      out[k] = v;
+    }
+  }
+  return out;
+}
+
 export function mergeMcpServers(currentServers, nextServers) {
+  const currentByName = new Map(
+    (Array.isArray(currentServers) ? currentServers : [])
+      .filter((s) => s && typeof s.name === "string")
+      .map((s) => [s.name, s]),
+  );
   const list = Array.isArray(nextServers) ? nextServers : [];
+  const merged = [];
   for (const server of list) {
     if (!server || typeof server.name !== "string" || !/^[A-Za-z0-9_-]{1,64}$/.test(server.name)) {
       throw new Error("MCP 连接名只能包含字母、数字、下划线和连字符，最长 64");
@@ -99,8 +119,14 @@ export function mergeMcpServers(currentServers, nextServers) {
     if (server.url && !/^https?:\/\//.test(server.url)) {
       throw new Error("MCP 连接 URL 必须以 http:// 或 https:// 开头");
     }
+    const prev = currentByName.get(server.name) || {};
+    const copy = { ...server };
+    if (copy.headers) copy.headers = preserveMaskedMap(prev.headers, copy.headers);
+    if (copy.env) copy.env = preserveMaskedMap(prev.env, copy.env);
+    if (copy.queryParams) copy.queryParams = preserveMaskedMap(prev.queryParams, copy.queryParams);
+    merged.push(copy);
   }
-  return list;
+  return merged;
 }
 
 /** Preserve non-mcp toolsets; sync mcp_toolset entries to match servers. */
@@ -249,4 +275,40 @@ export function buildDingtalkUpdateProperties(body, currentProperties = {}) {
 /** Saving credentials must keep the channel disabled, even if the request asks to enable it. */
 export function forcedDisabled() {
   return true;
+}
+
+export function buildConnectorBindingPayload(body = {}) {
+  const cleanMap = (m, dropMasks) => {
+    if (!m || typeof m !== "object") return undefined;
+    const out = {};
+    for (const [k, v] of Object.entries(m)) {
+      if (typeof v !== "string") continue;
+      const trimmed = v.trim();
+      if (dropMasks && (trimmed === "" || trimmed === SECRET_MASK)) continue;
+      out[k] = trimmed;
+    }
+    return out;
+  };
+  const payload = {};
+  if (typeof body.templateId === "string" && body.templateId.trim()) payload.templateId = body.templateId.trim();
+  if (typeof body.serverName === "string") payload.serverName = body.serverName.trim();
+  if (typeof body.enabled === "boolean") payload.enabled = body.enabled;
+  if (body.params && typeof body.params === "object") payload.params = cleanMap(body.params, false);
+  if (body.secrets && typeof body.secrets === "object") payload.secrets = cleanMap(body.secrets, true);
+  if (body.values && typeof body.values === "object") payload.values = cleanMap(body.values, false);
+  return payload;
+}
+
+export function sanitizeConnectorBindingResponse(binding) {
+  if (!binding || typeof binding !== "object") return binding;
+  const secrets = {};
+  if (binding.secrets && typeof binding.secrets === "object") {
+    for (const [k, v] of Object.entries(binding.secrets)) {
+      secrets[k] = typeof v === "string" && v.trim() ? SECRET_MASK : "";
+    }
+  }
+  return {
+    ...binding,
+    secrets,
+  };
 }

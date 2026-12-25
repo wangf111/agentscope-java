@@ -1,0 +1,1312 @@
+// Copyright 2024-2026 the original author or authors.
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+package product
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"net/url"
+	"regexp"
+	"sort"
+	"strings"
+
+	"github.com/gin-gonic/gin"
+	"github.com/jackc/pgx/v5"
+)
+
+const connectorSecretMask = "********"
+
+const connectorMarketplaceMigrationSQL = `
+CREATE TABLE IF NOT EXISTS cp.connector_templates (
+    template_id                TEXT PRIMARY KEY,
+    name                       TEXT NOT NULL,
+    description                TEXT NOT NULL DEFAULT '',
+    icon                       TEXT NOT NULL DEFAULT '',
+    category                   TEXT NOT NULL DEFAULT 'general',
+    transport                  TEXT NOT NULL,
+    url_template               TEXT NOT NULL,
+    headers_template_json      TEXT NOT NULL DEFAULT '{}',
+    query_params_template_json TEXT NOT NULL DEFAULT '{}',
+    params_schema_json         TEXT NOT NULL DEFAULT '[]',
+    builtin                    BOOLEAN NOT NULL DEFAULT false,
+    published                  BOOLEAN NOT NULL DEFAULT true,
+    created_by                 TEXT NOT NULL DEFAULT '',
+    created_at                 BIGINT NOT NULL,
+    updated_at                 BIGINT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS cp.bot_connector_bindings (
+    binding_id         TEXT PRIMARY KEY,
+    owner_id           TEXT NOT NULL,
+    agent_id           TEXT NOT NULL,
+    template_id        TEXT NOT NULL,
+    server_name        TEXT NOT NULL,
+    enabled            BOOLEAN NOT NULL DEFAULT true,
+    params_json        TEXT NOT NULL DEFAULT '{}',
+    secrets_ciphertext BYTEA,
+    created_at         BIGINT NOT NULL,
+    updated_at         BIGINT NOT NULL,
+    UNIQUE (owner_id, agent_id, server_name)
+);
+
+CREATE INDEX IF NOT EXISTS idx_bot_connector_bindings_owner_agent
+    ON cp.bot_connector_bindings (owner_id, agent_id);
+`
+
+var (
+	connectorTemplateIDPattern = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,63}$`)
+	connectorParamKeyPattern   = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9_-]{0,63}$`)
+	connectorPlaceholderRe     = regexp.MustCompile(`{{s*([A-Za-z][A-Za-z0-9_-]{0,63})s*}}`)
+)
+
+type ConnectorParamSchema struct {
+	Key          string `json:"key"`
+	Label        string `json:"label"`
+	Type         string `json:"type"`
+	Required     bool   `json:"required"`
+	Secret       bool   `json:"secret"`
+	Placeholder  string `json:"placeholder"`
+	DefaultValue string `json:"defaultValue"`
+}
+
+type connectorTemplateRow struct {
+	TemplateID          string
+	Name                string
+	Description         string
+	Icon                string
+	Category            string
+	Transport           string
+	URLTemplate         string
+	HeadersTemplate     map[string]string
+	QueryParamsTemplate map[string]string
+	ParamsSchema        []ConnectorParamSchema
+	Builtin             bool
+	Published           bool
+	CreatedBy           string
+	CreatedAt           int64
+	UpdatedAt           int64
+}
+
+func (t connectorTemplateRow) toJSON() gin.H {
+	headers := t.HeadersTemplate
+	if headers == nil {
+		headers = map[string]string{}
+	}
+	query := t.QueryParamsTemplate
+	if query == nil {
+		query = map[string]string{}
+	}
+	schema := t.ParamsSchema
+	if schema == nil {
+		schema = []ConnectorParamSchema{}
+	}
+	return gin.H{
+		"templateId":          t.TemplateID,
+		"name":                t.Name,
+		"description":         t.Description,
+		"icon":                t.Icon,
+		"category":            t.Category,
+		"transport":           t.Transport,
+		"urlTemplate":         t.URLTemplate,
+		"headersTemplate":     headers,
+		"queryParamsTemplate": query,
+		"paramsSchema":        schema,
+		"builtin":             t.Builtin,
+		"published":           t.Published,
+		"createdBy":           t.CreatedBy,
+		"createdAt":           t.CreatedAt,
+		"updatedAt":           t.UpdatedAt,
+	}
+}
+
+type connectorTemplateReq struct {
+	TemplateID          string                 `json:"templateId"`
+	Name                string                 `json:"name"`
+	Description         string                 `json:"description"`
+	Icon                string                 `json:"icon"`
+	Category            string                 `json:"category"`
+	Transport           string                 `json:"transport"`
+	URLTemplate         string                 `json:"urlTemplate"`
+	HeadersTemplate     map[string]string      `json:"headersTemplate"`
+	QueryParamsTemplate map[string]string      `json:"queryParamsTemplate"`
+	ParamsSchema        []ConnectorParamSchema `json:"paramsSchema"`
+	Published           *bool                  `json:"published"`
+}
+
+type botConnectorBindingRow struct {
+	BindingID         string
+	OwnerID           string
+	AgentID           string
+	TemplateID        string
+	ServerName        string
+	Enabled           bool
+	Params            map[string]string
+	SecretsCiphertext []byte
+	CreatedAt         int64
+	UpdatedAt         int64
+	Template          connectorTemplateRow
+}
+
+type botConnectorCreateReq struct {
+	TemplateID string            `json:"templateId"`
+	ServerName string            `json:"serverName"`
+	Enabled    *bool             `json:"enabled"`
+	Params     map[string]string `json:"params"`
+	Secrets    map[string]string `json:"secrets"`
+	Values     map[string]string `json:"values"`
+}
+
+type botConnectorPatchReq struct {
+	ServerName *string           `json:"serverName"`
+	Enabled    *bool             `json:"enabled"`
+	Params     map[string]string `json:"params"`
+	Secrets    map[string]string `json:"secrets"`
+	Values     map[string]string `json:"values"`
+}
+
+type runtimeConnectorServer struct {
+	Name        string            `json:"name"`
+	Transport   string            `json:"transport"`
+	URL         string            `json:"url"`
+	Headers     map[string]string `json:"headers,omitempty"`
+	QueryParams map[string]string `json:"queryParams,omitempty"`
+	Required    bool              `json:"required"`
+}
+
+func builtinConnectorTemplates(now int64) []connectorTemplateRow {
+	return []connectorTemplateRow{
+		{
+			TemplateID:          "github-mcp",
+			Name:                "GitHub MCP",
+			Description:         "连接 GitHub 官方 MCP 服务，支持仓库、Issue 与 PR 检索与协作",
+			Icon:                "github",
+			Category:            "研发协作",
+			Transport:           "streamable-http",
+			URLTemplate:         "https://api.githubcopilot.com/mcp/",
+			HeadersTemplate:     map[string]string{"Authorization": "Bearer {{token}}"},
+			QueryParamsTemplate: map[string]string{},
+			ParamsSchema: []ConnectorParamSchema{
+				{
+					Key:         "token",
+					Label:       "GitHub Token",
+					Type:        "password",
+					Required:    true,
+					Secret:      true,
+					Placeholder: "ghp_...",
+				},
+			},
+			Builtin:   true,
+			Published: true,
+			CreatedBy: "system",
+			CreatedAt: now,
+			UpdatedAt: now,
+		},
+		{
+			TemplateID:          "fetch-mcp",
+			Name:                "网页抓取 Fetch",
+			Description:         "通过 SSE MCP 服务抓取和解析网页内容",
+			Icon:                "globe",
+			Category:            "信息检索",
+			Transport:           "sse",
+			URLTemplate:         "{{baseUrl}}",
+			HeadersTemplate:     map[string]string{"Authorization": "Bearer {{apiKey}}"},
+			QueryParamsTemplate: map[string]string{},
+			ParamsSchema: []ConnectorParamSchema{
+				{
+					Key:         "baseUrl",
+					Label:       "服务地址",
+					Type:        "url",
+					Required:    true,
+					Secret:      false,
+					Placeholder: "https://mcp.example.com/sse",
+				},
+				{
+					Key:         "apiKey",
+					Label:       "API Key（可选）",
+					Type:        "password",
+					Required:    false,
+					Secret:      true,
+					Placeholder: "可选鉴权密钥",
+				},
+			},
+			Builtin:   true,
+			Published: true,
+			CreatedBy: "system",
+			CreatedAt: now,
+			UpdatedAt: now,
+		},
+		{
+			TemplateID:          "search-mcp",
+			Name:                "搜索服务 Search",
+			Description:         "接入远程 Streamable HTTP 搜索 MCP 服务",
+			Icon:                "search",
+			Category:            "信息检索",
+			Transport:           "streamable-http",
+			URLTemplate:         "{{baseUrl}}",
+			HeadersTemplate:     map[string]string{"Authorization": "Bearer {{apiKey}}"},
+			QueryParamsTemplate: map[string]string{},
+			ParamsSchema: []ConnectorParamSchema{
+				{
+					Key:         "baseUrl",
+					Label:       "服务地址",
+					Type:        "url",
+					Required:    true,
+					Secret:      false,
+					Placeholder: "https://search-mcp.example.com/mcp",
+				},
+				{
+					Key:         "apiKey",
+					Label:       "API Key",
+					Type:        "password",
+					Required:    true,
+					Secret:      true,
+					Placeholder: "请输入 API Key",
+				},
+			},
+			Builtin:   true,
+			Published: true,
+			CreatedBy: "system",
+			CreatedAt: now,
+			UpdatedAt: now,
+		},
+		{
+			TemplateID:          "custom-mcp",
+			Name:                "通用自定义 MCP",
+			Description:         "接入任意符合 MCP Streamable HTTP 协议的远程服务",
+			Icon:                "plug",
+			Category:            "自定义扩展",
+			Transport:           "streamable-http",
+			URLTemplate:         "{{baseUrl}}",
+			HeadersTemplate:     map[string]string{"Authorization": "Bearer {{token}}"},
+			QueryParamsTemplate: map[string]string{},
+			ParamsSchema: []ConnectorParamSchema{
+				{
+					Key:         "baseUrl",
+					Label:       "MCP 端点 URL",
+					Type:        "url",
+					Required:    true,
+					Secret:      false,
+					Placeholder: "https://your-mcp.example.com/mcp",
+				},
+				{
+					Key:         "token",
+					Label:       "Bearer Token（可选）",
+					Type:        "password",
+					Required:    false,
+					Secret:      true,
+					Placeholder: "可选鉴权 Token",
+				},
+			},
+			Builtin:   true,
+			Published: true,
+			CreatedBy: "system",
+			CreatedAt: now,
+			UpdatedAt: now,
+		},
+	}
+}
+
+func seedBuiltinConnectorTemplates(ctx context.Context, db *DB) error {
+	now := nowMillis()
+	for _, tpl := range builtinConnectorTemplates(now) {
+		headersJSON, _ := json.Marshal(tpl.HeadersTemplate)
+		queryJSON, _ := json.Marshal(tpl.QueryParamsTemplate)
+		schemaJSON, _ := json.Marshal(tpl.ParamsSchema)
+		if _, err := db.Pool.Exec(ctx,
+			`INSERT INTO cp.connector_templates (
+				template_id, name, description, icon, category, transport, url_template,
+				headers_template_json, query_params_template_json, params_schema_json,
+				builtin, published, created_by, created_at, updated_at
+			) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15)
+			ON CONFLICT (template_id) DO NOTHING`,
+			tpl.TemplateID, tpl.Name, tpl.Description, tpl.Icon, tpl.Category, tpl.Transport, tpl.URLTemplate,
+			string(headersJSON), string(queryJSON), string(schemaJSON),
+			tpl.Builtin, tpl.Published, tpl.CreatedBy, tpl.CreatedAt, tpl.UpdatedAt,
+		); err != nil {
+			return fmt.Errorf("seed builtin connector template %s: %w", tpl.TemplateID, err)
+		}
+	}
+	return nil
+}
+
+func (s *Server) registerConnectors(r gin.IRouter) {
+	r.GET("/api/connectors/templates", s.listConnectorTemplates)
+	r.POST("/api/connectors/templates", s.createConnectorTemplate)
+	r.PUT("/api/connectors/templates/:templateId", s.updateConnectorTemplate)
+	r.DELETE("/api/connectors/templates/:templateId", s.deleteConnectorTemplate)
+
+	r.GET("/api/agents/:id/connectors", s.listBotConnectors)
+	r.POST("/api/agents/:id/connectors", s.createBotConnector)
+	r.PATCH("/api/agents/:id/connectors/:bindingId", s.updateBotConnector)
+	r.DELETE("/api/agents/:id/connectors/:bindingId", s.deleteBotConnector)
+
+	r.GET("/api/internal/agents/:ownerId/:agentId/connectors/runtime", s.internalAgentConnectorsRuntime)
+	r.GET("/api/internal/connectors/runtime", s.internalAgentConnectorsRuntime)
+}
+
+func normalizeConnectorTransport(transport string) (string, error) {
+	t := strings.ToLower(strings.TrimSpace(transport))
+	switch t {
+	case "sse", "streamable-http", "http":
+		return t, nil
+	case "streamablehttp":
+		return "streamable-http", nil
+	default:
+		return "", fmt.Errorf("transport must be one of sse, streamable-http, http")
+	}
+}
+
+func validateConnectorURL(raw string) error {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return fmt.Errorf("rendered connector URL is empty")
+	}
+	parsed, err := url.Parse(trimmed)
+	if err != nil || (parsed.Scheme != "http" && parsed.Scheme != "https") || parsed.Host == "" || parsed.User != nil || parsed.Fragment != "" {
+		return fmt.Errorf("connector URL must be an http(s) URL without userinfo or fragment")
+	}
+	return nil
+}
+
+func validateConnectorTemplateReq(req *connectorTemplateReq, requireID bool) error {
+	if requireID {
+		req.TemplateID = strings.ToLower(strings.TrimSpace(req.TemplateID))
+		if req.TemplateID == "" {
+			req.TemplateID = shortID("conn_")
+		}
+		if !connectorTemplateIDPattern.MatchString(req.TemplateID) {
+			return fmt.Errorf("templateId must match ^[a-z0-9][a-z0-9_-]{0,63}$")
+		}
+	}
+	req.Name = strings.TrimSpace(req.Name)
+	if req.Name == "" {
+		return fmt.Errorf("name is required")
+	}
+	req.Description = strings.TrimSpace(req.Description)
+	req.Icon = strings.TrimSpace(req.Icon)
+	req.Category = strings.TrimSpace(req.Category)
+	if req.Category == "" {
+		req.Category = "general"
+	}
+	transport, err := normalizeConnectorTransport(req.Transport)
+	if err != nil {
+		return err
+	}
+	req.Transport = transport
+	req.URLTemplate = strings.TrimSpace(req.URLTemplate)
+	if req.URLTemplate == "" {
+		return fmt.Errorf("urlTemplate is required")
+	}
+	if !connectorPlaceholderRe.MatchString(req.URLTemplate) {
+		if err := validateConnectorURL(req.URLTemplate); err != nil {
+			return err
+		}
+	}
+	if req.HeadersTemplate == nil {
+		req.HeadersTemplate = map[string]string{}
+	}
+	if req.QueryParamsTemplate == nil {
+		req.QueryParamsTemplate = map[string]string{}
+	}
+	seenKeys := map[string]bool{}
+	for i := range req.ParamsSchema {
+		p := &req.ParamsSchema[i]
+		p.Key = strings.TrimSpace(p.Key)
+		if !connectorParamKeyPattern.MatchString(p.Key) {
+			return fmt.Errorf("invalid param key %q", p.Key)
+		}
+		if seenKeys[p.Key] {
+			return fmt.Errorf("duplicate param key %q", p.Key)
+		}
+		seenKeys[p.Key] = true
+		p.Label = strings.TrimSpace(p.Label)
+		if p.Label == "" {
+			p.Label = p.Key
+		}
+		p.Type = strings.ToLower(strings.TrimSpace(p.Type))
+		if p.Type == "" {
+			if p.Secret {
+				p.Type = "password"
+			} else {
+				p.Type = "text"
+			}
+		}
+		if p.Type == "password" {
+			p.Secret = true
+		}
+		if p.Secret {
+			p.DefaultValue = ""
+		}
+	}
+	return nil
+}
+
+func renderConnectorTemplateString(tpl string, values map[string]string) (string, bool) {
+	matches := connectorPlaceholderRe.FindAllStringSubmatch(tpl, -1)
+	if len(matches) == 0 {
+		return tpl, true
+	}
+	for _, m := range matches {
+		if len(m) < 2 {
+			continue
+		}
+		if strings.TrimSpace(values[m[1]]) == "" {
+			return "", false
+		}
+	}
+	rendered := connectorPlaceholderRe.ReplaceAllStringFunc(tpl, func(token string) string {
+		sub := connectorPlaceholderRe.FindStringSubmatch(token)
+		if len(sub) < 2 {
+			return ""
+		}
+		return strings.TrimSpace(values[sub[1]])
+	})
+	return rendered, true
+}
+
+func renderConnectorSpec(tpl connectorTemplateRow, serverName string, params, secrets map[string]string) (runtimeConnectorServer, error) {
+	values := map[string]string{}
+	for _, p := range tpl.ParamsSchema {
+		if !p.Secret && strings.TrimSpace(p.DefaultValue) != "" {
+			values[p.Key] = strings.TrimSpace(p.DefaultValue)
+		}
+	}
+	for k, v := range params {
+		if strings.TrimSpace(v) != "" {
+			values[k] = strings.TrimSpace(v)
+		}
+	}
+	for k, v := range secrets {
+		if strings.TrimSpace(v) != "" {
+			values[k] = strings.TrimSpace(v)
+		}
+	}
+	for _, p := range tpl.ParamsSchema {
+		if p.Required && strings.TrimSpace(values[p.Key]) == "" {
+			return runtimeConnectorServer{}, fmt.Errorf("missing required parameter: %s", p.Key)
+		}
+	}
+
+	renderedURL, ok := renderConnectorTemplateString(tpl.URLTemplate, values)
+	if !ok {
+		return runtimeConnectorServer{}, fmt.Errorf("missing parameter for urlTemplate")
+	}
+	if err := validateConnectorURL(renderedURL); err != nil {
+		return runtimeConnectorServer{}, err
+	}
+
+	headers := map[string]string{}
+	for k, vTpl := range tpl.HeadersTemplate {
+		if strings.TrimSpace(k) == "" {
+			continue
+		}
+		if rendered, ok := renderConnectorTemplateString(vTpl, values); ok && strings.TrimSpace(rendered) != "" {
+			headers[k] = rendered
+		}
+	}
+	queryParams := map[string]string{}
+	for k, vTpl := range tpl.QueryParamsTemplate {
+		if strings.TrimSpace(k) == "" {
+			continue
+		}
+		if rendered, ok := renderConnectorTemplateString(vTpl, values); ok && strings.TrimSpace(rendered) != "" {
+			queryParams[k] = rendered
+		}
+	}
+
+	spec := runtimeConnectorServer{
+		Name:      serverName,
+		Transport: tpl.Transport,
+		URL:       renderedURL,
+		Required:  false,
+	}
+	if len(headers) > 0 {
+		spec.Headers = headers
+	}
+	if len(queryParams) > 0 {
+		spec.QueryParams = queryParams
+	}
+	return spec, nil
+}
+
+func validateConnectorServerName(name string) error {
+	if !mcpConnectionName.MatchString(name) || strings.Contains(name, "__") {
+		return fmt.Errorf("serverName must match ^[A-Za-z0-9_-]{1,64}$ without double underscores")
+	}
+	return nil
+}
+
+func defaultServerNameFromTemplate(templateID string) string {
+	cleaned := strings.Map(func(r rune) rune {
+		if (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') || (r >= '0' && r <= '9') || r == '_' || r == '-' {
+			return r
+		}
+		return '-'
+	}, templateID)
+	for strings.Contains(cleaned, "__") {
+		cleaned = strings.ReplaceAll(cleaned, "__", "_")
+	}
+	cleaned = strings.Trim(cleaned, "_-")
+	if cleaned == "" {
+		cleaned = "connector"
+	}
+	if len(cleaned) > 48 {
+		cleaned = cleaned[:48]
+	}
+	return cleaned
+}
+
+func splitConnectorInputs(
+	schema []ConnectorParamSchema,
+	existingParams map[string]string,
+	existingSecrets map[string]string,
+	inParams map[string]string,
+	inSecrets map[string]string,
+	inValues map[string]string,
+) (map[string]string, map[string]string) {
+	secretKeys := map[string]bool{}
+	for _, p := range schema {
+		if p.Secret {
+			secretKeys[p.Key] = true
+		}
+	}
+	nextParams := map[string]string{}
+	for k, v := range existingParams {
+		if !secretKeys[k] {
+			nextParams[k] = v
+		}
+	}
+	nextSecrets := map[string]string{}
+	for k, v := range existingSecrets {
+		if strings.TrimSpace(v) != "" {
+			nextSecrets[k] = v
+		}
+	}
+	apply := func(k, v string, forceSecret bool) {
+		k = strings.TrimSpace(k)
+		if k == "" {
+			return
+		}
+		trimmed := strings.TrimSpace(v)
+		if forceSecret || secretKeys[k] {
+			// Empty or mask preserves existing secret value.
+			if trimmed == "" || trimmed == connectorSecretMask {
+				return
+			}
+			nextSecrets[k] = trimmed
+			delete(nextParams, k)
+			return
+		}
+		if trimmed == "" {
+			delete(nextParams, k)
+		} else {
+			nextParams[k] = trimmed
+		}
+	}
+	for k, v := range inValues {
+		apply(k, v, false)
+	}
+	for k, v := range inParams {
+		apply(k, v, false)
+	}
+	for k, v := range inSecrets {
+		apply(k, v, true)
+	}
+	return nextParams, nextSecrets
+}
+
+func (s *Server) encryptConnectorSecrets(secrets map[string]string) ([]byte, error) {
+	if len(secrets) == 0 {
+		return nil, nil
+	}
+	raw, err := json.Marshal(secrets)
+	if err != nil {
+		return nil, err
+	}
+	return encryptAESGCM(s.vaultKey, string(raw))
+}
+
+func (s *Server) decryptConnectorSecrets(ciphertext []byte) (map[string]string, error) {
+	if len(ciphertext) == 0 {
+		return map[string]string{}, nil
+	}
+	plain, err := decryptAESGCM(s.vaultKey, ciphertext)
+	if err != nil {
+		return nil, err
+	}
+	out := map[string]string{}
+	if err := json.Unmarshal([]byte(plain), &out); err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (s *Server) bindingToJSON(b botConnectorBindingRow) gin.H {
+	secrets, err := s.decryptConnectorSecrets(b.SecretsCiphertext)
+	if err != nil {
+		secrets = map[string]string{}
+	}
+	maskedSecrets := map[string]string{}
+	configuredKeys := []string{}
+	seen := map[string]bool{}
+	for _, p := range b.Template.ParamsSchema {
+		if !p.Secret {
+			continue
+		}
+		seen[p.Key] = true
+		if strings.TrimSpace(secrets[p.Key]) != "" {
+			maskedSecrets[p.Key] = connectorSecretMask
+			configuredKeys = append(configuredKeys, p.Key)
+		} else {
+			maskedSecrets[p.Key] = ""
+		}
+	}
+	for k, v := range secrets {
+		if !seen[k] && strings.TrimSpace(v) != "" {
+			maskedSecrets[k] = connectorSecretMask
+			configuredKeys = append(configuredKeys, k)
+		}
+	}
+	sort.Strings(configuredKeys)
+	params := b.Params
+	if params == nil {
+		params = map[string]string{}
+	}
+	return gin.H{
+		"bindingId":            b.BindingID,
+		"ownerId":              b.OwnerID,
+		"agentId":              b.AgentID,
+		"templateId":           b.TemplateID,
+		"serverName":           b.ServerName,
+		"enabled":              b.Enabled,
+		"params":               params,
+		"secrets":              maskedSecrets,
+		"secretKeysConfigured": configuredKeys,
+		"createdAt":            b.CreatedAt,
+		"updatedAt":            b.UpdatedAt,
+		"template":             b.Template.toJSON(),
+	}
+}
+
+func scanConnectorTemplate(scanner interface{ Scan(...any) error }) (connectorTemplateRow, error) {
+	var t connectorTemplateRow
+	var headersJSON, queryJSON, schemaJSON string
+	err := scanner.Scan(
+		&t.TemplateID, &t.Name, &t.Description, &t.Icon, &t.Category,
+		&t.Transport, &t.URLTemplate, &headersJSON, &queryJSON, &schemaJSON,
+		&t.Builtin, &t.Published, &t.CreatedBy, &t.CreatedAt, &t.UpdatedAt,
+	)
+	if err != nil {
+		return t, err
+	}
+	_ = json.Unmarshal([]byte(headersJSON), &t.HeadersTemplate)
+	_ = json.Unmarshal([]byte(queryJSON), &t.QueryParamsTemplate)
+	_ = json.Unmarshal([]byte(schemaJSON), &t.ParamsSchema)
+	if t.HeadersTemplate == nil {
+		t.HeadersTemplate = map[string]string{}
+	}
+	if t.QueryParamsTemplate == nil {
+		t.QueryParamsTemplate = map[string]string{}
+	}
+	if t.ParamsSchema == nil {
+		t.ParamsSchema = []ConnectorParamSchema{}
+	}
+	return t, nil
+}
+
+func (s *Server) loadConnectorTemplate(ctx context.Context, templateID string) (connectorTemplateRow, error) {
+	row := s.db.Pool.QueryRow(ctx,
+		`SELECT template_id, name, description, icon, category, transport, url_template,
+		        headers_template_json, query_params_template_json, params_schema_json,
+		        builtin, published, created_by, created_at, updated_at
+		 FROM cp.connector_templates WHERE template_id=$1`,
+		templateID,
+	)
+	return scanConnectorTemplate(row)
+}
+
+func (s *Server) listConnectorTemplates(c *gin.Context) {
+	includeUnpublished := strings.EqualFold(c.Query("includeUnpublished"), "true") && hasRole(currentRoles(c), "admin")
+	query := `SELECT template_id, name, description, icon, category, transport, url_template,
+	                 headers_template_json, query_params_template_json, params_schema_json,
+	                 builtin, published, created_by, created_at, updated_at
+	          FROM cp.connector_templates`
+	if !includeUnpublished {
+		query += ` WHERE published = true`
+	}
+	query += ` ORDER BY builtin DESC, created_at ASC, template_id ASC`
+	rows, err := s.db.Pool.Query(c.Request.Context(), query)
+	if err != nil {
+		writeErr(c, http.StatusInternalServerError, err.Error())
+		return
+	}
+	defer rows.Close()
+	list := []gin.H{}
+	for rows.Next() {
+		t, err := scanConnectorTemplate(rows)
+		if err != nil {
+			writeErr(c, http.StatusInternalServerError, err.Error())
+			return
+		}
+		list = append(list, t.toJSON())
+	}
+	c.JSON(http.StatusOK, gin.H{"items": list})
+}
+
+func (s *Server) createConnectorTemplate(c *gin.Context) {
+	if !s.requireAdmin(c) {
+		return
+	}
+	var req connectorTemplateReq
+	if err := c.ShouldBindJSON(&req); err != nil {
+		writeErr(c, http.StatusBadRequest, "invalid request body")
+		return
+	}
+	if err := validateConnectorTemplateReq(&req, true); err != nil {
+		writeErr(c, http.StatusBadRequest, err.Error())
+		return
+	}
+	published := true
+	if req.Published != nil {
+		published = *req.Published
+	}
+	now := nowMillis()
+	headersJSON, _ := json.Marshal(req.HeadersTemplate)
+	queryJSON, _ := json.Marshal(req.QueryParamsTemplate)
+	schemaJSON, _ := json.Marshal(req.ParamsSchema)
+	createdBy := currentUserID(c)
+	_, err := s.db.Pool.Exec(c.Request.Context(),
+		`INSERT INTO cp.connector_templates (
+			template_id, name, description, icon, category, transport, url_template,
+			headers_template_json, query_params_template_json, params_schema_json,
+			builtin, published, created_by, created_at, updated_at
+		) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,false,$11,$12,$13,$14)`,
+		req.TemplateID, req.Name, req.Description, req.Icon, req.Category, req.Transport, req.URLTemplate,
+		string(headersJSON), string(queryJSON), string(schemaJSON),
+		published, createdBy, now, now,
+	)
+	if err != nil {
+		if strings.Contains(strings.ToLower(err.Error()), "duplicate") || strings.Contains(strings.ToLower(err.Error()), "unique") {
+			writeErr(c, http.StatusConflict, "connector template already exists")
+			return
+		}
+		writeErr(c, http.StatusInternalServerError, err.Error())
+		return
+	}
+	tpl, err := s.loadConnectorTemplate(c.Request.Context(), req.TemplateID)
+	if err != nil {
+		writeErr(c, http.StatusInternalServerError, err.Error())
+		return
+	}
+	c.JSON(http.StatusCreated, tpl.toJSON())
+}
+
+func (s *Server) updateConnectorTemplate(c *gin.Context) {
+	if !s.requireAdmin(c) {
+		return
+	}
+	templateID := strings.TrimSpace(c.Param("templateId"))
+	existing, err := s.loadConnectorTemplate(c.Request.Context(), templateID)
+	if err != nil {
+		if err == pgx.ErrNoRows {
+			writeErr(c, http.StatusNotFound, "connector template not found")
+			return
+		}
+		writeErr(c, http.StatusInternalServerError, err.Error())
+		return
+	}
+	var req connectorTemplateReq
+	if err := c.ShouldBindJSON(&req); err != nil {
+		writeErr(c, http.StatusBadRequest, "invalid request body")
+		return
+	}
+	if strings.TrimSpace(req.Name) == "" {
+		req.Name = existing.Name
+	}
+	if strings.TrimSpace(req.Transport) == "" {
+		req.Transport = existing.Transport
+	}
+	if strings.TrimSpace(req.URLTemplate) == "" {
+		req.URLTemplate = existing.URLTemplate
+	}
+	if req.HeadersTemplate == nil {
+		req.HeadersTemplate = existing.HeadersTemplate
+	}
+	if req.QueryParamsTemplate == nil {
+		req.QueryParamsTemplate = existing.QueryParamsTemplate
+	}
+	if req.ParamsSchema == nil {
+		req.ParamsSchema = existing.ParamsSchema
+	}
+	if strings.TrimSpace(req.Category) == "" {
+		req.Category = existing.Category
+	}
+	if strings.TrimSpace(req.Icon) == "" {
+		req.Icon = existing.Icon
+	}
+	if req.Description == "" {
+		req.Description = existing.Description
+	}
+	if err := validateConnectorTemplateReq(&req, false); err != nil {
+		writeErr(c, http.StatusBadRequest, err.Error())
+		return
+	}
+	published := existing.Published
+	if req.Published != nil {
+		published = *req.Published
+	}
+	now := nowMillis()
+	headersJSON, _ := json.Marshal(req.HeadersTemplate)
+	queryJSON, _ := json.Marshal(req.QueryParamsTemplate)
+	schemaJSON, _ := json.Marshal(req.ParamsSchema)
+	if _, err := s.db.Pool.Exec(c.Request.Context(),
+		`UPDATE cp.connector_templates
+		 SET name=$1, description=$2, icon=$3, category=$4, transport=$5, url_template=$6,
+		     headers_template_json=$7, query_params_template_json=$8, params_schema_json=$9,
+		     published=$10, updated_at=$11
+		 WHERE template_id=$12`,
+		req.Name, req.Description, req.Icon, req.Category, req.Transport, req.URLTemplate,
+		string(headersJSON), string(queryJSON), string(schemaJSON),
+		published, now, templateID,
+	); err != nil {
+		writeErr(c, http.StatusInternalServerError, err.Error())
+		return
+	}
+	updated, err := s.loadConnectorTemplate(c.Request.Context(), templateID)
+	if err != nil {
+		writeErr(c, http.StatusInternalServerError, err.Error())
+		return
+	}
+	c.JSON(http.StatusOK, updated.toJSON())
+}
+
+func (s *Server) deleteConnectorTemplate(c *gin.Context) {
+	if !s.requireAdmin(c) {
+		return
+	}
+	templateID := strings.TrimSpace(c.Param("templateId"))
+	existing, err := s.loadConnectorTemplate(c.Request.Context(), templateID)
+	if err != nil {
+		if err == pgx.ErrNoRows {
+			writeErr(c, http.StatusNotFound, "connector template not found")
+			return
+		}
+		writeErr(c, http.StatusInternalServerError, err.Error())
+		return
+	}
+	if existing.Builtin {
+		writeErr(c, http.StatusBadRequest, "builtin connector templates cannot be deleted; unpublish instead")
+		return
+	}
+	if _, err := s.db.Pool.Exec(c.Request.Context(),
+		`DELETE FROM cp.connector_templates WHERE template_id=$1`, templateID,
+	); err != nil {
+		writeErr(c, http.StatusInternalServerError, err.Error())
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"deleted": true, "templateId": templateID})
+}
+
+func (s *Server) loadBotConnectorBindings(ctx context.Context, ownerID, agentID string, onlyEnabled bool) ([]botConnectorBindingRow, error) {
+	query := `SELECT b.binding_id, b.owner_id, b.agent_id, b.template_id, b.server_name, b.enabled,
+	                 b.params_json, b.secrets_ciphertext, b.created_at, b.updated_at,
+	                 t.template_id, t.name, t.description, t.icon, t.category, t.transport, t.url_template,
+	                 t.headers_template_json, t.query_params_template_json, t.params_schema_json,
+	                 t.builtin, t.published, t.created_by, t.created_at, t.updated_at
+	          FROM cp.bot_connector_bindings b
+	          JOIN cp.connector_templates t ON t.template_id = b.template_id
+	          WHERE b.owner_id=$1 AND b.agent_id=$2`
+	if onlyEnabled {
+		query += ` AND b.enabled = true`
+	}
+	query += ` ORDER BY b.created_at ASC, b.binding_id ASC`
+	rows, err := s.db.Pool.Query(ctx, query, ownerID, agentID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []botConnectorBindingRow{}
+	for rows.Next() {
+		var b botConnectorBindingRow
+		var paramsJSON string
+		var headersJSON, queryJSON, schemaJSON string
+		if err := rows.Scan(
+			&b.BindingID, &b.OwnerID, &b.AgentID, &b.TemplateID, &b.ServerName, &b.Enabled,
+			&paramsJSON, &b.SecretsCiphertext, &b.CreatedAt, &b.UpdatedAt,
+			&b.Template.TemplateID, &b.Template.Name, &b.Template.Description, &b.Template.Icon, &b.Template.Category,
+			&b.Template.Transport, &b.Template.URLTemplate, &headersJSON, &queryJSON, &schemaJSON,
+			&b.Template.Builtin, &b.Template.Published, &b.Template.CreatedBy, &b.Template.CreatedAt, &b.Template.UpdatedAt,
+		); err != nil {
+			return nil, err
+		}
+		_ = json.Unmarshal([]byte(paramsJSON), &b.Params)
+		if b.Params == nil {
+			b.Params = map[string]string{}
+		}
+		_ = json.Unmarshal([]byte(headersJSON), &b.Template.HeadersTemplate)
+		_ = json.Unmarshal([]byte(queryJSON), &b.Template.QueryParamsTemplate)
+		_ = json.Unmarshal([]byte(schemaJSON), &b.Template.ParamsSchema)
+		if b.Template.HeadersTemplate == nil {
+			b.Template.HeadersTemplate = map[string]string{}
+		}
+		if b.Template.QueryParamsTemplate == nil {
+			b.Template.QueryParamsTemplate = map[string]string{}
+		}
+		if b.Template.ParamsSchema == nil {
+			b.Template.ParamsSchema = []ConnectorParamSchema{}
+		}
+		out = append(out, b)
+	}
+	return out, nil
+}
+
+func (s *Server) loadBotConnectorBinding(ctx context.Context, ownerID, agentID, bindingID string) (botConnectorBindingRow, error) {
+	row := s.db.Pool.QueryRow(ctx,
+		`SELECT b.binding_id, b.owner_id, b.agent_id, b.template_id, b.server_name, b.enabled,
+		        b.params_json, b.secrets_ciphertext, b.created_at, b.updated_at,
+		        t.template_id, t.name, t.description, t.icon, t.category, t.transport, t.url_template,
+		        t.headers_template_json, t.query_params_template_json, t.params_schema_json,
+		        t.builtin, t.published, t.created_by, t.created_at, t.updated_at
+		 FROM cp.bot_connector_bindings b
+		 JOIN cp.connector_templates t ON t.template_id = b.template_id
+		 WHERE b.owner_id=$1 AND b.agent_id=$2 AND b.binding_id=$3`,
+		ownerID, agentID, bindingID,
+	)
+	var b botConnectorBindingRow
+	var paramsJSON, headersJSON, queryJSON, schemaJSON string
+	err := row.Scan(
+		&b.BindingID, &b.OwnerID, &b.AgentID, &b.TemplateID, &b.ServerName, &b.Enabled,
+		&paramsJSON, &b.SecretsCiphertext, &b.CreatedAt, &b.UpdatedAt,
+		&b.Template.TemplateID, &b.Template.Name, &b.Template.Description, &b.Template.Icon, &b.Template.Category,
+		&b.Template.Transport, &b.Template.URLTemplate, &headersJSON, &queryJSON, &schemaJSON,
+		&b.Template.Builtin, &b.Template.Published, &b.Template.CreatedBy, &b.Template.CreatedAt, &b.Template.UpdatedAt,
+	)
+	if err != nil {
+		return b, err
+	}
+	_ = json.Unmarshal([]byte(paramsJSON), &b.Params)
+	if b.Params == nil {
+		b.Params = map[string]string{}
+	}
+	_ = json.Unmarshal([]byte(headersJSON), &b.Template.HeadersTemplate)
+	_ = json.Unmarshal([]byte(queryJSON), &b.Template.QueryParamsTemplate)
+	_ = json.Unmarshal([]byte(schemaJSON), &b.Template.ParamsSchema)
+	if b.Template.HeadersTemplate == nil {
+		b.Template.HeadersTemplate = map[string]string{}
+	}
+	if b.Template.QueryParamsTemplate == nil {
+		b.Template.QueryParamsTemplate = map[string]string{}
+	}
+	if b.Template.ParamsSchema == nil {
+		b.Template.ParamsSchema = []ConnectorParamSchema{}
+	}
+	return b, nil
+}
+
+func (s *Server) listBotConnectors(c *gin.Context) {
+	owner := currentResourceOwner(c)
+	agentID := c.Param("id")
+	if _, err := s.loadAgent(c.Request.Context(), owner, agentID); err != nil {
+		writeErr(c, http.StatusNotFound, "agent not found")
+		return
+	}
+	bindings, err := s.loadBotConnectorBindings(c.Request.Context(), owner, agentID, false)
+	if err != nil {
+		writeErr(c, http.StatusInternalServerError, err.Error())
+		return
+	}
+	items := make([]gin.H, 0, len(bindings))
+	for _, b := range bindings {
+		items = append(items, s.bindingToJSON(b))
+	}
+	c.JSON(http.StatusOK, gin.H{"items": items})
+}
+
+func (s *Server) pickUniqueServerName(ctx context.Context, ownerID, agentID, base string) (string, error) {
+	candidate := base
+	for i := 0; i < 20; i++ {
+		if i > 0 {
+			candidate = fmt.Sprintf("%s-%d", base, i+1)
+		}
+		var exists bool
+		err := s.db.Pool.QueryRow(ctx,
+			`SELECT EXISTS(SELECT 1 FROM cp.bot_connector_bindings WHERE owner_id=$1 AND agent_id=$2 AND server_name=$3)`,
+			ownerID, agentID, candidate,
+		).Scan(&exists)
+		if err != nil {
+			return "", err
+		}
+		if !exists {
+			return candidate, nil
+		}
+	}
+	return shortID("conn_"), nil
+}
+
+func (s *Server) createBotConnector(c *gin.Context) {
+	owner := currentResourceOwner(c)
+	agentID := c.Param("id")
+	if _, err := s.loadAgent(c.Request.Context(), owner, agentID); err != nil {
+		writeErr(c, http.StatusNotFound, "agent not found")
+		return
+	}
+	var req botConnectorCreateReq
+	if err := c.ShouldBindJSON(&req); err != nil {
+		writeErr(c, http.StatusBadRequest, "invalid request body")
+		return
+	}
+	req.TemplateID = strings.TrimSpace(req.TemplateID)
+	if req.TemplateID == "" {
+		writeErr(c, http.StatusBadRequest, "templateId is required")
+		return
+	}
+	tpl, err := s.loadConnectorTemplate(c.Request.Context(), req.TemplateID)
+	if err != nil {
+		if err == pgx.ErrNoRows {
+			writeErr(c, http.StatusNotFound, "connector template not found")
+			return
+		}
+		writeErr(c, http.StatusInternalServerError, err.Error())
+		return
+	}
+	if !tpl.Published && !hasRole(currentRoles(c), "admin") {
+		writeErr(c, http.StatusNotFound, "connector template not found")
+		return
+	}
+
+	serverName := strings.TrimSpace(req.ServerName)
+	if serverName == "" {
+		serverName, err = s.pickUniqueServerName(c.Request.Context(), owner, agentID, defaultServerNameFromTemplate(tpl.TemplateID))
+		if err != nil {
+			writeErr(c, http.StatusInternalServerError, err.Error())
+			return
+		}
+	}
+	if err := validateConnectorServerName(serverName); err != nil {
+		writeErr(c, http.StatusBadRequest, err.Error())
+		return
+	}
+
+	params, secrets := splitConnectorInputs(tpl.ParamsSchema, nil, nil, req.Params, req.Secrets, req.Values)
+	if _, err := renderConnectorSpec(tpl, serverName, params, secrets); err != nil {
+		writeErr(c, http.StatusBadRequest, err.Error())
+		return
+	}
+	ciphertext, err := s.encryptConnectorSecrets(secrets)
+	if err != nil {
+		writeErr(c, http.StatusInternalServerError, "failed to encrypt connector secrets")
+		return
+	}
+	paramsJSON, _ := json.Marshal(params)
+	enabled := true
+	if req.Enabled != nil {
+		enabled = *req.Enabled
+	}
+	bindingID := shortID("bcb_")
+	now := nowMillis()
+	_, err = s.db.Pool.Exec(c.Request.Context(),
+		`INSERT INTO cp.bot_connector_bindings (
+			binding_id, owner_id, agent_id, template_id, server_name, enabled,
+			params_json, secrets_ciphertext, created_at, updated_at
+		) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)`,
+		bindingID, owner, agentID, tpl.TemplateID, serverName, enabled,
+		string(paramsJSON), ciphertext, now, now,
+	)
+	if err != nil {
+		if strings.Contains(strings.ToLower(err.Error()), "duplicate") || strings.Contains(strings.ToLower(err.Error()), "unique") {
+			writeErr(c, http.StatusConflict, "connector serverName already exists on this bot")
+			return
+		}
+		writeErr(c, http.StatusInternalServerError, err.Error())
+		return
+	}
+	created, err := s.loadBotConnectorBinding(c.Request.Context(), owner, agentID, bindingID)
+	if err != nil {
+		writeErr(c, http.StatusInternalServerError, err.Error())
+		return
+	}
+	c.JSON(http.StatusCreated, s.bindingToJSON(created))
+}
+
+func (s *Server) updateBotConnector(c *gin.Context) {
+	owner := currentResourceOwner(c)
+	agentID := c.Param("id")
+	bindingID := c.Param("bindingId")
+	if _, err := s.loadAgent(c.Request.Context(), owner, agentID); err != nil {
+		writeErr(c, http.StatusNotFound, "agent not found")
+		return
+	}
+	existing, err := s.loadBotConnectorBinding(c.Request.Context(), owner, agentID, bindingID)
+	if err != nil {
+		if err == pgx.ErrNoRows {
+			writeErr(c, http.StatusNotFound, "connector binding not found")
+			return
+		}
+		writeErr(c, http.StatusInternalServerError, err.Error())
+		return
+	}
+	var req botConnectorPatchReq
+	if err := c.ShouldBindJSON(&req); err != nil {
+		writeErr(c, http.StatusBadRequest, "invalid request body")
+		return
+	}
+	existingSecrets, err := s.decryptConnectorSecrets(existing.SecretsCiphertext)
+	if err != nil {
+		writeErr(c, http.StatusInternalServerError, "failed to decrypt existing connector secrets")
+		return
+	}
+	serverName := existing.ServerName
+	if req.ServerName != nil && strings.TrimSpace(*req.ServerName) != "" {
+		serverName = strings.TrimSpace(*req.ServerName)
+		if err := validateConnectorServerName(serverName); err != nil {
+			writeErr(c, http.StatusBadRequest, err.Error())
+			return
+		}
+	}
+	enabled := existing.Enabled
+	if req.Enabled != nil {
+		enabled = *req.Enabled
+	}
+	params, secrets := splitConnectorInputs(
+		existing.Template.ParamsSchema,
+		existing.Params,
+		existingSecrets,
+		req.Params,
+		req.Secrets,
+		req.Values,
+	)
+	if _, err := renderConnectorSpec(existing.Template, serverName, params, secrets); err != nil {
+		writeErr(c, http.StatusBadRequest, err.Error())
+		return
+	}
+	ciphertext, err := s.encryptConnectorSecrets(secrets)
+	if err != nil {
+		writeErr(c, http.StatusInternalServerError, "failed to encrypt connector secrets")
+		return
+	}
+	paramsJSON, _ := json.Marshal(params)
+	now := nowMillis()
+	if _, err := s.db.Pool.Exec(c.Request.Context(),
+		`UPDATE cp.bot_connector_bindings
+		 SET server_name=$1, enabled=$2, params_json=$3, secrets_ciphertext=$4, updated_at=$5
+		 WHERE owner_id=$6 AND agent_id=$7 AND binding_id=$8`,
+		serverName, enabled, string(paramsJSON), ciphertext, now, owner, agentID, bindingID,
+	); err != nil {
+		if strings.Contains(strings.ToLower(err.Error()), "duplicate") || strings.Contains(strings.ToLower(err.Error()), "unique") {
+			writeErr(c, http.StatusConflict, "connector serverName already exists on this bot")
+			return
+		}
+		writeErr(c, http.StatusInternalServerError, err.Error())
+		return
+	}
+	updated, err := s.loadBotConnectorBinding(c.Request.Context(), owner, agentID, bindingID)
+	if err != nil {
+		writeErr(c, http.StatusInternalServerError, err.Error())
+		return
+	}
+	c.JSON(http.StatusOK, s.bindingToJSON(updated))
+}
+
+func (s *Server) deleteBotConnector(c *gin.Context) {
+	owner := currentResourceOwner(c)
+	agentID := c.Param("id")
+	bindingID := c.Param("bindingId")
+	if _, err := s.loadAgent(c.Request.Context(), owner, agentID); err != nil {
+		writeErr(c, http.StatusNotFound, "agent not found")
+		return
+	}
+	tag, err := s.db.Pool.Exec(c.Request.Context(),
+		`DELETE FROM cp.bot_connector_bindings WHERE owner_id=$1 AND agent_id=$2 AND binding_id=$3`,
+		owner, agentID, bindingID,
+	)
+	if err != nil {
+		writeErr(c, http.StatusInternalServerError, err.Error())
+		return
+	}
+	if tag.RowsAffected() == 0 {
+		writeErr(c, http.StatusNotFound, "connector binding not found")
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"deleted": true, "bindingId": bindingID})
+}
+
+func computeRuntimeConnectorsRevision(bindings []botConnectorBindingRow) string {
+	h := sha256.New()
+	if len(bindings) == 0 {
+		h.Write([]byte("empty"))
+		return hex.EncodeToString(h.Sum(nil))
+	}
+	for _, b := range bindings {
+		paramsJSON, _ := json.Marshal(b.Params)
+		headersJSON, _ := json.Marshal(b.Template.HeadersTemplate)
+		queryJSON, _ := json.Marshal(b.Template.QueryParamsTemplate)
+		secretHash := sha256.Sum256(b.SecretsCiphertext)
+		fmt.Fprintf(h, "%s|%s|%s|%d|%d|%s|%s|%s|%s|%s|%x\n",
+			b.BindingID, b.TemplateID, b.ServerName, b.UpdatedAt, b.Template.UpdatedAt,
+			b.Template.Transport, b.Template.URLTemplate,
+			string(headersJSON), string(queryJSON), string(paramsJSON), secretHash,
+		)
+	}
+	return hex.EncodeToString(h.Sum(nil))
+}
+
+func (s *Server) internalAgentConnectorsRuntime(c *gin.Context) {
+	agentID := strings.TrimSpace(c.Param("agentId"))
+	if agentID == "" {
+		agentID = strings.TrimSpace(c.Query("agentId"))
+	}
+	ownerID := strings.TrimSpace(c.Param("ownerId"))
+	if ownerID == "" {
+		ownerID = strings.TrimSpace(c.Query("ownerId"))
+	}
+	if ownerID == "" {
+		ownerID = strings.TrimSpace(c.GetHeader("X-Owner-Id"))
+	}
+	if ownerID == "" {
+		ownerID = strings.TrimSpace(c.GetHeader("X-Builder-Internal-User"))
+	}
+	if agentID == "" || ownerID == "" {
+		writeErr(c, http.StatusBadRequest, "agent id and ownerId are required")
+		return
+	}
+	bindings, err := s.loadBotConnectorBindings(c.Request.Context(), ownerID, agentID, true)
+	if err != nil {
+		writeErr(c, http.StatusInternalServerError, err.Error())
+		return
+	}
+	servers := make([]runtimeConnectorServer, 0, len(bindings))
+	for _, b := range bindings {
+		secrets, err := s.decryptConnectorSecrets(b.SecretsCiphertext)
+		if err != nil {
+			continue
+		}
+		spec, err := renderConnectorSpec(b.Template, b.ServerName, b.Params, secrets)
+		if err != nil {
+			continue
+		}
+		servers = append(servers, spec)
+	}
+	revision := computeRuntimeConnectorsRevision(bindings)
+	c.JSON(http.StatusOK, gin.H{
+		"ownerId":  ownerID,
+		"agentId":  agentID,
+		"revision": revision,
+		"servers":  servers,
+	})
+}

@@ -311,6 +311,12 @@ func migrate(ctx context.Context, db *DB) error {
 	if _, err := db.Pool.Exec(ctx, accountManagementSQL); err != nil {
 		return fmt.Errorf("migrate accounts: %w", err)
 	}
+	if _, err := db.Pool.Exec(ctx, connectorMarketplaceMigrationSQL); err != nil {
+		return fmt.Errorf("migrate connectors: %w", err)
+	}
+	if err := seedBuiltinConnectorTemplates(ctx, db); err != nil {
+		return fmt.Errorf("seed connector templates: %w", err)
+	}
 	log.Printf("cp schema migration complete")
 	return nil
 }

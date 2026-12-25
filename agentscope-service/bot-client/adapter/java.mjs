@@ -345,4 +345,56 @@ export async function setChannelDefaultAgent(token, agentId, channelId) {
   );
 }
 
+export async function listConnectorTemplates(token, { includeUnpublished = false } = {}) {
+  const qs = includeUnpublished ? "?includeUnpublished=true" : "";
+  const data = await javaFetch(`/api/connectors/templates${qs}`, { token });
+  return Array.isArray(data?.items) ? data.items : Array.isArray(data) ? data : [];
+}
+
+export async function createConnectorTemplate(token, body) {
+  return javaFetch("/api/connectors/templates", { method: "POST", token, body });
+}
+
+export async function updateConnectorTemplate(token, templateId, body) {
+  return javaFetch(`/api/connectors/templates/${encodeURIComponent(templateId)}`, {
+    method: "PUT",
+    token,
+    body,
+  });
+}
+
+export async function deleteConnectorTemplate(token, templateId) {
+  return javaFetch(`/api/connectors/templates/${encodeURIComponent(templateId)}`, {
+    method: "DELETE",
+    token,
+  });
+}
+
+export async function listBotConnectors(token, agentId) {
+  const data = await javaFetch(`/api/agents/${encodeURIComponent(agentId)}/connectors`, { token });
+  return Array.isArray(data?.items) ? data.items : Array.isArray(data) ? data : [];
+}
+
+export async function createBotConnector(token, agentId, body) {
+  return javaFetch(`/api/agents/${encodeURIComponent(agentId)}/connectors`, {
+    method: "POST",
+    token,
+    body,
+  });
+}
+
+export async function updateBotConnector(token, agentId, bindingId, body) {
+  return javaFetch(
+    `/api/agents/${encodeURIComponent(agentId)}/connectors/${encodeURIComponent(bindingId)}`,
+    { method: "PATCH", token, body },
+  );
+}
+
+export async function deleteBotConnector(token, agentId, bindingId) {
+  return javaFetch(
+    `/api/agents/${encodeURIComponent(agentId)}/connectors/${encodeURIComponent(bindingId)}`,
+    { method: "DELETE", token },
+  );
+}
+
 export { TENANT, NAMESPACE };

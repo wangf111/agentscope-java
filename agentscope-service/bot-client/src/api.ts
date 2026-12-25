@@ -266,6 +266,38 @@ export const api = {
   scheduleRuns: (id: string) => request<any>(`/schedule/${id}/runs`),
   scheduleRun: (id: string, runId: string) =>
     request<any>(`/schedule/${id}/runs/${runId}`),
+  connectorTemplates: (includeUnpublished = false) =>
+    request<any>(`/bot-plaza/connectors/templates${includeUnpublished ? "?includeUnpublished=true" : ""}`),
+  createConnectorTemplate: (body: Record<string, unknown>) =>
+    request<any>("/bot-plaza/connectors/templates", {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
+  updateConnectorTemplate: (templateId: string, body: Record<string, unknown>) =>
+    request<any>(`/bot-plaza/connectors/templates/${encodeURIComponent(templateId)}`, {
+      method: "PUT",
+      body: JSON.stringify(body),
+    }),
+  deleteConnectorTemplate: (templateId: string) =>
+    request<any>(`/bot-plaza/connectors/templates/${encodeURIComponent(templateId)}`, {
+      method: "DELETE",
+    }),
+  botConnectors: (agentId: string) =>
+    request<any>(`/bot-plaza/bots/${agentId}/connectors`),
+  createBotConnector: (agentId: string, body: Record<string, unknown>) =>
+    request<any>(`/bot-plaza/bots/${agentId}/connectors`, {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
+  patchBotConnector: (agentId: string, bindingId: string, body: Record<string, unknown>) =>
+    request<any>(`/bot-plaza/bots/${agentId}/connectors/${encodeURIComponent(bindingId)}`, {
+      method: "PATCH",
+      body: JSON.stringify(body),
+    }),
+  deleteBotConnector: (agentId: string, bindingId: string) =>
+    request<any>(`/bot-plaza/bots/${agentId}/connectors/${encodeURIComponent(bindingId)}`, {
+      method: "DELETE",
+    }),
   botMcp: (agentId: string) =>
     request<any>(`/bot-plaza/bots/${agentId}/mcp`),
   saveBotMcp: (agentId: string, mcp_servers: unknown[]) =>

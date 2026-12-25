@@ -144,17 +144,34 @@ public class HarnessAgentBuildService {
     /** Resolves (and caches) the {@link HarnessAgent} for a managed-session turn. */
     public HarnessAgent getOrBuildAgent(ManagedSessionDto session, SessionAgentBuildSpec spec) {
         SessionResolveResult resolved = resolveSession(session);
+        String connectorOwnerId =
+                RuntimeConnectorSupport.resolveConnectorOwnerId(session, resolved);
+        ControlPlaneClient.AgentConnectorsRuntimeResult connectorsRuntime =
+                controlPlaneClient != null
+                        ? controlPlaneClient.fetchAgentConnectorsRuntime(
+                                connectorOwnerId, session.agentId())
+                        : ControlPlaneClient.AgentConnectorsRuntimeResult.empty();
         String prefix =
                 session.ownerId() + "/" + session.agentId() + "/session/" + session.id() + "/";
-        String cacheKey = prefix + materializationFingerprint(resolved, spec);
+        String cacheKey =
+                prefix
+                        + materializationFingerprint(
+                                resolved, spec, connectorsRuntime.safeRevision());
         closeCachedAgents(k -> k.startsWith(prefix) && !k.equals(cacheKey));
         if (degradedInstances.remove(cacheKey)) closeCachedAgents(cacheKey::equals);
-        return agentCache.computeIfAbsent(cacheKey, k -> build(session, spec, resolved, k));
+        return agentCache.computeIfAbsent(
+                cacheKey, k -> build(session, spec, resolved, connectorsRuntime, k));
     }
 
     /** Includes resource revisions so credential rotation and environment edits affect the next turn. */
     static String materializationFingerprint(
             SessionResolveResult resolved, SessionAgentBuildSpec spec) {
+        return materializationFingerprint(resolved, spec, "");
+    }
+
+    /** Includes live connector-marketplace revision so toggling connectors invalidates old sessions immediately. */
+    static String materializationFingerprint(
+            SessionResolveResult resolved, SessionAgentBuildSpec spec, String connectorsRevision) {
         try {
             Map<String, Object> material = new java.util.TreeMap<>();
             material.put("spec", spec);
@@ -163,6 +180,9 @@ public class HarnessAgentBuildService {
             material.put("memoryMounts", resolved.memoryMounts());
             material.put("files", resolved.definitionFiles());
             material.put("execution", resolved.executionContext());
+            if (connectorsRevision != null && !connectorsRevision.isBlank()) {
+                material.put("connectorsRevision", connectorsRevision);
+            }
             material.put(
                     "credentials",
                     resolved.vaultCredentials() == null
@@ -288,6 +308,7 @@ public class HarnessAgentBuildService {
             ManagedSessionDto session,
             SessionAgentBuildSpec spec,
             SessionResolveResult preResolved,
+            ControlPlaneClient.AgentConnectorsRuntimeResult connectorsRuntime,
             String cacheKey) {
         String agentId = session.agentId();
         String agentOwnerId = session.agentOwnerId();
@@ -377,7 +398,11 @@ public class HarnessAgentBuildService {
         List<AgentToolset> tools = snapshot.tools();
         List<McpServerSpec> mcpServers = snapshot.mcpServers();
         List<SkillRef> skillRefs = snapshot.skills();
-        ToolsConfig toolsConfig = AgentSpecCodec.toToolsConfig(tools, mcpServers);
+        List<McpServerSpec> runtimeConnectorServers =
+                connectorsRuntime != null ? connectorsRuntime.safeServers() : List.of();
+        ToolsConfig toolsConfig =
+                RuntimeConnectorSupport.mergeRuntimeConnectors(
+                        tools, mcpServers, runtimeConnectorServers);
         var runtimeEnvironment =
                 resolved.environment() != null ? resolved.environment() : spec.environment();
         if (toolsConfig.getMcpServers() != null

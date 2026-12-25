@@ -6,6 +6,7 @@ import { listedSidebarBots } from "./sidebarList";
 
 export type View =
   | { kind: "plaza" }
+  | { kind: "connectors" }
   | { kind: "bot"; agentId: string }
   | { kind: "group"; groupId: string }
   | { kind: "thread"; threadId: string };
@@ -96,6 +97,7 @@ export function Sidebar({
   home,
   view,
   onPlaza,
+  onConnectors,
   onOpen,
   onRefresh,
   onLogout,
@@ -103,6 +105,7 @@ export function Sidebar({
   home: any;
   view: View;
   onPlaza: () => void;
+  onConnectors: () => void;
   onOpen: (view: View) => void;
   onRefresh: () => Promise<void>;
   onLogout: () => void;
@@ -766,7 +769,8 @@ export function Sidebar({
       <div className="side-bottom">
         {userMenu ? (
           <div className="user-menu">
-            <button className="sheet-item" onClick={onPlaza}>Bot 广场</button>
+            <button className="sheet-item" onClick={() => { setUserMenu(false); onPlaza(); }}>Bot 广场</button>
+            <button className="sheet-item" onClick={() => { setUserMenu(false); onConnectors(); }}>连接器市场</button>
             <button
               className="sheet-item"
               onClick={async () => {

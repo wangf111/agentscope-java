@@ -1,3 +1,5 @@
+import { ConnectorMarketplaceView } from "./ConnectorMarketplaceView";
+import { BotConnectorsSection } from "./BotConnectorsSection";
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { api, clearToken, getToken, setToken } from "./api";
 import bgiSsoLogo from "./assets/bgi-sso-logo.png";
@@ -164,6 +166,10 @@ export default function App() {
           setView({ kind: "plaza" });
           setNavOpen(false);
         }}
+        onConnectors={() => {
+          setView({ kind: "connectors" });
+          setNavOpen(false);
+        }}
         onOpen={(next) => {
           setView(next);
           setNavOpen(false);
@@ -188,6 +194,12 @@ export default function App() {
             home={home}
             onOpenBot={(agentId) => setView({ kind: "bot", agentId })}
             onRefresh={() => refresh()}
+          />
+        ) : null}
+        {view.kind === "connectors" ? (
+          <ConnectorMarketplaceView
+            isAdmin={Boolean(home?.user?.roles?.includes("admin"))}
+            onBack={() => setView({ kind: "plaza" })}
           />
         ) : null}
         {view.kind === "bot" ? (
@@ -1268,91 +1280,24 @@ function Detail({
               {scheduleError ? <div className="error">{scheduleError}</div> : null}
             </div>
             <div className="block">
-              <h3>连接器（MCP）</h3>
-              <div className="muted">写入当前 Agent 的 mcpServers；本刀只做保存与读回，凭据用占位符。</div>
-              {(mcpServers || []).map((server: any, index: number) => (
-                <div key={`${server.name}-${index}`} className="config-card">
-                  <div className="schedule-row">
-                    <div>
-                      <div>{server.name}</div>
-                      <div className="muted">{server.url || server.command || "—"}</div>
-                    </div>
-                    <div className="row-actions">
-                      <button
-                        className="soft-btn"
-                        onClick={async () => {
-                          if (view.kind !== "bot") return;
-                          setMcpError("");
-                          const nextUrl = window.prompt("修改 MCP URL", server.url || "");
-                          if (nextUrl == null) return;
-                          try {
-                            const next = mcpServers.map((item: any, i: number) =>
-                              i === index ? { ...item, url: nextUrl.trim() } : item,
-                            );
-                            const saved = await api.saveBotMcp(view.agentId, next);
-                            setMcpServers(saved.mcp_servers || next);
-                          } catch (error: any) {
-                            setMcpError(error?.message || "修改失败");
-                          }
-                        }}
-                      >
-                        修改
-                      </button>
-                      <button
-                        className="soft-btn danger"
-                        onClick={async () => {
-                          if (view.kind !== "bot") return;
-                          setMcpError("");
-                          try {
-                            const next = mcpServers.filter((_: any, i: number) => i !== index);
-                            const saved = await api.saveBotMcp(view.agentId, next);
-                            setMcpServers(saved.mcp_servers || next);
-                          } catch (error: any) {
-                            setMcpError(error?.message || "删除失败");
-                          }
-                        }}
-                      >
-                        删除
-                      </button>
-                    </div>
-                  </div>
-                </div>
-              ))}
               {view.kind === "bot" ? (
-                <div className="config-form">
-                  <input className="field" value={mcpName} onChange={(e) => setMcpName(e.target.value)} placeholder="连接名（字母数字_-）" />
-                  <input className="field" value={mcpUrl} onChange={(e) => setMcpUrl(e.target.value)} placeholder="https://..." />
-                  <button
-                    className="soft-btn"
-                    onClick={async () => {
-                      setMcpError("");
-                      const name = mcpName.trim();
-                      const url = mcpUrl.trim();
-                      if (!name || !url) {
-                        setMcpError("请填写连接名和 URL");
-                        return;
-                      }
-                      try {
-                        const next = [
-                          ...mcpServers.filter((item: any) => item.name !== name),
-                          {
-                            name,
-                            url,
-                            headers: { Authorization: "Bearer PLACEHOLDER_TOKEN" },
-                          },
-                        ];
-                        const saved = await api.saveBotMcp(view.agentId, next);
-                        setMcpServers(saved.mcp_servers || next);
-                      } catch (error: any) {
-                        setMcpError(error?.message || "保存 MCP 失败");
-                      }
-                    }}
-                  >
-                    保存 MCP 连接
-                  </button>
-                </div>
-              ) : null}
-              {mcpError ? <div className="error">{mcpError}</div> : null}
+                <BotConnectorsSection
+                  agentId={view.agentId}
+                  mcpServers={mcpServers}
+                  setMcpServers={setMcpServers}
+                  mcpName={mcpName}
+                  setMcpName={setMcpName}
+                  mcpUrl={mcpUrl}
+                  setMcpUrl={setMcpUrl}
+                  mcpError={mcpError}
+                  setMcpError={setMcpError}
+                />
+              ) : (
+                <>
+                  <h3>连接器（MCP）</h3>
+                  <div className="muted">打开一个 Bot 后可从连接器市场选配、填参与启停。</div>
+                </>
+              )}
             </div>
             <div className="block">
               <h3>即时通讯（钉钉）</h3>

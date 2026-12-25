@@ -15,6 +15,9 @@ import {
   mergeMcpServers,
   mergeToolsWithMcp,
   redactSecretsDeep,
+  buildConnectorBindingPayload,
+  sanitizeConnectorBindingResponse,
+  SECRET_MASK,
 } from "./plaza-config.mjs";
 
 describe("mapSchedule + filter", () => {
@@ -273,4 +276,33 @@ it("redactSecretsDeep preserves boolean allowUnboundDm while masking secrets", (
   assert.equal(out.properties.appSecret, "********");
   assert.equal(out.properties.appKey, "********");
   assert.equal(out.properties.robotCode, "********");
+});
+
+it("mergeMcpServers preserves existing header value when incoming value is mask", () => {
+  const current = [{ name: "m1", url: "https://a.example.com/mcp", headers: { Authorization: "Bearer real-token" } }];
+  const next = [{ name: "m1", url: "https://a.example.com/mcp", headers: { Authorization: SECRET_MASK, "X-New": "1" } }];
+  const merged = mergeMcpServers(current, next);
+  assert.equal(merged[0].headers.Authorization, "Bearer real-token");
+  assert.equal(merged[0].headers["X-New"], "1");
+});
+
+it("buildConnectorBindingPayload strips blank/mask secrets and sanitizeConnectorBindingResponse masks secrets", () => {
+  const payload = buildConnectorBindingPayload({
+    templateId: "github-mcp",
+    serverName: "gh-1",
+    enabled: false,
+    params: { baseUrl: "https://x.test" },
+    secrets: { token: SECRET_MASK, emptyKey: "" },
+  });
+  assert.deepEqual(payload.secrets, {});
+  assert.equal(payload.enabled, false);
+
+  const sanitized = sanitizeConnectorBindingResponse({
+    bindingId: "bcb_1",
+    enabled: true,
+    params: { baseUrl: "https://x.test" },
+    secrets: { token: "raw-should-never-leak", optional: "" },
+  });
+  assert.equal(sanitized.secrets.token, SECRET_MASK);
+  assert.equal(sanitized.secrets.optional, "");
 });

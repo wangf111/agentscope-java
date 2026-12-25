@@ -33,6 +33,14 @@ import {
   listAutomations,
   listChannelTypes,
   listChannels,
+  listConnectorTemplates,
+  createConnectorTemplate,
+  updateConnectorTemplate,
+  deleteConnectorTemplate,
+  listBotConnectors,
+  createBotConnector,
+  updateBotConnector,
+  deleteBotConnector,
   getChannel,
   listChatAgents,
   listChats,
@@ -65,6 +73,8 @@ import {
   mergeToolsWithMcp,
   redactSecretsDeep,
   forwardedDefaultAgentId,
+  buildConnectorBindingPayload,
+  sanitizeConnectorBindingResponse,
 } from "./plaza-config.mjs";
 import {
   listArtifacts,
@@ -1487,6 +1497,64 @@ async function handle(req, res) {
     const archived = await deleteAutomation(user.token, scheduleMatch[1], automation.version);
     json(res, 200, { ok: true, automation: mapSchedule(archived.automation || archived) });
     return;
+  }
+
+  const connectorTplMatch = pathname.match(/^\/bot-plaza\/connectors\/templates(?:\/([^/]+))?$/);
+  if (connectorTplMatch) {
+    const templateId = connectorTplMatch[1] ? decodeURIComponent(connectorTplMatch[1]) : "";
+    if (method === "GET" && !templateId) {
+      const includeUnpublished = url.searchParams.get("includeUnpublished") === "true";
+      const items = await listConnectorTemplates(user.token, { includeUnpublished });
+      json(res, 200, { items });
+      return;
+    }
+    if (method === "POST" && !templateId) {
+      const body = await readJson(req);
+      const created = await createConnectorTemplate(user.token, body);
+      json(res, 201, created);
+      return;
+    }
+    if (method === "PUT" && templateId) {
+      const body = await readJson(req);
+      const updated = await updateConnectorTemplate(user.token, templateId, body);
+      json(res, 200, updated);
+      return;
+    }
+    if (method === "DELETE" && templateId) {
+      const deleted = await deleteConnectorTemplate(user.token, templateId);
+      json(res, 200, deleted);
+      return;
+    }
+    return fail(res, 405, "不支持的连接器模板操作");
+  }
+
+  const botConnectorMatch = pathname.match(/^\/bot-plaza\/bots\/([^/]+)\/connectors(?:\/([^/]+))?$/);
+  if (botConnectorMatch) {
+    const agentId = botConnectorMatch[1];
+    const bindingId = botConnectorMatch[2] ? decodeURIComponent(botConnectorMatch[2]) : "";
+    if (method === "GET" && !bindingId) {
+      const items = await listBotConnectors(user.token, agentId);
+      json(res, 200, { items: items.map(sanitizeConnectorBindingResponse) });
+      return;
+    }
+    if (method === "POST" && !bindingId) {
+      const body = await readJson(req);
+      const created = await createBotConnector(user.token, agentId, buildConnectorBindingPayload(body));
+      json(res, 201, sanitizeConnectorBindingResponse(created));
+      return;
+    }
+    if (method === "PATCH" && bindingId) {
+      const body = await readJson(req);
+      const updated = await updateBotConnector(user.token, agentId, bindingId, buildConnectorBindingPayload(body));
+      json(res, 200, sanitizeConnectorBindingResponse(updated));
+      return;
+    }
+    if (method === "DELETE" && bindingId) {
+      const deleted = await deleteBotConnector(user.token, agentId, bindingId);
+      json(res, 200, deleted);
+      return;
+    }
+    return fail(res, 405, "不支持的 Bot 连接器操作");
   }
 
   const mcpMatchBot = pathname.match(/^\/bot-plaza\/bots\/([^/]+)\/mcp(?:\/([^/]+))?$/);
