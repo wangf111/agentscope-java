@@ -126,3 +126,10 @@ agentscope-service/.dev-stack/
 # Mintlify documentation dependencies and local preview
 /docs/node_modules/
 /docs/.mintlify/
+
+# Bot client local runtime
+/agentscope-service/bot-client/node_modules/
+/agentscope-service/bot-client/dist/
+/agentscope-service/bot-client/data/
+/agentscope-service/bot-client/*.tsbuildinfo
+

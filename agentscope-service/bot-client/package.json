@@ -1,0 +1,24 @@
+{
+  "name": "bot-client",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "scripts": {
+    "adapter": "node adapter/server.mjs",
+    "dev": "vite --port 52774 --host localhost",
+    "build": "tsc -b && vite build",
+    "test": "node --test adapter/events.test.mjs adapter/workspace.test.mjs adapter/sessions.test.mjs && node --experimental-strip-types --test menuPosition.test.ts groupAvatar.test.ts sidebarList.test.ts stickToBottom.test.ts",
+    "preview": "vite preview --port 52774"
+  },
+  "dependencies": {
+    "react": "^19.2.6",
+    "react-dom": "^19.2.6"
+  },
+  "devDependencies": {
+    "@types/react": "^19.2.14",
+    "@types/react-dom": "^19.2.3",
+    "@vitejs/plugin-react": "^6.0.1",
+    "typescript": "~6.0.2",
+    "vite": "^8.0.12"
+  }
+}

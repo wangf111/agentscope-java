@@ -1,0 +1,56 @@
+import { getToken } from "./api";
+
+async function readJson<T>(res: Response, fallback: string): Promise<T> {
+  if (!res.ok) {
+    const text = await res.text();
+    throw new Error(text || fallback);
+  }
+  return (await res.json()) as T;
+}
+
+function headers(json = false): Headers {
+  const next = new Headers();
+  const token = getToken();
+  if (token) next.set("Authorization", `Bearer ${token}`);
+  if (json) next.set("Content-Type", "application/json");
+  return next;
+}
+
+export async function resolveForkMcpApp(sessionId: string, toolName: string) {
+  const params = new URLSearchParams({ toolName });
+  const res = await fetch(`/api/sessions/${encodeURIComponent(sessionId)}/mcp-apps/resolve?${params}`, {
+    headers: headers(),
+  });
+  return readJson<{
+    supported: boolean;
+    toolName?: string;
+    serverName?: string;
+    remoteToolName?: string;
+    resourceUri?: string;
+  }>(res, "Failed to resolve MCP App");
+}
+
+export async function readForkMcpAppResource(sessionId: string, serverName: string, uri: string) {
+  const params = new URLSearchParams({ serverName, uri });
+  const res = await fetch(`/api/sessions/${encodeURIComponent(sessionId)}/mcp-apps/resource?${params}`, {
+    headers: headers(),
+  });
+  return readJson<{ html: string; resourceDomains?: string[]; connectDomains?: string[] }>(
+    res,
+    "Failed to load MCP App",
+  );
+}
+
+export async function callForkMcpAppRpc(
+  sessionId: string,
+  serverName: string,
+  method: string,
+  params?: unknown,
+) {
+  const res = await fetch(`/api/sessions/${encodeURIComponent(sessionId)}/mcp-apps/rpc`, {
+    method: "POST",
+    headers: headers(true),
+    body: JSON.stringify({ serverName, method, params: params ?? {} }),
+  });
+  return readJson<unknown>(res, "MCP App request failed");
+}

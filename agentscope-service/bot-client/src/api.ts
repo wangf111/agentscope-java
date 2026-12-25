@@ -1,0 +1,251 @@
+const TOKEN_KEY = "bot_plaza_token";
+
+export function getToken(): string {
+  return localStorage.getItem(TOKEN_KEY) || "";
+}
+
+export function setToken(token: string): void {
+  localStorage.setItem(TOKEN_KEY, token);
+}
+
+export function clearToken(): void {
+  localStorage.removeItem(TOKEN_KEY);
+}
+
+function readErrorMessage(text: string): string {
+  if (!text) return "";
+  try {
+    const data = JSON.parse(text);
+    if (typeof data?.detail === "string") return data.detail;
+    if (Array.isArray(data?.detail) && data.detail[0]?.msg) return String(data.detail[0].msg);
+  } catch {
+    return text;
+  }
+  return text;
+}
+
+async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
+  const headers = new Headers(options.headers);
+  const token = getToken();
+  if (token) headers.set("Authorization", `Bearer ${token}`);
+  if (options.body && !headers.has("Content-Type")) {
+    headers.set("Content-Type", "application/json");
+  }
+  const response = await fetch(path, { ...options, headers });
+  if (!response.ok) {
+    const text = await response.text();
+    throw new Error(readErrorMessage(text) || `HTTP ${response.status}`);
+  }
+  if (response.status === 204) return undefined as T;
+  return (await response.json()) as T;
+}
+
+export const api = {
+  login: (username: string, password: string) =>
+    request<any>("/bot-plaza/auth/login", {
+      method: "POST",
+      body: JSON.stringify({ username, password }),
+    }),
+  register: (username: string, password: string, display_name: string) =>
+    request<any>("/bot-plaza/auth/register", {
+      method: "POST",
+      body: JSON.stringify({ username, password, display_name }),
+    }),
+  me: () => request<any>("/bot-plaza/me"),
+  home: () => request<any>("/bot-plaza/home"),
+  readInbox: (kind: string, ref_id: string) =>
+    request(`/bot-plaza/inbox/${kind}/${ref_id}/read`, { method: "POST" }),
+  unreadInbox: (kind: string, ref_id: string) =>
+    request(`/bot-plaza/inbox/${kind}/${ref_id}/unread`, { method: "POST" }),
+  updateSidebar: (body: Record<string, unknown>) =>
+    request("/bot-plaza/sidebar", { method: "POST", body: JSON.stringify(body) }),
+  listings: (q = "") => request<any>(`/bot-plaza/listings?q=${encodeURIComponent(q)}`),
+  subscribe: (id: string) =>
+    request(`/bot-plaza/listings/${id}/subscribe`, { method: "POST" }),
+  unsubscribe: (id: string) =>
+    request(`/bot-plaza/listings/${id}/unsubscribe`, { method: "POST" }),
+  rate: (id: string, score: number, comment = "") =>
+    request(`/bot-plaza/listings/${id}/rating`, {
+      method: "POST",
+      body: JSON.stringify({ score, comment }),
+    }),
+  createListing: (agent_id: string, name: string, summary: string) =>
+    request("/bot-plaza/listings", {
+      method: "POST",
+      body: JSON.stringify({ agent_id, name, summary }),
+    }),
+  reviews: () => request<any>("/bot-plaza/reviews"),
+  review: (id: string, decision: string) =>
+    request(`/bot-plaza/listings/${id}/review`, {
+      method: "POST",
+      body: JSON.stringify({ decision }),
+    }),
+  bot: (agentId: string) => request<any>(`/bot-plaza/bots/${agentId}`),
+  uploadBotFile: async (agentId: string, file: File) => {
+    const body = new FormData();
+    body.append("file", file);
+    const headers = new Headers();
+    const token = getToken();
+    if (token) headers.set("Authorization", `Bearer ${token}`);
+    const response = await fetch(`/bot-plaza/bots/${agentId}/files`, {
+      method: "POST",
+      headers,
+      body,
+    });
+    if (!response.ok) {
+      const text = await response.text();
+      throw new Error(readErrorMessage(text) || `HTTP ${response.status}`);
+    }
+    return (await response.json()) as { name: string; path: string; size: number };
+  },
+  artifacts: (agentId: string) => request<any>(`/bot-plaza/bots/${agentId}/artifacts`),
+  artifactUrl: (agentId: string, path: string) =>
+    `/bot-plaza/bots/${agentId}/artifacts/content?path=${encodeURIComponent(path)}`,
+  touchBotInbox: (agentId: string) =>
+    request(`/bot-plaza/bots/${agentId}/inbox`, { method: "POST" }),
+  updateBot: (agentId: string, body: Record<string, string>) =>
+    request(`/bot-plaza/bots/${agentId}`, {
+      method: "PATCH",
+      body: JSON.stringify(body),
+    }),
+  templates: () => request<any>("/bot-plaza/templates"),
+  createBot: (template_id: string, name: string) =>
+    request<any>("/bot-plaza/bots", {
+      method: "POST",
+      body: JSON.stringify({ template_id, name }),
+    }),
+  deleteBot: (agentId: string) =>
+    request(`/bot-plaza/bots/${agentId}`, { method: "DELETE" }),
+  createFolder: (name = "新建分组") =>
+    request<any>("/bot-plaza/folders", {
+      method: "POST",
+      body: JSON.stringify({ name }),
+    }),
+  renameFolder: (folderId: string, name: string) =>
+    request(`/bot-plaza/folders/${folderId}`, {
+      method: "PATCH",
+      body: JSON.stringify({ name }),
+    }),
+  deleteFolder: (folderId: string) =>
+    request(`/bot-plaza/folders/${folderId}`, { method: "DELETE" }),
+  reorderFolder: (folderId: string, direction: "up" | "down") =>
+    request(`/bot-plaza/folders/${folderId}/reorder`, {
+      method: "POST",
+      body: JSON.stringify({ direction }),
+    }),
+  moveFolderItem: (item_type: string, item_id: string, folder_id: string | null) =>
+    request("/bot-plaza/folders/move", {
+      method: "POST",
+      body: JSON.stringify({ item_type, item_id, folder_id }),
+    }),
+  addFolderItem: (folderId: string, item_type: string, item_id: string) =>
+    request(`/bot-plaza/folders/${folderId}/items`, {
+      method: "POST",
+      body: JSON.stringify({ item_type, item_id }),
+    }),
+  createGroup: (body: Record<string, unknown>) =>
+    request<any>("/bot-plaza/groups", {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
+  renameGroup: (id: string, name: string) =>
+    request<any>(`/bot-plaza/groups/${id}`, {
+      method: "PATCH",
+      body: JSON.stringify({ name }),
+    }),
+  deleteGroup: (id: string) =>
+    request(`/bot-plaza/groups/${id}`, { method: "DELETE" }),
+  group: (id: string) => request<any>(`/bot-plaza/groups/${id}`),
+  addGroupMembers: (id: string, member_bot_ids: string[]) =>
+    request<any>(`/bot-plaza/groups/${id}/members`, {
+      method: "POST",
+      body: JSON.stringify({ member_bot_ids }),
+    }),
+  sendGroup: (id: string, content: string, mention_bot_ids: string[] = []) =>
+    request<any>(`/bot-plaza/groups/${id}/messages`, {
+      method: "POST",
+      body: JSON.stringify({ content, mention_bot_ids }),
+    }),
+  createThread: (bot_a: string, bot_b: string, content: string) =>
+    request<any>("/bot-plaza/threads", {
+      method: "POST",
+      body: JSON.stringify({ bot_a, bot_b, content }),
+    }),
+  thread: (id: string) => request<any>(`/bot-plaza/threads/${id}`),
+  deleteThread: (id: string) =>
+    request(`/bot-plaza/threads/${id}`, { method: "DELETE" }),
+  setPrimary: (agent_id: string) =>
+    request("/bot-plaza/primary", {
+      method: "POST",
+      body: JSON.stringify({ agent_id }),
+    }),
+  preference: (agentId: string, content: string) =>
+    request(`/bot-plaza/bots/${agentId}/preference`, {
+      method: "POST",
+      body: JSON.stringify({ content }),
+    }),
+  messages: (sessionId: string, agentId: string) =>
+    request<any>(`/sessions/${sessionId}/messages?agent_id=${agentId}`),
+  interrupt: (sessionId: string, agentId: string) =>
+    request<any>(
+      `/sessions/${sessionId}/interrupt?agent_id=${encodeURIComponent(agentId)}`,
+      { method: "POST" },
+    ),
+  streamEvents: async function* (
+    sessionId: string,
+    agentId: string,
+    signal?: AbortSignal,
+  ): AsyncGenerator<any> {
+    const headers = new Headers();
+    const token = getToken();
+    if (token) headers.set("Authorization", `Bearer ${token}`);
+    const response = await fetch(
+      `/sessions/${sessionId}/stream?agent_id=${encodeURIComponent(agentId)}`,
+      { headers, signal },
+    );
+    if (!response.ok || !response.body) {
+      const text = await response.text();
+      throw new Error(readErrorMessage(text) || `HTTP ${response.status}`);
+    }
+    const reader = response.body.getReader();
+    const decoder = new TextDecoder();
+    let buffer = "";
+    try {
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        buffer += decoder.decode(value, { stream: true });
+        const lines = buffer.split("\n");
+        buffer = lines.pop() || "";
+        for (const line of lines) {
+          if (!line.startsWith("data: ")) continue;
+          const json = line.slice(6).trim();
+          if (json) yield JSON.parse(json);
+        }
+      }
+    } finally {
+      reader.releaseLock();
+    }
+  },
+  chat: (agentId: string, sessionId: string, text: string) =>
+    request("/chat/", {
+      method: "POST",
+      body: JSON.stringify({
+        agent_id: agentId,
+        session_id: sessionId,
+        input: {
+          name: "user",
+          role: "user",
+          content: [{ type: "text", text }],
+        },
+      }),
+    }),
+  schedules: () => request<any>("/schedule/"),
+  createSchedule: (body: Record<string, unknown>) =>
+    request("/schedule/", { method: "POST", body: JSON.stringify(body) }),
+  patchSchedule: (id: string, body: Record<string, unknown>) =>
+    request(`/schedule/${id}`, { method: "PATCH", body: JSON.stringify(body) }),
+  credentials: () => request<any>("/credential/"),
+  createCredential: (data: Record<string, unknown>) =>
+    request("/credential/", { method: "POST", body: JSON.stringify({ data }) }),
+};

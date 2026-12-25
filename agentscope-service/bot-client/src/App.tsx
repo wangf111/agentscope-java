@@ -1,0 +1,1286 @@
+import { useEffect, useRef, useState, type FormEvent } from "react";
+import { api, clearToken, getToken, setToken } from "./api";
+import { ForkMcpAppHost, toolBlocks } from "./ForkMcpAppHost";
+import { groupFaces } from "./groupAvatar";
+import { GroupAvatar, Sidebar, type View } from "./Sidebar";
+import { useStickToBottom } from "./stickToBottom";
+
+function initials(name: string): string {
+  return (name || "?").slice(0, 1);
+}
+
+function textOf(content: unknown): string {
+  if (typeof content === "string") return content;
+  if (Array.isArray(content)) {
+    return content
+      .map((block) => (typeof block === "string" ? block : block?.text || ""))
+      .filter(Boolean)
+      .join("\n");
+  }
+  return "";
+}
+
+function thinkingOf(content: unknown): string {
+  if (!Array.isArray(content)) return "";
+  return content
+    .map((block) => (block && typeof block === "object" ? block.thinking || "" : ""))
+    .filter(Boolean)
+    .join("\n\n");
+}
+
+function BotBubble({
+  content,
+  liveThinking,
+  liveText,
+  liveTool,
+  running,
+}: {
+  content?: unknown;
+  liveThinking?: string;
+  liveText?: string;
+  liveTool?: string;
+  running?: boolean;
+}) {
+  const thinking = liveThinking ?? thinkingOf(content);
+  const text = liveText ?? textOf(content);
+  const [open, setOpen] = useState(Boolean(running));
+
+  useEffect(() => {
+    if (running) setOpen(true);
+  }, [running]);
+
+  return (
+    <div className={`bubble bot${running ? " live" : ""}`}>
+      {thinking || running ? (
+        <div className={`think${open ? " open" : ""}`}>
+          <button
+            type="button"
+            className="think-toggle"
+            onClick={() => setOpen((value) => !value)}
+          >
+            <span className="think-dot" />
+            <span>{running ? "正在思考" : "思考过程"}</span>
+            <span className="think-caret">{open ? "▾" : "▸"}</span>
+          </button>
+          {open ? (
+            <div className="think-body">
+              {thinking || (running ? "正在组织回复…" : "")}
+            </div>
+          ) : null}
+        </div>
+      ) : null}
+      {liveTool ? <div className="think-tool">{liveTool}</div> : null}
+      {text ? <div className="bubble-text">{text}</div> : null}
+    </div>
+  );
+}
+
+function Avatar({ name, url, large }: { name: string; url?: string; large?: boolean }) {
+  return (
+    <div className={`avatar${large ? " lg" : ""}`}>
+      {url ? <img src={url} alt={name} /> : initials(name)}
+    </div>
+  );
+}
+
+export default function App() {
+  const [ready, setReady] = useState(false);
+  const [user, setUser] = useState<any>(null);
+  const [home, setHome] = useState<any>(null);
+  const [view, setView] = useState<View>({ kind: "plaza" });
+  const [error, setError] = useState("");
+  const [needCredential, setNeedCredential] = useState(false);
+  const [navOpen, setNavOpen] = useState(false);
+  const [detailOpen, setDetailOpen] = useState(false);
+
+  async function refresh(openPrimary = false) {
+    const data = await api.home();
+    setHome(data);
+    setUser(data.user);
+    const creds = await api.credentials();
+    setNeedCredential(!(creds.credentials || []).length);
+    if (openPrimary && data.primary_bot_id) {
+      setView({ kind: "bot", agentId: data.primary_bot_id });
+    }
+  }
+
+  useEffect(() => {
+    if (!getToken()) {
+      setReady(true);
+      return;
+    }
+    refresh(true)
+      .catch(() => clearToken())
+      .finally(() => setReady(true));
+  }, []);
+
+  useEffect(() => {
+    if (!user) return;
+    const timer = setInterval(() => refresh().catch(() => undefined), 5000);
+    return () => clearInterval(timer);
+  }, [user]);
+
+  if (!ready) return <div className="login-wrap">加载中…</div>;
+  if (!user) {
+    return (
+      <Login
+        onDone={async () => {
+          setNavOpen(false);
+          setDetailOpen(false);
+          await refresh(true);
+        }}
+      />
+    );
+  }
+
+  return (
+    <div className={`app${navOpen ? " nav-open" : ""}${detailOpen ? " detail-open" : ""}`}>
+      <Sidebar
+        home={home}
+        view={view}
+        onPlaza={() => {
+          setView({ kind: "plaza" });
+          setNavOpen(false);
+        }}
+        onOpen={(next) => {
+          setView(next);
+          setNavOpen(false);
+        }}
+        onRefresh={() => refresh()}
+        onLogout={() => {
+          clearToken();
+          setUser(null);
+          setNavOpen(false);
+          setDetailOpen(false);
+        }}
+      />
+      <main className="chat">
+        <div className="mobile-bar">
+          <button className="chip" onClick={() => setNavOpen(true)}>会话</button>
+          <button className="chip" onClick={() => setDetailOpen(true)}>详情</button>
+        </div>
+        {error ? <div className="error" style={{ padding: 12 }}>{error}</div> : null}
+        {needCredential ? <CredentialSetup onSaved={() => refresh()} /> : null}
+        {view.kind === "plaza" ? (
+          <Plaza
+            home={home}
+            onOpenBot={(agentId) => setView({ kind: "bot", agentId })}
+            onRefresh={() => refresh()}
+          />
+        ) : null}
+        {view.kind === "bot" ? (
+          <BotChat
+            key={`${view.agentId}-${needCredential ? "need-cred" : "ready"}`}
+            agentId={view.agentId}
+            home={home}
+            onError={setError}
+            onRefresh={() => refresh()}
+          />
+        ) : null}
+        {view.kind === "group" ? <GroupChat groupId={view.groupId} home={home} /> : null}
+        {view.kind === "thread" ? <ThreadView threadId={view.threadId} home={home} /> : null}
+      </main>
+      <Detail
+        view={view}
+        home={home}
+        onRefresh={() => refresh()}
+        onOpen={(next) => {
+          setView(next);
+          setDetailOpen(false);
+        }}
+        onClose={() => setDetailOpen(false)}
+      />
+      {navOpen || detailOpen ? (
+        <button
+          className="backdrop"
+          onClick={() => {
+            setNavOpen(false);
+            setDetailOpen(false);
+          }}
+        />
+      ) : null}
+    </div>
+  );
+}
+
+const CREDENTIAL_PRESETS: Record<string, { label: string; baseUrl: string; model: string }> = {
+  moonshot_credential: { label: "Moonshot", baseUrl: "https://api.moonshot.cn/v1", model: "kimi-k3.1-pro" },
+  dashscope_credential: { label: "DashScope", baseUrl: "https://dashscope.aliyuncs.com/compatible-mode/v1", model: "qwen-plus" },
+  openai_credential: { label: "OpenAI", baseUrl: "https://api.openai.com/v1", model: "gpt-4o-mini" },
+  deepseek_credential: { label: "DeepSeek", baseUrl: "https://api.deepseek.com", model: "deepseek-chat" },
+};
+
+function CredentialSetup({ onSaved }: { onSaved: () => void }) {
+  const [credType, setCredType] = useState("moonshot_credential");
+  const [apiKey, setApiKey] = useState("");
+  const [baseUrl, setBaseUrl] = useState(CREDENTIAL_PRESETS.moonshot_credential.baseUrl);
+  const [error, setError] = useState("");
+  return (
+    <div className="cred-bar">
+      <strong>先配置模型凭证，才能真正对话</strong>
+      <div className="row-actions">
+        <select
+          value={credType}
+          onChange={(e) => {
+            const next = e.target.value;
+            setCredType(next);
+            setBaseUrl(CREDENTIAL_PRESETS[next].baseUrl);
+          }}
+        >
+          {Object.entries(CREDENTIAL_PRESETS).map(([value, item]) => (
+            <option key={value} value={value}>{item.label}</option>
+          ))}
+        </select>
+        <input value={baseUrl} onChange={(e) => setBaseUrl(e.target.value)} placeholder="Base URL" />
+        <input value={apiKey} onChange={(e) => setApiKey(e.target.value)} placeholder="API Key" type="password" />
+        <button
+          className="chip"
+          onClick={async () => {
+            if (!apiKey.trim()) {
+              setError("请填写 API Key");
+              return;
+            }
+            try {
+              await api.createCredential({
+                type: credType,
+                api_key: apiKey.trim(),
+                base_url: baseUrl,
+              });
+              onSaved();
+            } catch (err) {
+              setError(err instanceof Error ? err.message : "保存失败");
+            }
+          }}
+        >
+          保存凭证
+        </button>
+      </div>
+      {error ? <div className="error">{error}</div> : null}
+    </div>
+  );
+}
+
+function Login({ onDone }: { onDone: () => Promise<void> }) {
+  const [username, setUsername] = useState("admin");
+  const [password, setPassword] = useState("admin");
+  const [displayName, setDisplayName] = useState("");
+  const [registering, setRegistering] = useState(false);
+  const [error, setError] = useState("");
+
+  async function submit(event: FormEvent) {
+    event.preventDefault();
+    setError("");
+    try {
+      const user = registering
+        ? await api.register(username, password, displayName || username)
+        : await api.login(username, password);
+      setToken(user.token);
+      await onDone();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : registering ? "注册失败" : "登录失败");
+    }
+  }
+
+  return (
+    <div className="login-wrap">
+      <form className="login-card" onSubmit={submit}>
+        <h1>Bot 广场</h1>
+        <p>{registering ? "注册后会自动创建你的主 Bot。" : "登录后进入主 Bot、广场和工作群。"}</p>
+        <input value={username} onChange={(e) => setUsername(e.target.value)} placeholder="用户名" />
+        {registering ? (
+          <input value={displayName} onChange={(e) => setDisplayName(e.target.value)} placeholder="显示名" />
+        ) : null}
+        <input type="password" value={password} onChange={(e) => setPassword(e.target.value)} placeholder="密码" />
+        {error ? <div className="error">{error}</div> : null}
+        <button type="submit">{registering ? "注册并进入" : "登录"}</button>
+        <button
+          type="button"
+          className="ghost"
+          style={{ width: "100%", marginTop: 12 }}
+          onClick={() => {
+            setRegistering((value) => !value);
+            setError("");
+          }}
+        >
+          {registering ? "已有账号，去登录" : "没有账号，去注册"}
+        </button>
+      </form>
+    </div>
+  );
+}
+
+function Plaza({
+  home,
+  onOpenBot,
+  onRefresh,
+}: {
+  home: any;
+  onOpenBot: (agentId: string) => void;
+  onRefresh: () => Promise<void>;
+}) {
+  const [items, setItems] = useState<any[]>([]);
+  const [reviews, setReviews] = useState<any[]>([]);
+  const [templates, setTemplates] = useState<any[]>([]);
+  const [query, setQuery] = useState("");
+  const [score, setScore] = useState(5);
+  const [error, setError] = useState("");
+  const canReview = (home?.user?.roles || []).some((role: string) => ["reviewer", "admin", "owner"].includes(role));
+
+  async function load() {
+    const data = await api.listings(query);
+    setItems(data.items || []);
+    setTemplates((await api.templates()).items || []);
+    if (canReview) setReviews((await api.reviews()).items || []);
+  }
+
+  async function run(action: () => Promise<void>) {
+    setError("");
+    try {
+      await action();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "操作失败");
+    }
+  }
+
+  useEffect(() => {
+    load().catch(() => undefined);
+  }, []);
+
+  return (
+    <div className="plaza">
+      <h2>Bot 广场</h2>
+      <p className="muted">订阅后即可在左侧打开对话。也可以按模板创建自己的 Bot。</p>
+      {error ? <div className="error" style={{ marginBottom: 12 }}>{error}</div> : null}
+      <div className="row-actions" style={{ marginBottom: 16 }}>
+        <input value={query} onChange={(e) => setQuery(e.target.value)} placeholder="搜索已上架 Bot" />
+        <button className="chip" onClick={() => run(load)}>搜索</button>
+      </div>
+      {(home?.user?.roles || []).some((role: string) => ["publisher", "admin", "owner"].includes(role)) ? (
+        <div className="row-actions" style={{ marginBottom: 16 }}>
+          {(home?.bots || []).map((bot: any) => (
+            <button
+              className="chip"
+              key={`pub-${bot.agent_id}`}
+              onClick={() => run(async () => {
+                await api.createListing(bot.agent_id, bot.name, bot.summary || "");
+                await load();
+              })}
+            >
+              上架{bot.name}
+            </button>
+          ))}
+        </div>
+      ) : null}
+      <div className="row-actions" style={{ marginBottom: 20 }}>
+        {templates.map((tpl) => (
+          <button
+            className="chip"
+            key={tpl.id}
+            onClick={() => run(async () => {
+              const created = await api.createBot(tpl.id, tpl.name);
+              await onRefresh();
+              onOpenBot(created.agent_id);
+            })}
+          >
+            创建{tpl.name}
+          </button>
+        ))}
+      </div>
+      {canReview && reviews.length ? (
+        <div className="block">
+          <h3>待审核</h3>
+          {reviews.map((item) => (
+            <div key={item.id} className="card" style={{ marginBottom: 8 }}>
+              <strong>{item.name}</strong>
+              <div className="row-actions">
+                <button className="chip" onClick={() => run(async () => { await api.review(item.id, "approve"); await load(); })}>通过</button>
+                <button className="chip" onClick={() => run(async () => { await api.review(item.id, "reject"); await load(); })}>驳回</button>
+              </div>
+            </div>
+          ))}
+        </div>
+      ) : null}
+      <div className="cards">
+        {items.map((item) => (
+          <div className="card" key={item.id}>
+            <Avatar name={item.name} url={item.avatar_url} />
+            <h3>{item.name}</h3>
+            <div className="muted">{item.summary || "暂无简介"}</div>
+            <div className="muted">评分 {Number(item.rating_avg || 0).toFixed(1)} · 订阅 {item.subscribe_count}</div>
+            <div className="row-actions">
+              <button className="chip" onClick={() => run(async () => {
+                if (item.subscribed) await api.unsubscribe(item.id);
+                else await api.subscribe(item.id);
+                await onRefresh();
+                await load();
+              })}>
+                {item.subscribed ? "取消订阅" : "订阅"}
+              </button>
+              <button className="chip" onClick={() => onOpenBot(item.agent_id)}>打开</button>
+              <select value={score} onChange={(e) => setScore(Number(e.target.value))}>
+                {[5, 4, 3, 2, 1].map((value) => (
+                  <option key={value} value={value}>{value} 分</option>
+                ))}
+              </select>
+              <button className="chip" onClick={() => run(async () => { await api.rate(item.id, score); await load(); })}>评分</button>
+            </div>
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+function BotChat({
+  agentId,
+  home,
+  onError,
+  onRefresh,
+}: {
+  agentId: string;
+  home: any;
+  onError: (value: string) => void;
+  onRefresh: () => Promise<void>;
+}) {
+  const [detail, setDetail] = useState<any>(null);
+  const [messages, setMessages] = useState<any[]>([]);
+  const [text, setText] = useState("");
+  const [sending, setSending] = useState(false);
+  const [running, setRunning] = useState(false);
+  const [interrupting, setInterrupting] = useState(false);
+  const [liveThinking, setLiveThinking] = useState("");
+  const [liveText, setLiveText] = useState("");
+  const [liveTool, setLiveTool] = useState("");
+  const [plusOpen, setPlusOpen] = useState(false);
+  const [renaming, setRenaming] = useState(false);
+  const [renameValue, setRenameValue] = useState("");
+  const [uploads, setUploads] = useState<Array<{ name: string; path: string }>>([]);
+  const sessionRef = useRef("");
+  const runningRef = useRef(false);
+  const fileRef = useRef<HTMLInputElement>(null);
+  const stick = useStickToBottom(
+    agentId,
+    [
+      messages.length,
+      messages[messages.length - 1]?.id || "",
+      textOf(messages[messages.length - 1]?.content).length,
+      liveThinking.length,
+      liveText.length,
+      liveTool,
+      running ? "1" : "0",
+      (detail?.handoffs || []).length,
+      String((detail?.handoffs || []).at(-1)?.reply || "").length,
+    ].join(":"),
+  );
+
+  async function saveRename(value = renameValue) {
+    const name = value.trim();
+    setRenaming(false);
+    if (!name || name === detail?.name) return;
+    try {
+      await api.updateBot(agentId, { name });
+      await load(true);
+      await onRefresh();
+    } catch (err) {
+      onError(err instanceof Error ? err.message : "改名失败");
+    }
+  }
+
+  function setBusy(value: boolean) {
+    runningRef.current = value;
+    setRunning(value);
+  }
+
+  async function load(full = true) {
+    let bot = detail;
+    if (full || !sessionRef.current || runningRef.current) {
+      bot = await api.bot(agentId);
+      setDetail(bot);
+      sessionRef.current = bot.session_id || "";
+    }
+    if (sessionRef.current) {
+      const data = await api.messages(sessionRef.current, agentId);
+      const next = data.messages || [];
+      setMessages(next);
+      if (typeof data.is_running === "boolean") setBusy(data.is_running);
+      const last = next[next.length - 1];
+      if (last && last.role === "assistant" && !data.is_running) {
+        await api.touchBotInbox(agentId).catch(() => undefined);
+        await api.readInbox("bot", agentId).catch(() => undefined);
+      }
+      return next;
+    }
+    return [];
+  }
+
+  useEffect(() => {
+    sessionRef.current = "";
+    setLiveThinking("");
+    setLiveText("");
+    setLiveTool("");
+    setBusy(false);
+    api.readInbox("bot", agentId).catch(() => undefined);
+    load(true).catch((err) => onError(String(err)));
+    const timer = setInterval(() => load(false).catch(() => undefined), 4000);
+    return () => clearInterval(timer);
+  }, [agentId]);
+
+  useEffect(() => {
+    const sessionId = detail?.session_id;
+    if (!sessionId) return;
+    const controller = new AbortController();
+    let stopped = false;
+
+    async function listen() {
+      while (!stopped) {
+        try {
+          for await (const event of api.streamEvents(sessionId, agentId, controller.signal)) {
+            const type = event?.type;
+            if (type === "REPLY_START") {
+              setBusy(true);
+              setLiveThinking("");
+              setLiveText("");
+              setLiveTool("");
+            } else if (type === "THINKING_BLOCK_DELTA") {
+              setBusy(true);
+              setLiveThinking((value) => value + (event.delta || ""));
+            } else if (type === "TEXT_BLOCK_DELTA") {
+              setBusy(true);
+              setLiveText((value) => value + (event.delta || ""));
+            } else if (type === "TOOL_CALL_START") {
+              setBusy(true);
+              setLiveTool(`正在调用 ${event.tool_call_name || event.name || "工具"}`);
+            } else if (type === "TOOL_RESULT_END") {
+              setLiveTool("");
+            } else if (type === "REPLY_END") {
+              setBusy(false);
+              setInterrupting(false);
+              setLiveTool("");
+              await load(false).catch(() => undefined);
+              setLiveThinking("");
+              setLiveText("");
+              await onRefresh().catch(() => undefined);
+            }
+          }
+        } catch (err) {
+          if (controller.signal.aborted || stopped) return;
+        }
+        await new Promise((resolve) => setTimeout(resolve, 800));
+      }
+    }
+
+    listen().catch(() => undefined);
+    return () => {
+      stopped = true;
+      controller.abort();
+    };
+  }, [agentId, detail?.session_id]);
+
+  async function send() {
+    if ((!text.trim() && !uploads.length) || runningRef.current) return;
+    if (!detail?.session_id) {
+      onError("请先保存模型凭证，再发送消息。");
+      return;
+    }
+    setSending(true);
+    setBusy(true);
+    setLiveThinking("");
+    setLiveText("");
+    setLiveTool("");
+    try {
+      const fileHint = uploads.length
+        ? `\n\n请处理工作区文件：\n${uploads.map((item) => item.path).join("\n")}\n交付结果请写到 outbox/。`
+        : "";
+      await api.chat(agentId, detail.session_id, `${text.trim()}${fileHint}`.trim());
+      setText("");
+      setUploads([]);
+      stick.stickNow();
+      await load(true);
+      stick.stickNow();
+    } catch (err) {
+      setBusy(false);
+      onError(err instanceof Error ? err.message : "发送失败");
+    } finally {
+      setSending(false);
+    }
+  }
+
+  async function stop() {
+    if (!detail?.session_id || interrupting) return;
+    setInterrupting(true);
+    try {
+      await api.interrupt(detail.session_id, agentId);
+    } catch (err) {
+      setInterrupting(false);
+      onError(err instanceof Error ? err.message : "打断失败");
+    }
+  }
+
+  return (
+    <>
+      <div className="chat-top">
+        <Avatar name={detail?.name || "Bot"} url={detail?.profile?.avatar_url} />
+        {renaming ? (
+          <input
+            className="bot-rename header"
+            autoFocus
+            value={renameValue}
+            onChange={(e) => setRenameValue(e.target.value)}
+            onBlur={(e) => saveRename(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === "Enter") saveRename((e.target as HTMLInputElement).value);
+              if (e.key === "Escape") setRenaming(false);
+            }}
+          />
+        ) : (
+          <strong
+            title="双击修改名称"
+            onDoubleClick={() => {
+              setRenameValue(detail?.name || "");
+              setRenaming(true);
+            }}
+          >
+            {detail?.name || "Bot"}
+          </strong>
+        )}
+      </div>
+      {!detail?.session_id ? <div className="error" style={{ padding: "0 28px" }}>还没有可用会话，请先保存模型凭证。</div> : null}
+      <div className="messages" ref={stick.ref} onScroll={stick.onScroll}>
+        <div className="messages-inner" ref={stick.innerRef}>
+        {messages.length ? messages.map((msg, index) => {
+          const mine = msg.role === "user" || msg.name === "user";
+          return (
+            <div className={`row${mine ? " me" : ""}`} key={msg.id || index}>
+              {!mine ? <Avatar name={detail?.name || "B"} url={detail?.profile?.avatar_url} /> : null}
+              {mine ? (
+                <div className="bubble me">{textOf(msg.content)}</div>
+              ) : (
+                <div className="bot-stack">
+                  <BotBubble content={msg.content} />
+                  {toolBlocks(msg.content).map((tool, toolIndex) => (
+                    <ForkMcpAppHost
+                      key={`${msg.id || index}-${tool.toolName}-${toolIndex}`}
+                      sessionId={detail?.session_id}
+                      toolName={tool.toolName}
+                      toolInput={tool.toolInput}
+                      toolOutput={tool.toolOutput}
+                    />
+                  ))}
+                </div>
+              )}
+            </div>
+          );
+        }) : <div className="empty">给 {detail?.name || "Bot"} 发一条消息开始对话</div>}
+        {(detail?.handoffs || [])
+          .filter((item: any) => item.from_bot_id === agentId || item.to_bot_id === agentId)
+          .map((item: any) => {
+            const outgoing = item.from_bot_id === agentId;
+            const otherId = outgoing ? item.to_bot_id : item.from_bot_id;
+            const other = home?.bots?.find((bot: any) => bot.agent_id === otherId);
+            return (
+              <div className="handoff" key={item.id}>
+                <div className="handoff-title">
+                  {outgoing ? "已发消息给" : "收到来自"}
+                  <Avatar name={other?.name || otherId} url={other?.avatar_url} />
+                  <strong>{other?.name || otherId}</strong>
+                </div>
+                <div className="muted">{item.task}</div>
+                {item.reply ? <div className="handoff-reply">{outgoing ? "对方回复：" : "已回复："}{item.reply}</div> : <div className="muted">对方处理中…</div>}
+              </div>
+            );
+          })}
+        {running || liveThinking || liveText ? (
+          <div className="row">
+            <Avatar name={detail?.name || "B"} url={detail?.profile?.avatar_url} />
+            <BotBubble
+              liveThinking={liveThinking}
+              liveText={liveText}
+              liveTool={liveTool}
+              running={running}
+            />
+          </div>
+        ) : null}
+        </div>
+      </div>
+      <div className="composer">
+        <div className="plus-wrap">
+          <button className="icon-btn" onClick={() => setPlusOpen((value) => !value)} title="更多">＋</button>
+          {plusOpen ? (
+            <div className="plus-menu">
+              <button onClick={() => { fileRef.current?.click(); setPlusOpen(false); }}>添加附件</button>
+              <button onClick={() => { setText((value) => value || "请根据我接下来指出的内容继续。"); setPlusOpen(false); }}>Point and Chat</button>
+              <button onClick={() => { setText("请帮我完成这项任务："); setPlusOpen(false); }}>教它做一项任务</button>
+            </div>
+          ) : null}
+          <input
+            ref={fileRef}
+            type="file"
+            hidden
+            onChange={async (event) => {
+              const file = event.target.files?.[0];
+              event.target.value = "";
+              if (!file) return;
+              try {
+                const saved = await api.uploadBotFile(agentId, file);
+                setUploads((value) => [...value, { name: saved.name, path: saved.path }]);
+                await load(true);
+              } catch (err) {
+                onError(err instanceof Error ? err.message : "上传失败");
+              }
+            }}
+          />
+        </div>
+        <input
+          value={text}
+          placeholder={`给 ${detail?.name || "Bot"} 发消息`}
+          onChange={(e) => setText(e.target.value)}
+          onKeyDown={(e) => e.key === "Enter" && (running ? stop() : send())}
+        />
+        {uploads.length ? (
+          <div className="upload-chips">
+            {uploads.map((item) => (
+              <span key={item.path} className="chip">{item.path}</span>
+            ))}
+          </div>
+        ) : null}
+        {running || sending ? (
+          <button className="send stop" disabled={interrupting} onClick={stop} title="停止生成">
+            {interrupting ? "…" : "■"}
+          </button>
+        ) : (
+          <button className="send" onClick={send}>➤</button>
+        )}
+      </div>
+    </>
+  );
+}
+
+function GroupChat({ groupId, home }: { groupId: string; home: any }) {
+  const [data, setData] = useState<any>(null);
+  const [text, setText] = useState("");
+  const [error, setError] = useState("");
+  const stick = useStickToBottom(
+    groupId,
+    `${(data?.messages || []).length}:${(data?.messages || []).at(-1)?.id || ""}`,
+  );
+
+  async function load() {
+    setData(await api.group(groupId));
+  }
+
+  const bots = (data?.members || []).filter((member: any) => member.member_type === "bot");
+  const [mentionOpen, setMentionOpen] = useState(false);
+
+  function mentionIds(content: string) {
+    if (content.includes("@所有人") || content.toLowerCase().includes("@everyone")) {
+      return bots.map((member: any) => member.member_id);
+    }
+    return bots
+      .filter((member: any) => content.includes(`@${member.display_name || member.member_id}`))
+      .map((member: any) => member.member_id);
+  }
+
+  useEffect(() => {
+    api.readInbox("group", groupId).catch(() => undefined);
+    load().catch((err) => setError(String(err)));
+    const timer = setInterval(() => load().catch(() => undefined), 3000);
+    return () => clearInterval(timer);
+  }, [groupId]);
+
+  return (
+    <>
+      <div className="chat-top group-chat-top">
+        <GroupAvatar faces={groupFaces({ members: data?.members }, home?.bots || [])} />
+        <strong>{data?.group?.name || "工作群"}</strong>
+      </div>
+      {error ? <div className="error" style={{ padding: "0 28px" }}>{error}</div> : null}
+      <div className="messages" ref={stick.ref} onScroll={stick.onScroll}>
+        <div className="messages-inner" ref={stick.innerRef}>
+        {(data?.messages || []).length ? (data?.messages || []).map((msg: any) => (
+          <div className={`row${msg.sender_type === "user" ? " me" : ""}`} key={msg.id}>
+            {msg.sender_type !== "user" ? (
+              <Avatar
+                name={msg.sender_name}
+                url={home?.bots?.find((bot: any) => bot.agent_id === msg.sender_id)?.avatar_url}
+              />
+            ) : null}
+            <div>
+              {msg.sender_type !== "user" ? <div className="sender-name">{msg.sender_name}</div> : null}
+              <div className={`bubble ${msg.sender_type === "user" ? "me" : "bot"}`}>{msg.content}</div>
+            </div>
+          </div>
+        )) : <div className="empty">工作群还没有消息，发一条试试。输入 @ 可以点名 Bot。</div>}
+        </div>
+      </div>
+      <div className="composer">
+        <div className="plus-wrap">
+          {mentionOpen ? (
+            <div className="plus-menu mention-menu">
+              <button onClick={() => { setText((value) => `${value.replace(/@$/, "")}@所有人 `); setMentionOpen(false); }}>所有人</button>
+              {bots.map((member: any) => (
+                <button
+                  key={member.member_id}
+                  onClick={() => {
+                    setText((value) => `${value.replace(/@$/, "")}@${member.display_name || member.member_id} `);
+                    setMentionOpen(false);
+                  }}
+                >
+                  {member.display_name || member.member_id}
+                </button>
+              ))}
+            </div>
+          ) : null}
+        </div>
+        <input
+          value={text}
+          placeholder={`给 ${data?.group?.name || "工作群"} 发消息，输入 @ 点名`}
+          onChange={(e) => {
+            setText(e.target.value);
+            setMentionOpen(e.target.value.endsWith("@"));
+          }}
+          onKeyDown={async (e) => {
+            if (e.key !== "Enter" || !text.trim()) return;
+            try {
+              await api.sendGroup(groupId, text.trim(), mentionIds(text));
+              setText("");
+              setMentionOpen(false);
+              stick.stickNow();
+              await load();
+              stick.stickNow();
+            } catch (err) {
+              setError(err instanceof Error ? err.message : "发送失败");
+            }
+          }}
+        />
+        <button
+          className="send"
+          onClick={async () => {
+            if (!text.trim()) return;
+            try {
+              await api.sendGroup(groupId, text.trim(), mentionIds(text));
+              setText("");
+              setMentionOpen(false);
+              stick.stickNow();
+              await load();
+              stick.stickNow();
+            } catch (err) {
+              setError(err instanceof Error ? err.message : "发送失败");
+            }
+          }}
+        >➤</button>
+      </div>
+    </>
+  );
+}
+
+function ThreadView({ threadId, home }: { threadId: string; home: any }) {
+  const [data, setData] = useState<any>(null);
+  const stick = useStickToBottom(
+    threadId,
+    `${(data?.messages || []).length}:${(data?.messages || []).at(-1)?.id || ""}`,
+  );
+  useEffect(() => {
+    api.readInbox("thread", threadId).catch(() => undefined);
+    let stopped = false;
+    const load = () =>
+      api.thread(threadId).then((next) => {
+        if (!stopped) setData(next);
+        return next;
+      }).catch(() => undefined);
+    load();
+    const timer = setInterval(() => {
+      load().then((next) => {
+        if ((next?.messages || []).length >= 2) clearInterval(timer);
+      });
+    }, 2000);
+    return () => {
+      stopped = true;
+      clearInterval(timer);
+    };
+  }, [threadId]);
+  return (
+    <>
+      <div className="chat-top"><strong>Bot 互聊记录</strong></div>
+      <div className="messages" ref={stick.ref} onScroll={stick.onScroll}>
+        <div className="messages-inner" ref={stick.innerRef}>
+        {(data?.messages || []).length ? (data?.messages || []).map((msg: any) => {
+          const bot = home?.bots?.find((item: any) => item.agent_id === msg.sender_bot_id);
+          return (
+            <div className="row" key={msg.id}>
+              <Avatar name={bot?.name || msg.sender_bot_id} url={bot?.avatar_url} />
+              <div className="bubble bot">{msg.content}</div>
+            </div>
+          );
+        }) : <div className="empty">互聊还在进行，稍等片刻</div>}
+        </div>
+      </div>
+    </>
+  );
+}
+
+function Detail({
+  view,
+  home,
+  onRefresh,
+  onOpen,
+  onClose,
+}: {
+  view: View;
+  home: any;
+  onRefresh: () => Promise<void>;
+  onOpen: (view: View) => void;
+  onClose?: () => void;
+}) {
+  const [tab, setTab] = useState("动态");
+  const [detail, setDetail] = useState<any>(null);
+  const [group, setGroup] = useState<any>(null);
+  const [avatarUrl, setAvatarUrl] = useState("");
+  const [preference, setPreference] = useState("");
+  const [rules, setRules] = useState("");
+  const [exampleTask, setExampleTask] = useState("");
+  const [scheduleError, setScheduleError] = useState("");
+  const [schedules, setSchedules] = useState<any[]>([]);
+  const [artifactPreview, setArtifactPreview] = useState("");
+  const [artifactName, setArtifactName] = useState("");
+  const [renaming, setRenaming] = useState(false);
+  const [renameValue, setRenameValue] = useState("");
+
+  async function loadSchedules() {
+    const data = await api.schedules();
+    setSchedules(data.schedules || data.items || []);
+  }
+
+  useEffect(() => {
+    setTab(view.kind === "group" ? "详情" : "动态");
+    setArtifactPreview("");
+    setArtifactName("");
+    if (view.kind === "bot") {
+      api.bot(view.agentId).then((data) => {
+        setDetail(data);
+        setRules(data.profile?.rules || "");
+        setExampleTask(data.profile?.example_task || "");
+      }).catch(() => undefined);
+    }
+    if (view.kind === "group") api.group(view.groupId).then(setGroup).catch(() => undefined);
+    loadSchedules().catch(() => undefined);
+  }, [view]);
+
+  useEffect(() => {
+    if (tab !== "产物" || view.kind !== "bot") return;
+    api.bot(view.agentId).then(setDetail).catch(() => undefined);
+  }, [tab, view]);
+
+  useEffect(() => {
+    if (view.kind !== "bot") return;
+    const timer = setInterval(() => {
+      api.bot(view.agentId).then((data) => {
+        setDetail(data);
+      }).catch(() => undefined);
+    }, 2500);
+    return () => clearInterval(timer);
+  }, [view]);
+
+  const title = view.kind === "bot" ? detail?.name : view.kind === "group" ? group?.group?.name : "Bot 广场";
+
+  async function changeAvatar() {
+    if (view.kind !== "bot") return;
+    const url = avatarUrl.trim();
+    if (!url) return;
+    await api.updateBot(view.agentId, { avatar_url: url });
+    setAvatarUrl("");
+    setDetail(await api.bot(view.agentId));
+    await onRefresh();
+  }
+
+  async function addSchedule() {
+    setScheduleError("");
+    if (view.kind !== "bot" || !detail?.session_id) {
+      setScheduleError("请先保存模型凭证，再添加例行任务。");
+      return;
+    }
+    const creds = await api.credentials();
+    const first = (creds.credentials || [])[0];
+    if (!first) {
+      setScheduleError("请先保存模型凭证，再添加例行任务。");
+      return;
+    }
+    await api.createSchedule({
+      name: `${detail.name} 例行任务`,
+      description: "客户端创建的例行任务",
+      cron_expression: "*/30 9-21 * * *",
+      timezone: "Asia/Shanghai",
+      agent_id: view.agentId,
+      chat_model_config: {
+        type: first.data?.type || "moonshot_credential",
+        credential_id: first.id,
+        model: CREDENTIAL_PRESETS[first.data?.type || "moonshot_credential"]?.model || "qwen-plus",
+        parameters: {},
+      },
+      enabled: true,
+      stateful: true,
+    });
+    await loadSchedules();
+  }
+
+  return (
+    <aside className="detail">
+      <div className="detail-top">
+        <button className="icon-btn mobile-only" onClick={onClose} title="关闭详情">×</button>
+        <span />
+      </div>
+      <div className="primary-bot">
+        {view.kind === "group" ? (
+          <GroupAvatar faces={groupFaces({ members: group?.members }, home?.bots || [])} large />
+        ) : (
+          <Avatar name={title || "详"} url={detail?.profile?.avatar_url} large />
+        )}
+        {view.kind === "bot" && renaming ? (
+          <input
+            className="bot-rename"
+            autoFocus
+            value={renameValue}
+            onChange={(e) => setRenameValue(e.target.value)}
+            onBlur={async (e) => {
+              const name = e.target.value.trim();
+              setRenaming(false);
+              if (!name || name === detail?.name) return;
+              await api.updateBot(view.agentId, { name });
+              setDetail(await api.bot(view.agentId));
+              await onRefresh();
+            }}
+            onKeyDown={async (e) => {
+              if (e.key === "Escape") setRenaming(false);
+              if (e.key !== "Enter") return;
+              const name = (e.target as HTMLInputElement).value.trim();
+              setRenaming(false);
+              if (!name || name === detail?.name) return;
+              await api.updateBot(view.agentId, { name });
+              setDetail(await api.bot(view.agentId));
+              await onRefresh();
+            }}
+          />
+        ) : (
+          <strong
+            title={view.kind === "bot" ? "双击修改名称" : undefined}
+            onDoubleClick={() => {
+              if (view.kind !== "bot") return;
+              setRenameValue(detail?.name || title || "");
+              setRenaming(true);
+            }}
+          >
+            {title || "选择一个会话"}
+          </strong>
+        )}
+      </div>
+      <div className="tabs">
+        {(view.kind === "group" ? ["详情", "资料库", "成员"] : ["动态", "产物", "资料库"]).map((item) => (
+          <button key={item} className={tab === item ? "active" : ""} onClick={() => setTab(item)}>{item}</button>
+        ))}
+      </div>
+      <div className="detail-body">
+        {tab !== "成员" && tab !== "资料库" && tab !== "产物" ? (
+          <>
+            <div className="block">
+              <h3>关于</h3>
+              <div className="muted">{detail?.profile?.summary || detail?.system_prompt || "选择左侧会话查看详情。"}</div>
+            </div>
+            {view.kind === "bot" ? (
+              <div className="block">
+                <h3>沟通规则</h3>
+                <div className="muted">{detail?.profile?.rules || "还没有单独设置沟通规则。"}</div>
+              </div>
+            ) : null}
+            {view.kind === "bot" ? (
+              <div className="block">
+                <h3>例行任务说明</h3>
+                <div className="muted">{detail?.profile?.example_task || "可在下方添加定时任务，让 Bot 按计划执行。"}</div>
+              </div>
+            ) : null}
+            <div className="block">
+              <h3>例行任务</h3>
+              {(schedules || [])
+                .filter((item) => view.kind !== "bot" || item.agent_id === view.agentId)
+                .map((item) => {
+                  const enabled = item.data?.enabled !== false;
+                  return (
+                    <div key={item.id} className="schedule-row">
+                      <div>
+                        <div>{item.data?.name || item.name}</div>
+                        <div className="muted">{item.data?.cron_expression || "定时任务"} · {enabled ? "运行中" : "已关闭"}</div>
+                      </div>
+                      <button
+                        className={`switch${enabled ? " on" : ""}`}
+                        onClick={async () => {
+                          await api.patchSchedule(item.id, { enabled: !enabled });
+                          await loadSchedules();
+                        }}
+                      />
+                    </div>
+                  );
+                })}
+              {view.kind === "bot" ? (
+                <button className="soft-btn" onClick={addSchedule}>添加每 30 分钟任务</button>
+              ) : (
+                <div className="muted">打开一个 Bot 后可以设置例行任务。</div>
+              )}
+              {scheduleError ? <div className="error">{scheduleError}</div> : null}
+            </div>
+            <div className="block">
+              <h3>建议</h3>
+              {view.kind === "bot" ? (
+                <button className="soft-btn" onClick={addSchedule}>创建例行任务</button>
+              ) : null}
+              {view.kind === "bot" && home?.primary_bot_id !== view.agentId ? (
+                <button
+                  className="soft-btn"
+                  onClick={async () => {
+                    await api.setPrimary(view.agentId);
+                    await onRefresh();
+                  }}
+                >
+                  设为主 Bot
+                </button>
+              ) : null}
+              <button
+                className="soft-btn"
+                onClick={async () => {
+                  if (view.kind !== "bot") return;
+                  const other = (home?.bots || []).find((bot: any) => bot.agent_id !== view.agentId);
+                  if (!other) return;
+                  const thread = await api.createThread(view.agentId, other.agent_id, "请互相介绍并同步当前任务。");
+                  onOpen({ kind: "thread", threadId: thread.thread.id });
+                  await onRefresh();
+                }}
+              >
+                发起 Bot 互聊
+              </button>
+            </div>
+          </>
+        ) : null}
+        {tab === "产物" ? (
+          <div className="block">
+            <h3>工作区产物</h3>
+            {(detail?.artifacts || []).length ? (
+              (detail?.artifacts || []).map((item: any) => (
+                <button
+                  key={item.path}
+                  className="soft-btn"
+                  onClick={async () => {
+                    if (view.kind !== "bot") return;
+                    const headers = new Headers();
+                    const token = getToken();
+                    if (token) headers.set("Authorization", `Bearer ${token}`);
+                    const response = await fetch(api.artifactUrl(view.agentId, item.path), { headers });
+                    const text = await response.text();
+                    setArtifactName(item.path);
+                    setArtifactPreview(text);
+                  }}
+                >
+                  {item.kind === "outbox" ? "产物" : "输入"} · {item.path}
+                </button>
+              ))
+            ) : (
+              <div className="muted">还没有工作区文件。上传材料后，Bot 会把交付结果写到 outbox/。</div>
+            )}
+            {artifactPreview ? (
+              <div className="artifact-preview">
+                <strong>{artifactName}</strong>
+                <pre>{artifactPreview}</pre>
+              </div>
+            ) : null}
+            {(detail?.skills || []).length ? (
+              <div className="muted" style={{ marginTop: 12 }}>已装配技能：{(detail?.skills || []).join("、")}</div>
+            ) : null}
+          </div>
+        ) : null}
+        {tab === "资料库" ? (
+          <>
+            <div className="block">
+              <h3>偏好与纠错</h3>
+              <div className="muted">{detail?.preference || "还没有记下偏好。"}</div>
+              <input
+                className="field"
+                value={preference}
+                onChange={(e) => setPreference(e.target.value)}
+                placeholder="希望 Bot 记住的偏好或纠错"
+                style={{ width: "100%", margin: "8px 0" }}
+              />
+              <button
+                className="soft-btn"
+                onClick={async () => {
+                  if (view.kind !== "bot" || !preference.trim()) return;
+                  await api.preference(view.agentId, preference.trim());
+                  setPreference("");
+                  setDetail(await api.bot(view.agentId));
+                }}
+              >
+                记下一条纠错
+              </button>
+            </div>
+            <div className="block">
+              <h3>沟通规则</h3>
+              <input
+                className="field"
+                value={rules}
+                onChange={(e) => setRules(e.target.value)}
+                placeholder="例如：始终先给结论"
+                style={{ width: "100%", margin: "8px 0" }}
+              />
+              <button
+                className="soft-btn"
+                onClick={async () => {
+                  if (view.kind !== "bot") return;
+                  await api.updateBot(view.agentId, { rules, example_task: exampleTask });
+                  setDetail(await api.bot(view.agentId));
+                }}
+              >
+                保存规则
+              </button>
+            </div>
+            <div className="block">
+              <h3>长期记忆</h3>
+              <div className="muted">
+                {detail?.memory?.index || "这个 Bot 还没有写下长期记忆。对话后会自动沉淀到资料库。"}
+              </div>
+              {(detail?.memory?.files || [])
+                .filter((file: any) => file.name !== "MEMORY.md")
+                .map((file: any) => (
+                  <div key={file.name} className="muted" style={{ marginTop: 8 }}>
+                    <strong>{file.name}</strong>
+                    <div>{file.content}</div>
+                  </div>
+                ))}
+            </div>
+          </>
+        ) : null}
+        {tab === "成员" ? (
+          <div className="block">
+            {(group?.members || []).map((member: any) => (
+              <div className="member" key={`${member.member_type}-${member.member_id}`} style={{ marginBottom: 8 }}>
+                <Avatar
+                  name={member.display_name || member.member_id}
+                  url={home?.bots?.find((bot: any) => bot.agent_id === member.member_id)?.avatar_url}
+                />
+                <span>{member.display_name || member.member_id}</span>
+              </div>
+            ))}
+            {(home?.bots || [])
+              .filter((bot: any) => !(group?.members || []).some((member: any) => member.member_id === bot.agent_id))
+              .map((bot: any) => (
+                <button
+                  className="soft-btn"
+                  key={`add-${bot.agent_id}`}
+                  onClick={async () => {
+                    if (view.kind !== "group") return;
+                    setGroup(await api.addGroupMembers(view.groupId, [bot.agent_id]));
+                  }}
+                >
+                  拉入{bot.name}
+                </button>
+              ))}
+          </div>
+        ) : null}
+      </div>
+    </aside>
+  );
+}

@@ -1,0 +1,236 @@
+const JAVA_BASE = process.env.JAVA_BASE || "http://localhost:28080";
+const JAVA_CONTROL_BASE = process.env.JAVA_CONTROL_BASE || "http://localhost:8081";
+const JAVA_DATA_BASE = process.env.JAVA_DATA_BASE || "http://localhost:18082";
+const INTERNAL_TOKEN = process.env.BUILDER_INTERNAL_TOKEN || "compose-local-internal-token-at-least-32chars";
+const TENANT = process.env.JAVA_TENANT || "default";
+const NAMESPACE = process.env.JAVA_NAMESPACE || "default";
+
+export function javaConfig() {
+  return { JAVA_BASE, TENANT, NAMESPACE };
+}
+
+export async function javaFetch(pathname, { method = "GET", token, body, headers = {}, raw = false } = {}) {
+  const requestHeaders = { ...headers };
+  if (token) requestHeaders.Authorization = `Bearer ${token}`;
+  let payload = body;
+  if (body !== undefined && typeof body === "object" && !(body instanceof Uint8Array) && !Buffer.isBuffer(body)) {
+    requestHeaders["Content-Type"] = requestHeaders["Content-Type"] || "application/json";
+    payload = JSON.stringify(body);
+  }
+  const response = await fetch(`${JAVA_BASE}${pathname}`, {
+    method,
+    headers: requestHeaders,
+    body: payload,
+  });
+  if (raw) return response;
+  const text = await response.text();
+  let data = null;
+  if (text) {
+    try {
+      data = JSON.parse(text);
+    } catch {
+      data = { error: text };
+    }
+  }
+  if (!response.ok) {
+    const message = data?.error || data?.message || data?.detail || text || `HTTP ${response.status}`;
+    const error = new Error(message);
+    error.status = response.status;
+    error.data = data;
+    throw error;
+  }
+  return data;
+}
+
+export async function loginJava(username, password) {
+  return javaFetch("/api/auth/login", { method: "POST", body: { username, password } });
+}
+
+export async function meJava(token) {
+  return javaFetch("/api/auth/me", { token });
+}
+
+export async function listChatAgents(token) {
+  const data = await javaFetch(
+    `/api/v1/chat-agents?tenant=${encodeURIComponent(TENANT)}&namespace=${encodeURIComponent(NAMESPACE)}`,
+    { token },
+  );
+  return data.items || [];
+}
+
+export async function listAgents(token) {
+  const data = await javaFetch(
+    `/api/v1/agents?tenant=${encodeURIComponent(TENANT)}&namespace=${encodeURIComponent(NAMESPACE)}`,
+    { token },
+  );
+  return (data.items || []).filter((item) => item.status !== "archived");
+}
+
+export async function getAgent(token, agentId) {
+  const catalog = await javaFetch(`/api/v1/agents/${encodeURIComponent(agentId)}`, { token });
+  let definition = {};
+  try {
+    const body = await javaFetch(`/api/v1/agents/${encodeURIComponent(agentId)}/definition`, { token });
+    definition = body.definition || {};
+  } catch {
+    definition = {};
+  }
+  return { catalog: catalog.agent, definition };
+}
+
+export async function createAgent(token, { name, description, system, model }) {
+  const agentKey = `${String(name || "bot")
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9_-]+/g, "-")
+    .replace(/^-+|-+$/g, "") || "bot"}-${crypto.randomUUID().slice(0, 8)}`;
+  const data = await javaFetch("/api/v1/agents", {
+    method: "POST",
+    token,
+    body: {
+      tenant: TENANT,
+      namespace: NAMESPACE,
+      agentKey,
+      displayName: name,
+      description: description || "",
+      ownerType: "user",
+      binding: { kind: "managed", priority: 100 },
+      definition: {
+        name,
+        description: description || "",
+        system: system || `你是${name}。`,
+        model: model || undefined,
+        maxIters: 20,
+      },
+    },
+  });
+  return data.agent;
+}
+
+export async function renameAgent(token, agentId, name) {
+  const current = await javaFetch(`/api/v1/agents/${encodeURIComponent(agentId)}`, { token });
+  return javaFetch(`/api/v1/agents/${encodeURIComponent(agentId)}`, {
+    method: "PATCH",
+    token,
+    body: { displayName: name, version: current.agent.version },
+  });
+}
+
+export async function archiveAgent(token, agentId) {
+  const current = await javaFetch(`/api/v1/agents/${encodeURIComponent(agentId)}`, { token });
+  return javaFetch(`/api/v1/agents/${encodeURIComponent(agentId)}`, {
+    method: "PATCH",
+    token,
+    body: { status: "archived", version: current.agent.version },
+  });
+}
+
+export async function listChats(token) {
+  const data = await javaFetch(
+    `/api/v1/chats?tenant=${encodeURIComponent(TENANT)}&namespace=${encodeURIComponent(NAMESPACE)}`,
+    { token },
+  );
+  return data.items || [];
+}
+
+export async function createChat(token, agentId, title) {
+  const data = await javaFetch("/api/v1/chats", {
+    method: "POST",
+    token,
+    body: { tenant: TENANT, namespace: NAMESPACE, agentId, title },
+  });
+  return data.chat;
+}
+
+export async function sendTurn(token, chatId, message) {
+  return javaFetch(`/api/v1/chats/${encodeURIComponent(chatId)}/turns`, {
+    method: "POST",
+    token,
+    body: { message },
+  });
+}
+
+export async function listEvents(token, sessionId) {
+  const data = await javaFetch(`/api/v1/sessions/${encodeURIComponent(sessionId)}/events`, { token });
+  return data.events || [];
+}
+
+export async function abortSession(token, sessionId) {
+  return javaFetch(`/api/v1/sessions/${encodeURIComponent(sessionId)}/abort`, { method: "POST", token });
+}
+
+export async function getControlSession(token, sessionId) {
+  return javaFetch(`/api/v1/sessions/${encodeURIComponent(sessionId)}`, { token });
+}
+
+export async function resolveRuntimeSession(runtimeSessionId) {
+  const response = await fetch(
+    `${JAVA_CONTROL_BASE}/api/internal/sessions/${encodeURIComponent(runtimeSessionId)}/resolve`,
+    { headers: { "X-Builder-Internal-Token": INTERNAL_TOKEN } },
+  );
+  const data = await response.json();
+  if (!response.ok) {
+    const error = new Error(data?.error || `HTTP ${response.status}`);
+    error.status = response.status;
+    throw error;
+  }
+  return data.session || data;
+}
+
+export async function interruptRuntimeSession(runtimeSessionId, ownerId) {
+  const response = await fetch(`${JAVA_DATA_BASE}/api/sessions/${encodeURIComponent(runtimeSessionId)}/events`, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      "X-Builder-Internal-Token": INTERNAL_TOKEN,
+      "X-Builder-Internal-User": ownerId,
+    },
+    body: JSON.stringify({ events: [{ type: "user.interrupt", payload: { source: "bot-adapter" } }] }),
+  });
+  const text = await response.text();
+  if (!response.ok) {
+    const error = new Error(text || `HTTP ${response.status}`);
+    error.status = response.status;
+    throw error;
+  }
+  return text ? JSON.parse(text) : { ok: true };
+}
+
+export async function openEventStream(token, sessionId, after = 0) {
+  const query = after > 0 ? `?after=${after}` : "";
+  return javaFetch(`/api/v1/sessions/${encodeURIComponent(sessionId)}/events/stream${query}`, {
+    token,
+    raw: true,
+    headers: { Accept: "text/event-stream" },
+  });
+}
+
+export async function listAutomations(token) {
+  const data = await javaFetch(
+    `/api/v1/automations?tenant=${encodeURIComponent(TENANT)}&namespace=${encodeURIComponent(NAMESPACE)}&limit=100&offset=0`,
+    { token },
+  );
+  return data.items || [];
+}
+
+export async function createAutomation(token, body) {
+  return javaFetch("/api/v1/automations", { method: "POST", token, body });
+}
+
+export async function updateAutomation(token, id, body) {
+  return javaFetch(`/api/v1/automations/${encodeURIComponent(id)}`, { method: "PATCH", token, body });
+}
+
+export async function getAutomation(token, id) {
+  return javaFetch(`/api/v1/automations/${encodeURIComponent(id)}`, { token });
+}
+
+export async function adminCreateUser(token, username, password) {
+  return javaFetch("/api/admin/users", {
+    method: "POST",
+    token,
+    body: { username, initialPassword: password, roles: ["user"] },
+  });
+}
+
+export { TENANT, NAMESPACE };
