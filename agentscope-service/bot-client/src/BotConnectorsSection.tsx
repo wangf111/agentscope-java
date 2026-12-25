@@ -23,6 +23,7 @@ export function BotConnectorsSection({
   setMcpError: (val: string) => void;
 }) {
   const [bindings, setBindings] = useState<any[]>([]);
+  const [canManage, setCanManage] = useState(true);
   const [templates, setTemplates] = useState<any[]>([]);
   const [connError, setConnError] = useState("");
   const [connNotice, setConnNotice] = useState("");
@@ -32,7 +33,11 @@ export function BotConnectorsSection({
   const [addValues, setAddValues] = useState<Record<string, string>>({});
   const [editingId, setEditingId] = useState("");
   const [editValues, setEditValues] = useState<Record<string, string>>({});
+  const [confirmUnbindId, setConfirmUnbindId] = useState("");
   const [legacyOpen, setLegacyOpen] = useState(false);
+  const [editingLegacyName, setEditingLegacyName] = useState("");
+  const [editingLegacyUrl, setEditingLegacyUrl] = useState("");
+  const [confirmDeleteLegacy, setConfirmDeleteLegacy] = useState("");
   const [busy, setBusy] = useState(false);
 
   async function refreshConnectors() {
@@ -43,6 +48,7 @@ export function BotConnectorsSection({
         api.connectorTemplates(false),
       ]);
       setBindings(Array.isArray(bRes?.items) ? bRes.items : []);
+      setCanManage(typeof bRes?.canManage === "boolean" ? bRes.canManage : true);
       const list = Array.isArray(tRes?.items) ? tRes.items : [];
       setTemplates(list);
       if (!selectedTplId && list.length > 0) {
@@ -54,88 +60,94 @@ export function BotConnectorsSection({
   }
 
   useEffect(() => {
+    setAddOpen(false);
+    setEditingId("");
+    setConfirmUnbindId("");
     void refreshConnectors();
   }, [agentId]);
 
   const selectedTpl = templates.find((t) => t.templateId === selectedTplId) || templates[0];
 
   async function handleConnect() {
-    if (!selectedTpl) return;
-    setConnError("");
-    setConnNotice("");
-    setBusy(true);
-    try {
-      await api.createBotConnector(agentId, {
-        templateId: selectedTpl.templateId,
-        serverName: serverName.trim() || undefined,
-        enabled: true,
-        values: addValues,
-      });
-      setAddOpen(false);
-      setServerName("");
-      setAddValues({});
-      setConnNotice(`已连接「${selectedTpl.name}」`);
-      await refreshConnectors();
-    } catch (e: any) {
-      setConnError(e?.message || "连接失败");
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  async function handleToggle(binding: any) {
-    setConnError("");
-    setConnNotice("");
-    setBusy(true);
-    try {
-      const nextEnabled = !binding.enabled;
-      await api.patchBotConnector(agentId, binding.bindingId, { enabled: nextEnabled });
-      setConnNotice(nextEnabled ? `已启用「${binding.serverName}」` : `已关闭「${binding.serverName}」（保留参数，对话不再尝试连接）`);
-      await refreshConnectors();
-    } catch (e: any) {
-      setConnError(e?.message || "切换状态失败");
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  function startEdit(binding: any) {
-    if (editingId === binding.bindingId) {
-      setEditingId("");
-      setEditValues({});
-      return;
-    }
-    const init: Record<string, string> = {};
-    for (const p of binding.template?.paramsSchema || []) {
-      if (p.secret) {
-        init[p.key] = "";
-      } else {
-        init[p.key] = binding.params?.[p.key] || "";
-      }
-    }
-    setEditingId(binding.bindingId);
-    setEditValues(init);
-  }
-
-  async function handleSaveEdit(binding: any) {
+    if (!selectedTpl || !canManage) return;
     setConnError("");
     setConnNotice("");
     setBusy(true);
     try {
       const params: Record<string, string> = {};
       const secrets: Record<string, string> = {};
-      for (const p of binding.template?.paramsSchema || []) {
-        const val = (editValues[p.key] || "").trim();
-        if (p.secret) {
-          if (val) secrets[p.key] = val;
+      for (const field of selectedTpl.paramsSchema || []) {
+        const val = (addValues[field.key] || "").trim();
+        if (field.secret) {
+          if (val) secrets[field.key] = val;
+        } else if (val) {
+          params[field.key] = val;
+        }
+      }
+      await api.createBotConnector(agentId, {
+        templateId: selectedTpl.templateId,
+        serverName: serverName.trim() || undefined,
+        enabled: true,
+        params,
+        secrets,
+      });
+      setAddOpen(false);
+      setServerName("");
+      setAddValues({});
+      setConnNotice(`已挂载连接器「${selectedTpl.name}」`);
+      await refreshConnectors();
+    } catch (e: any) {
+      setConnError(e?.message || "挂载连接器失败");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleToggle(binding: any) {
+    if (!canManage) return;
+    setConnError("");
+    setConnNotice("");
+    setBusy(true);
+    try {
+      await api.patchBotConnector(agentId, binding.bindingId, { enabled: !binding.enabled });
+      setConnNotice(binding.enabled ? `已关闭「${binding.serverName}」，新老会话立即停止连接` : `已重新启用「${binding.serverName}」`);
+      await refreshConnectors();
+    } catch (e: any) {
+      setConnError(e?.message || "切换连接器状态失败");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  function startEdit(binding: any) {
+    setEditingId(binding.bindingId);
+    const init: Record<string, string> = {};
+    for (const field of binding.template?.paramsSchema || []) {
+      init[field.key] = field.secret ? "" : (binding.params?.[field.key] || "");
+    }
+    setEditValues(init);
+  }
+
+  async function handleSaveEdit(binding: any) {
+    if (!canManage) return;
+    setConnError("");
+    setConnNotice("");
+    setBusy(true);
+    try {
+      const params: Record<string, string> = {};
+      const secrets: Record<string, string> = {};
+      for (const field of binding.template?.paramsSchema || []) {
+        const val = (editValues[field.key] || "").trim();
+        if (field.secret) {
+          if (val) secrets[field.key] = val;
         } else {
-          params[p.key] = val;
+          params[field.key] = val;
         }
       }
       await api.patchBotConnector(agentId, binding.bindingId, { params, secrets });
       setEditingId("");
       setEditValues({});
-      setConnNotice(`已更新「${binding.serverName}」参数`);
+      setConnNotice(`已更新「${binding.serverName}」参数（留空密钥保持不变）`);
       await refreshConnectors();
     } catch (e: any) {
       setConnError(e?.message || "保存参数失败");
@@ -145,12 +157,13 @@ export function BotConnectorsSection({
   }
 
   async function handleUnbind(binding: any) {
-    if (!window.confirm(`确认解绑连接器「${binding.serverName}」？`)) return;
+    if (!canManage) return;
     setConnError("");
     setConnNotice("");
     setBusy(true);
     try {
       await api.deleteBotConnector(agentId, binding.bindingId);
+      setConfirmUnbindId("");
       setConnNotice(`已解绑「${binding.serverName}」`);
       await refreshConnectors();
     } catch (e: any) {
@@ -160,260 +173,379 @@ export function BotConnectorsSection({
     }
   }
 
+  async function handleLegacyAdd() {
+    setMcpError("");
+    const name = mcpName.trim();
+    const url = mcpUrl.trim();
+    if (!name || !url) {
+      setMcpError("请填写名称与 MCP URL");
+      return;
+    }
+    try {
+      const next = [...mcpServers.filter((s) => s.name !== name), { name, transport: "streamable-http", url }];
+      await api.saveBotMcp(agentId, next);
+      setMcpServers(next);
+      setMcpName("");
+      setMcpUrl("");
+    } catch (e: any) {
+      setMcpError(e?.message || "保存手动 MCP 失败");
+    }
+  }
+
+  async function handleLegacySaveUrl(serverNameToEdit: string) {
+    const nextUrl = editingLegacyUrl.trim();
+    if (!nextUrl) {
+      setMcpError("MCP URL 不能为空");
+      return;
+    }
+    setMcpError("");
+    try {
+      const next = mcpServers.map((s) => (s.name === serverNameToEdit ? { ...s, url: nextUrl } : s));
+      await api.saveBotMcp(agentId, next);
+      setMcpServers(next);
+      setEditingLegacyName("");
+      setEditingLegacyUrl("");
+    } catch (e: any) {
+      setMcpError(e?.message || "更新 URL 失败");
+    }
+  }
+
+  async function handleLegacyDelete(serverNameToDel: string) {
+    setMcpError("");
+    try {
+      const next = mcpServers.filter((s) => s.name !== serverNameToDel);
+      await api.saveBotMcp(agentId, next);
+      setMcpServers(next);
+      setConfirmDeleteLegacy("");
+    } catch (e: any) {
+      setMcpError(e?.message || "删除手动 MCP 失败");
+    }
+  }
+
   return (
-    <section>
-      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8 }}>
-        <h3 style={{ margin: 0 }}>连接器（MCP）</h3>
-        <button
-          className="primary"
-          type="button"
-          onClick={() => {
-            setAddOpen((v) => !v);
-            setConnError("");
-          }}
-        >
-          {addOpen ? "收起选配" : "+ 从连接器市场添加"}
-        </button>
-      </div>
-      <div className="muted" style={{ marginTop: 4, marginBottom: 8 }}>
-        从连接器市场按需选配并填写参数；关闭后立即生效，本 Bot 对话不再连接且保留已填参数。
-      </div>
-
-      {connError ? <div className="error" style={{ marginBottom: 8 }}>{connError}</div> : null}
-      {connNotice ? <div className="muted" style={{ marginBottom: 8, color: "#15803d" }}>{connNotice}</div> : null}
-
-      {addOpen ? (
-        <div
-          style={{
-            border: "1px solid #d1d5db",
-            borderRadius: 8,
-            padding: 10,
-            marginBottom: 10,
-            background: "#f9fafb",
-            display: "flex",
-            flexDirection: "column",
-            gap: 8,
-          }}
-        >
-          <strong style={{ fontSize: 13 }}>从连接器市场选配</strong>
-          <select
-            className="field"
-            aria-label="选择连接器模板"
-            value={selectedTpl?.templateId || ""}
-            onChange={(e) => {
-              setSelectedTplId(e.target.value);
-              setAddValues({});
-            }}
+    <div className="bc-section">
+      <div className="bc-head">
+        <h3>连接器（MCP）</h3>
+        {canManage && (
+          <button
+            type="button"
+            className="cm-btn cm-btn-sm cm-btn-primary"
+            onClick={() => setAddOpen((v) => !v)}
           >
-            {templates.map((tpl) => (
-              <option key={tpl.templateId} value={tpl.templateId}>
-                {tpl.name} ({tpl.transport})
-              </option>
-            ))}
-          </select>
-          {selectedTpl ? (
-            <>
-              <div className="muted" style={{ fontSize: 12 }}>{selectedTpl.description}</div>
-              <input
-                className="field"
-                value={serverName}
-                onChange={(e) => setServerName(e.target.value)}
-                placeholder="实例连接名（可选，留空自动生成）"
-                aria-label="实例连接名"
-              />
-              {(selectedTpl.paramsSchema || []).map((param: any) => (
-                <div key={param.key} style={{ display: "flex", flexDirection: "column", gap: 3 }}>
-                  <label style={{ fontSize: 12, fontWeight: 500 }}>
-                    {param.label || param.key}
-                    {param.required ? <span style={{ color: "#dc2626" }}> *</span> : null}
-                    {param.secret ? <span className="muted">（敏感密钥，加密存储）</span> : null}
-                  </label>
-                  <input
-                    className="field"
-                    type={param.secret ? "password" : "text"}
-                    aria-label={param.label || param.key}
-                    value={addValues[param.key] || ""}
-                    onChange={(e) => setAddValues((prev) => ({ ...prev, [param.key]: e.target.value }))}
-                    placeholder={param.placeholder || ""}
-                    autoComplete="new-password"
-                  />
-                </div>
-              ))}
-              <div style={{ display: "flex", gap: 8 }}>
-                <button className="primary" type="button" disabled={busy} onClick={() => void handleConnect()}>
-                  {busy ? "连接中..." : "连接并保存"}
-                </button>
-                <button className="chip" type="button" onClick={() => setAddOpen(false)}>取消</button>
-              </div>
-            </>
-          ) : (
-            <div className="muted">市场暂无可用模板</div>
-          )}
-        </div>
-      ) : null}
+            {addOpen ? "收起" : "+ 从连接器市场添加"}
+          </button>
+        )}
+      </div>
 
-      <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
-        {bindings.length === 0 ? (
-          <div className="muted">暂未挂载市场连接器</div>
-        ) : (
-          bindings.map((b) => (
-            <div
-              key={b.bindingId}
-              style={{
-                border: "1px solid #e5e7eb",
-                borderRadius: 8,
-                padding: 10,
-                background: "#fff",
+      {!canManage && (
+        <div className="bc-readonly-note" role="status">
+          当前为公共空间 Bot，仅管理员或该 Bot 创建者可修改连接器配置（当前为只读视图）。
+        </div>
+      )}
+
+      {connError && <div className="cm-banner cm-banner-error" role="alert">{connError}</div>}
+      {connNotice && <div className="cm-banner cm-banner-success">{connNotice}</div>}
+
+      {canManage && addOpen && selectedTpl && (
+        <div className="bc-form">
+          <div className="cm-field">
+            <label className="cm-label" htmlFor="bc-tpl-select">选择连接器模板</label>
+            <select
+              id="bc-tpl-select"
+              className="cm-select"
+              value={selectedTpl.templateId}
+              onChange={(e) => {
+                setSelectedTplId(e.target.value);
+                setAddValues({});
               }}
             >
-              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8 }}>
-                <div>
-                  <strong>{b.serverName}</strong>{" "}
-                  <span className="muted" style={{ fontSize: 12 }}>
-                    ({b.template?.name || b.templateId} · {b.template?.transport || "mcp"})
+              {templates.map((t) => (
+                <option key={t.templateId} value={t.templateId}>
+                  {t.name} ({t.transport})
+                </option>
+              ))}
+            </select>
+          </div>
+
+          <div className="cm-field">
+            <label className="cm-label" htmlFor="bc-srv-name">实例名称（可选）</label>
+            <input
+              id="bc-srv-name"
+              className="cm-input"
+              placeholder={selectedTpl.templateId}
+              value={serverName}
+              onChange={(e) => setServerName(e.target.value)}
+            />
+          </div>
+
+          {(selectedTpl.paramsSchema || []).map((field: any) => (
+            <div key={field.key} className="cm-field">
+              <label className="cm-label" htmlFor={`bc-add-${field.key}`}>
+                {field.label || field.key}
+                {field.required && <span className="cm-label-req">*</span>}
+              </label>
+              <input
+                id={`bc-add-${field.key}`}
+                className="cm-input"
+                type={field.secret ? "password" : "text"}
+                placeholder={field.placeholder || (field.secret ? "请输入敏感密钥" : "")}
+                value={addValues[field.key] || ""}
+                onChange={(e) => setAddValues((prev) => ({ ...prev, [field.key]: e.target.value }))}
+              />
+            </div>
+          ))}
+
+          <div className="bc-item-actions">
+            <button
+              type="button"
+              className="cm-btn cm-btn-sm cm-btn-primary"
+              disabled={busy}
+              onClick={() => void handleConnect()}
+            >
+              {busy ? "保存中..." : "确认添加"}
+            </button>
+            <button type="button" className="cm-btn cm-btn-sm" onClick={() => setAddOpen(false)}>
+              取消
+            </button>
+          </div>
+        </div>
+      )}
+
+      <div className="bc-list">
+        {bindings.length === 0 ? (
+          <div className="bc-item-meta">尚未挂载市场连接器。</div>
+        ) : (
+          bindings.map((binding) => {
+            const isEditing = editingId === binding.bindingId;
+            const isConfirmingUnbind = confirmUnbindId === binding.bindingId;
+            return (
+              <div key={binding.bindingId} className="bc-item">
+                <div className="bc-item-head">
+                  <span className="bc-item-title">{binding.serverName}</span>
+                  <span className={binding.enabled ? "cm-tag cm-tag-success" : "cm-tag"}>
+                    {binding.enabled ? "已启用" : "已关闭"}
                   </span>
                 </div>
-                <span
-                  className="chip"
-                  style={{
-                    fontSize: 11,
-                    color: b.enabled ? "#15803d" : "#6b7280",
-                    background: b.enabled ? "#dcfce7" : "#f3f4f6",
-                  }}
-                >
-                  {b.enabled ? "已启用" : "已关闭"}
-                </span>
-              </div>
+                <div className="bc-item-meta">
+                  模板：{binding.template?.name || binding.templateId} · 协议：{binding.template?.transport}
+                </div>
+                {Array.isArray(binding.secretKeysConfigured) && binding.secretKeysConfigured.length > 0 && (
+                  <div className="bc-item-meta">
+                    已存密钥：{binding.secretKeysConfigured.map((k: string) => `${k}=********`).join("，")}
+                  </div>
+                )}
 
-              <div className="muted" style={{ fontSize: 12, marginTop: 4 }}>
-                {Object.entries(b.params || {}).map(([k, v]) => `${k}: ${String(v)}`).join(" · ") || "无普通参数"}
-                {(b.secretKeysConfigured || []).length > 0
-                  ? ` · 密钥：${(b.secretKeysConfigured || []).map((k: string) => `${k}=********`).join("、")}`
-                  : ""}
-              </div>
-
-              <div style={{ display: "flex", gap: 6, marginTop: 8, flexWrap: "wrap" }}>
-                <button className="chip" type="button" disabled={busy} onClick={() => void handleToggle(b)}>
-                  {b.enabled ? "关闭" : "启用"}
-                </button>
-                <button className="chip" type="button" onClick={() => startEdit(b)}>
-                  {editingId === b.bindingId ? "收起编辑" : "编辑参数"}
-                </button>
-                <button className="chip" type="button" disabled={busy} style={{ color: "#b91c1c" }} onClick={() => void handleUnbind(b)}>
-                  解绑
-                </button>
-              </div>
-
-              {editingId === b.bindingId ? (
-                <div style={{ marginTop: 8, paddingTop: 8, borderTop: "1px dashed #e5e7eb", display: "flex", flexDirection: "column", gap: 6 }}>
-                  {(b.template?.paramsSchema || []).map((param: any) => (
-                    <div key={param.key} style={{ display: "flex", flexDirection: "column", gap: 2 }}>
-                      <label style={{ fontSize: 12 }}>
-                        {param.label || param.key}
-                        {param.secret && b.secrets?.[param.key] === "********" ? (
-                          <span className="muted">（已保存：********，留空保持不变）</span>
-                        ) : null}
-                      </label>
-                      <input
-                        className="field"
-                        type={param.secret ? "password" : "text"}
-                        aria-label={`编辑 ${param.label || param.key}`}
-                        value={editValues[param.key] || ""}
-                        onChange={(e) => setEditValues((prev) => ({ ...prev, [param.key]: e.target.value }))}
-                        placeholder={
-                          param.secret && b.secrets?.[param.key] === "********"
-                            ? "********（留空保持不变）"
-                            : param.placeholder || ""
-                        }
-                        autoComplete="new-password"
-                      />
-                    </div>
-                  ))}
-                  <div style={{ display: "flex", gap: 6 }}>
-                    <button className="primary" type="button" disabled={busy} onClick={() => void handleSaveEdit(b)}>
-                      保存修改
+                {canManage && (
+                  <div className="bc-item-actions">
+                    <button
+                      type="button"
+                      className="cm-btn cm-btn-sm"
+                      disabled={busy}
+                      onClick={() => void handleToggle(binding)}
+                    >
+                      {binding.enabled ? "关闭" : "启用"}
                     </button>
-                    <button className="chip" type="button" onClick={() => setEditingId("")}>
+                    <button
+                      type="button"
+                      className="cm-btn cm-btn-sm"
+                      disabled={busy}
+                      onClick={() => (isEditing ? setEditingId("") : startEdit(binding))}
+                    >
+                      {isEditing ? "取消编辑" : "编辑参数"}
+                    </button>
+                    {!isConfirmingUnbind && (
+                      <button
+                        type="button"
+                        className="cm-btn cm-btn-sm cm-btn-danger"
+                        disabled={busy}
+                        onClick={() => setConfirmUnbindId(binding.bindingId)}
+                      >
+                        解绑
+                      </button>
+                    )}
+                  </div>
+                )}
+
+                {canManage && isConfirmingUnbind && (
+                  <div className="cm-confirm-bar">
+                    <span>确认解绑「{binding.serverName}」？</span>
+                    <div className="cm-confirm-actions">
+                      <button
+                        type="button"
+                        className="cm-btn cm-btn-sm cm-btn-danger"
+                        disabled={busy}
+                        onClick={() => void handleUnbind(binding)}
+                      >
+                        确认解绑
+                      </button>
+                      <button
+                        type="button"
+                        className="cm-btn cm-btn-sm"
+                        onClick={() => setConfirmUnbindId("")}
+                      >
+                        取消
+                      </button>
+                    </div>
+                  </div>
+                )}
+
+                {canManage && isEditing && (
+                  <div className="bc-edit-box">
+                    {(binding.template?.paramsSchema || []).map((field: any) => (
+                      <div key={field.key} className="cm-field">
+                        <label className="cm-label" htmlFor={`bc-edit-${binding.bindingId}-${field.key}`}>
+                          {field.label || field.key}
+                          {field.secret && binding.secrets?.[field.key] ? "（已保存 ********，留空保持不变）" : ""}
+                        </label>
+                        <input
+                          id={`bc-edit-${binding.bindingId}-${field.key}`}
+                          className="cm-input"
+                          type={field.secret ? "password" : "text"}
+                          placeholder={field.secret ? "留空则保留原密钥" : field.placeholder || ""}
+                          value={editValues[field.key] || ""}
+                          onChange={(e) =>
+                            setEditValues((prev) => ({ ...prev, [field.key]: e.target.value }))
+                          }
+                        />
+                      </div>
+                    ))}
+                    <div className="bc-item-actions">
+                      <button
+                        type="button"
+                        className="cm-btn cm-btn-sm cm-btn-primary"
+                        disabled={busy}
+                        onClick={() => void handleSaveEdit(binding)}
+                      >
+                        保存修改
+                      </button>
+                      <button
+                        type="button"
+                        className="cm-btn cm-btn-sm"
+                        onClick={() => setEditingId("")}
+                      >
+                        取消
+                      </button>
+                    </div>
+                  </div>
+                )}
+              </div>
+            );
+          })
+        )}
+      </div>
+
+      <details
+        className="bc-legacy-details"
+        open={legacyOpen}
+        onToggle={(e) => setLegacyOpen((e.target as HTMLDetailsElement).open)}
+      >
+        <summary className="bc-legacy-summary">手动 MCP（兼容旧配置，共 {mcpServers.length} 项）</summary>
+        <div className="bc-legacy-body">
+          {mcpError && <div className="cm-banner cm-banner-error">{mcpError}</div>}
+          {mcpServers.map((server) => (
+            <div key={server.name} className="bc-item">
+              <div className="bc-item-head">
+                <span className="bc-item-title">{server.name}</span>
+                <span className="cm-tag">{server.transport || "http"}</span>
+              </div>
+              <div className="bc-item-meta">{server.url || "未设置 URL"}</div>
+              {canManage && editingLegacyName === server.name ? (
+                <div className="bc-inline-edit">
+                  <label className="cm-label" htmlFor={`legacy-url-${server.name}`}>修改 MCP URL</label>
+                  <input
+                    id={`legacy-url-${server.name}`}
+                    className="cm-input"
+                    value={editingLegacyUrl}
+                    onChange={(e) => setEditingLegacyUrl(e.target.value)}
+                  />
+                  <div className="bc-item-actions">
+                    <button
+                      type="button"
+                      className="cm-btn cm-btn-sm cm-btn-primary"
+                      onClick={() => void handleLegacySaveUrl(server.name)}
+                    >
+                      保存
+                    </button>
+                    <button
+                      type="button"
+                      className="cm-btn cm-btn-sm"
+                      onClick={() => {
+                        setEditingLegacyName("");
+                        setEditingLegacyUrl("");
+                      }}
+                    >
                       取消
                     </button>
                   </div>
                 </div>
-              ) : null}
-            </div>
-          ))
-        )}
-      </div>
-
-      <div style={{ marginTop: 12 }}>
-        <button className="chip" type="button" onClick={() => setLegacyOpen((v) => !v)}>
-          {legacyOpen ? "收起手动 MCP（兼容旧配置）" : `手动 MCP（兼容旧配置：${(mcpServers || []).length}）`}
-        </button>
-        {legacyOpen ? (
-          <div style={{ marginTop: 8, display: "flex", flexDirection: "column", gap: 6 }}>
-            {(mcpServers || []).map((server: any, index: number) => (
-              <div className="detail-row" key={server.name || index}>
-                <div>
-                  <strong>{server.name}</strong>
-                  <div className="muted">{server.url || server.transport || "stdio"}</div>
+              ) : canManage && confirmDeleteLegacy === server.name ? (
+                <div className="cm-confirm-bar">
+                  <span>确认删除「{server.name}」？</span>
+                  <div className="cm-confirm-actions">
+                    <button
+                      type="button"
+                      className="cm-btn cm-btn-sm cm-btn-danger"
+                      onClick={() => void handleLegacyDelete(server.name)}
+                    >
+                      确认删除
+                    </button>
+                    <button
+                      type="button"
+                      className="cm-btn cm-btn-sm"
+                      onClick={() => setConfirmDeleteLegacy("")}
+                    >
+                      取消
+                    </button>
+                  </div>
                 </div>
-                <div style={{ display: "flex", gap: 6 }}>
+              ) : canManage ? (
+                <div className="bc-item-actions">
                   <button
-                    className="chip"
-                    onClick={async () => {
-                      const nextUrl = window.prompt("修改 MCP URL", server.url || "");
-                      if (!nextUrl) return;
-                      const next = mcpServers.map((item: any, i: number) =>
-                        i === index ? { ...item, url: nextUrl.trim() } : item,
-                      );
-                      const saved = await api.saveBotMcp(agentId, next);
-                      setMcpServers(saved.mcp_servers || next);
+                    type="button"
+                    className="cm-btn cm-btn-sm"
+                    onClick={() => {
+                      setEditingLegacyName(server.name);
+                      setEditingLegacyUrl(server.url || "");
                     }}
                   >
-                    编辑
+                    修改 URL
                   </button>
                   <button
-                    className="chip"
-                    onClick={async () => {
-                      const next = mcpServers.filter((_: any, i: number) => i !== index);
-                      const saved = await api.saveBotMcp(agentId, next);
-                      setMcpServers(saved.mcp_servers || next);
-                    }}
+                    type="button"
+                    className="cm-btn cm-btn-sm cm-btn-danger"
+                    onClick={() => setConfirmDeleteLegacy(server.name)}
                   >
                     删除
                   </button>
                 </div>
-              </div>
-            ))}
-            <input className="field" value={mcpName} onChange={(e) => setMcpName(e.target.value)} placeholder="连接名（字母数字_-）" />
-            <input className="field" value={mcpUrl} onChange={(e) => setMcpUrl(e.target.value)} placeholder="https://..." />
-            <button
-              className="chip"
-              onClick={async () => {
-                setMcpError("");
-                const name = mcpName.trim();
-                const url = mcpUrl.trim();
-                if (!name || !url) {
-                  setMcpError("请填写连接名和 URL");
-                  return;
-                }
-                try {
-                  const next = [
-                    ...mcpServers.filter((item: any) => item.name !== name),
-                    { name, transport: "sse", url },
-                  ];
-                  const saved = await api.saveBotMcp(agentId, next);
-                  setMcpServers(saved.mcp_servers || next);
-                } catch (error: any) {
-                  setMcpError(error?.message || "保存 MCP 失败");
-                }
-              }}
-            >
-              保存手动 MCP
-            </button>
-            {mcpError ? <div className="error">{mcpError}</div> : null}
-          </div>
-        ) : null}
-      </div>
-    </section>
+              ) : null}
+            </div>
+          ))}
+          {canManage && (
+            <div className="bc-inline-edit">
+              <label className="cm-label" htmlFor="legacy-add-name">名称</label>
+              <input
+                id="legacy-add-name"
+                className="cm-input"
+                placeholder="server-name"
+                value={mcpName}
+                onChange={(e) => setMcpName(e.target.value)}
+              />
+              <label className="cm-label" htmlFor="legacy-add-url">MCP URL</label>
+              <input
+                id="legacy-add-url"
+                className="cm-input"
+                placeholder="https://..."
+                value={mcpUrl}
+                onChange={(e) => setMcpUrl(e.target.value)}
+              />
+              <button type="button" className="cm-btn cm-btn-sm" onClick={() => void handleLegacyAdd()}>
+                添加手动 MCP
+              </button>
+            </div>
+          )}
+        </div>
+      </details>
+    </div>
   );
 }

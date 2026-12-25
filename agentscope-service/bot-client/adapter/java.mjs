@@ -372,7 +372,9 @@ export async function deleteConnectorTemplate(token, templateId) {
 
 export async function listBotConnectors(token, agentId) {
   const data = await javaFetch(`/api/agents/${encodeURIComponent(agentId)}/connectors`, { token });
-  return Array.isArray(data?.items) ? data.items : Array.isArray(data) ? data : [];
+  const items = Array.isArray(data?.items) ? data.items : Array.isArray(data) ? data : [];
+  const canManage = typeof data?.canManage === "boolean" ? data.canManage : true;
+  return { items, canManage };
 }
 
 export async function createBotConnector(token, agentId, body) {
@@ -395,6 +397,48 @@ export async function deleteBotConnector(token, agentId, bindingId) {
     `/api/agents/${encodeURIComponent(agentId)}/connectors/${encodeURIComponent(bindingId)}`,
     { method: "DELETE", token },
   );
+}
+
+export async function createConnectorSubmission(token, body) {
+  return javaFetch("/api/connectors/submissions", { method: "POST", token, body });
+}
+
+export async function listMyConnectorSubmissions(token) {
+  const data = await javaFetch("/api/connectors/submissions/mine", { token });
+  return Array.isArray(data?.items) ? data.items : [];
+}
+
+export async function updateConnectorSubmission(token, submissionId, body) {
+  return javaFetch(`/api/connectors/submissions/${encodeURIComponent(submissionId)}`, {
+    method: "PUT",
+    token,
+    body,
+  });
+}
+
+export async function listConnectorSubmissions(token, status = "pending") {
+  const qs = status ? `?status=${encodeURIComponent(status)}` : "";
+  const data = await javaFetch(`/api/connectors/submissions${qs}`, { token });
+  return {
+    items: Array.isArray(data?.items) ? data.items : [],
+    pendingCount: typeof data?.pendingCount === "number" ? data.pendingCount : 0,
+  };
+}
+
+export async function approveConnectorSubmission(token, submissionId, body = {}) {
+  return javaFetch(`/api/connectors/submissions/${encodeURIComponent(submissionId)}/approve`, {
+    method: "POST",
+    token,
+    body,
+  });
+}
+
+export async function rejectConnectorSubmission(token, submissionId, body) {
+  return javaFetch(`/api/connectors/submissions/${encodeURIComponent(submissionId)}/reject`, {
+    method: "POST",
+    token,
+    body,
+  });
 }
 
 export { TENANT, NAMESPACE };

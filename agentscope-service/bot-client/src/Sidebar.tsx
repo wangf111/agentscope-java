@@ -115,6 +115,12 @@ export function Sidebar({
   const [searching, setSearching] = useState(false);
   const [createOpen, setCreateOpen] = useState(false);
   const [groupOpen, setGroupOpen] = useState(false);
+  const [uiDialog, setUiDialog] = useState<
+    | null
+    | { kind: "confirm"; title: string; message: string; danger?: boolean; onConfirm: () => Promise<void> }
+    | { kind: "prompt"; title: string; initialValue: string; onConfirm: (val: string) => Promise<void> }
+  >(null);
+  const [uiDialogInput, setUiDialogInput] = useState("");
   const [templates, setTemplates] = useState<any[]>([]);
   const [templateId, setTemplateId] = useState("");
   const [botName, setBotName] = useState("");
@@ -390,10 +396,17 @@ export function Sidebar({
                     {
                       label: "删除",
                       danger: true,
-                      onClick: async () => {
-                        if (!window.confirm(`删除“${bot.name}”？删除后无法恢复。`)) return;
-                        await api.deleteBot(bot.agent_id);
-                        await onRefresh();
+                      onClick: () => {
+                        setUiDialog({
+                          kind: "confirm",
+                          title: "删除 Bot",
+                          message: `删除“${bot.name}”？删除后无法恢复。`,
+                          danger: true,
+                          onConfirm: async () => {
+                            await api.deleteBot(bot.agent_id);
+                            await onRefresh();
+                          },
+                        });
                       },
                     },
                   ],
@@ -425,11 +438,18 @@ export function Sidebar({
               [
                 {
                   label: "重命名",
-                  onClick: async () => {
-                    const name = window.prompt("群聊名称", group.name);
-                    if (!name?.trim()) return;
-                    await api.renameGroup(group.id, name.trim());
-                    await onRefresh();
+                  onClick: () => {
+                    setUiDialogInput(group.name || "");
+                    setUiDialog({
+                      kind: "prompt",
+                      title: "重命名群聊",
+                      initialValue: group.name || "",
+                      onConfirm: async (nextName: string) => {
+                        if (!nextName.trim()) return;
+                        await api.renameGroup(group.id, nextName.trim());
+                        await onRefresh();
+                      },
+                    });
                   },
                 },
               ],
@@ -437,10 +457,17 @@ export function Sidebar({
                 {
                   label: "删除",
                   danger: true,
-                  onClick: async () => {
-                    if (!window.confirm(`删除群聊“${group.name}”？`)) return;
-                    await api.deleteGroup(group.id);
-                    await onRefresh();
+                  onClick: () => {
+                    setUiDialog({
+                      kind: "confirm",
+                      title: "删除群聊",
+                      message: `删除群聊“${group.name}”？`,
+                      danger: true,
+                      onConfirm: async () => {
+                        await api.deleteGroup(group.id);
+                        await onRefresh();
+                      },
+                    });
                   },
                 },
               ],
@@ -671,10 +698,17 @@ export function Sidebar({
                 {
                   label: "删除",
                   danger: true,
-                  onClick: async () => {
-                    if (!window.confirm(`删除“${folder.name}”？其中的 Bot 会移至未分组，不会删除任何 Bot。`)) return;
-                    await api.deleteFolder(folder.id);
-                    await onRefresh();
+                  onClick: () => {
+                    setUiDialog({
+                      kind: "confirm",
+                      title: "删除分组",
+                      message: `删除“${folder.name}”？其中的 Bot 会移至未分组，不会删除任何 Bot。`,
+                      danger: true,
+                      onConfirm: async () => {
+                        await api.deleteFolder(folder.id);
+                        await onRefresh();
+                      },
+                    });
                   },
                 },
                 { label: "创建分组", onClick: () => createFolder() },
@@ -748,14 +782,21 @@ export function Sidebar({
                     {
                       label: "删除",
                       danger: true,
-                      onClick: async () => {
-                        if (!window.confirm("删除这条 Bot 互聊记录？删除后无法恢复。")) return;
-                        await api.deleteThread(thread.id);
-                        await onRefresh();
-                        if (view.kind === "thread" && view.threadId === thread.id) {
-                          if (home?.primary_bot_id) onOpen({ kind: "bot", agentId: home.primary_bot_id });
-                          else onPlaza();
-                        }
+                      onClick: () => {
+                        setUiDialog({
+                          kind: "confirm",
+                          title: "删除互聊记录",
+                          message: "删除这条 Bot 互聊记录？删除后无法恢复。",
+                          danger: true,
+                          onConfirm: async () => {
+                            await api.deleteThread(thread.id);
+                            await onRefresh();
+                            if (view.kind === "thread" && view.threadId === thread.id) {
+                              if (home?.primary_bot_id) onOpen({ kind: "bot", agentId: home.primary_bot_id });
+                              else onPlaza();
+                            }
+                          },
+                        });
                       },
                     },
                   ]),
@@ -804,6 +845,56 @@ export function Sidebar({
           ))}
         </div>
       ) : null}
+          {uiDialog && (
+        <div
+          className="ui-dialog-backdrop"
+          role="dialog"
+          aria-modal="true"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setUiDialog(null);
+          }}
+        >
+          <div className="ui-dialog">
+            <h4>{uiDialog.title}</h4>
+            {uiDialog.kind === "confirm" ? (
+              <p>{uiDialog.message}</p>
+            ) : (
+              <input
+                className="cm-input"
+                autoFocus
+                value={uiDialogInput}
+                onChange={(e) => setUiDialogInput(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === "Escape") setUiDialog(null);
+                  if (e.key === "Enter") {
+                    const fn = uiDialog.onConfirm;
+                    const val = uiDialogInput;
+                    setUiDialog(null);
+                    void fn(val);
+                  }
+                }}
+              />
+            )}
+            <div className="ui-dialog-actions">
+              <button type="button" className="cm-btn cm-btn-sm" onClick={() => setUiDialog(null)}>
+                取消
+              </button>
+              <button
+                type="button"
+                className={`cm-btn cm-btn-sm ${uiDialog.kind === "confirm" && uiDialog.danger ? "cm-btn-danger" : "cm-btn-primary"}`}
+                onClick={() => {
+                  const d = uiDialog;
+                  setUiDialog(null);
+                  if (d.kind === "confirm") void d.onConfirm();
+                  else void d.onConfirm(uiDialogInput);
+                }}
+              >
+                确认
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </aside>
   );
 }

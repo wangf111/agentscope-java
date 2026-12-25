@@ -282,6 +282,30 @@ export const api = {
     request<any>(`/bot-plaza/connectors/templates/${encodeURIComponent(templateId)}`, {
       method: "DELETE",
     }),
+  createConnectorSubmission: (body: Record<string, unknown>) =>
+    request<any>("/bot-plaza/connectors/submissions", {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
+  myConnectorSubmissions: () =>
+    request<any>("/bot-plaza/connectors/submissions/mine"),
+  updateConnectorSubmission: (submissionId: string, body: Record<string, unknown>) =>
+    request<any>(`/bot-plaza/connectors/submissions/${encodeURIComponent(submissionId)}`, {
+      method: "PUT",
+      body: JSON.stringify(body),
+    }),
+  connectorSubmissions: (status = "pending") =>
+    request<any>(`/bot-plaza/connectors/submissions?status=${encodeURIComponent(status)}`),
+  approveConnectorSubmission: (submissionId: string, reviewNote = "") =>
+    request<any>(`/bot-plaza/connectors/submissions/${encodeURIComponent(submissionId)}/approve`, {
+      method: "POST",
+      body: JSON.stringify({ reviewNote }),
+    }),
+  rejectConnectorSubmission: (submissionId: string, reviewNote: string) =>
+    request<any>(`/bot-plaza/connectors/submissions/${encodeURIComponent(submissionId)}/reject`, {
+      method: "POST",
+      body: JSON.stringify({ reviewNote }),
+    }),
   botConnectors: (agentId: string) =>
     request<any>(`/bot-plaza/bots/${agentId}/connectors`),
   createBotConnector: (agentId: string, body: Record<string, unknown>) =>

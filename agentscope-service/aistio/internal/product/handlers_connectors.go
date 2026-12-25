@@ -67,6 +67,14 @@ CREATE TABLE IF NOT EXISTS cp.bot_connector_bindings (
 
 CREATE INDEX IF NOT EXISTS idx_bot_connector_bindings_owner_agent
     ON cp.bot_connector_bindings (owner_id, agent_id);
+
+CREATE TABLE IF NOT EXISTS cp.agent_creator_meta (
+    owner_id   TEXT NOT NULL,
+    agent_id   TEXT NOT NULL,
+    created_by TEXT NOT NULL,
+    created_at BIGINT NOT NULL,
+    PRIMARY KEY (owner_id, agent_id)
+);
 `
 
 var (
@@ -1019,6 +1027,68 @@ func (s *Server) loadBotConnectorBinding(ctx context.Context, ownerID, agentID, 
 	return b, nil
 }
 
+func isPublicBotOwner(owner string) bool {
+	owner = strings.TrimSpace(owner)
+	return strings.HasPrefix(owner, "namespace:") || owner == "global" || owner == "shared"
+}
+
+func (s *Server) recordAgentCreator(ctx context.Context, ownerID, agentID, createdBy string, createdAt int64) {
+	if s == nil || s.db == nil || s.db.Pool == nil {
+		return
+	}
+	ownerID = strings.TrimSpace(ownerID)
+	agentID = strings.TrimSpace(agentID)
+	createdBy = strings.TrimSpace(createdBy)
+	if ownerID == "" || agentID == "" || createdBy == "" {
+		return
+	}
+	_, _ = s.db.Pool.Exec(ctx,
+		`INSERT INTO cp.agent_creator_meta (owner_id, agent_id, created_by, created_at)
+		 VALUES ($1, $2, $3, $4)
+		 ON CONFLICT (owner_id, agent_id) DO NOTHING`,
+		ownerID, agentID, createdBy, createdAt,
+	)
+}
+
+func (s *Server) canManageBotConnectors(ctx context.Context, c *gin.Context, owner, agentID string) (bool, error) {
+	if hasRole(currentRoles(c), "admin") {
+		return true, nil
+	}
+	userID := strings.TrimSpace(currentUserID(c))
+	if userID == "" {
+		return false, nil
+	}
+	if !isPublicBotOwner(owner) {
+		return owner == userID, nil
+	}
+	var createdBy string
+	err := s.db.Pool.QueryRow(ctx,
+		`SELECT created_by FROM cp.agent_creator_meta WHERE owner_id=$1 AND agent_id=$2`,
+		owner, agentID,
+	).Scan(&createdBy)
+	if err != nil {
+		if err == pgx.ErrNoRows {
+			// Legacy public bots without creator metadata can only be modified by admins.
+			return false, nil
+		}
+		return false, err
+	}
+	return strings.TrimSpace(createdBy) != "" && strings.TrimSpace(createdBy) == userID, nil
+}
+
+func (s *Server) requireCanManageBotConnectors(c *gin.Context, owner, agentID string) bool {
+	ok, err := s.canManageBotConnectors(c.Request.Context(), c, owner, agentID)
+	if err != nil {
+		writeErr(c, http.StatusInternalServerError, err.Error())
+		return false
+	}
+	if !ok {
+		writeErr(c, http.StatusForbidden, "仅管理员或该 Bot 创建者可修改公共空间 Bot 的连接器配置")
+		return false
+	}
+	return true
+}
+
 func (s *Server) listBotConnectors(c *gin.Context) {
 	owner := currentResourceOwner(c)
 	agentID := c.Param("id")
@@ -1035,7 +1105,12 @@ func (s *Server) listBotConnectors(c *gin.Context) {
 	for _, b := range bindings {
 		items = append(items, s.bindingToJSON(b))
 	}
-	c.JSON(http.StatusOK, gin.H{"items": items})
+	canManage, err := s.canManageBotConnectors(c.Request.Context(), c, owner, agentID)
+	if err != nil {
+		writeErr(c, http.StatusInternalServerError, err.Error())
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"items": items, "canManage": canManage})
 }
 
 func (s *Server) pickUniqueServerName(ctx context.Context, ownerID, agentID, base string) (string, error) {
@@ -1064,6 +1139,9 @@ func (s *Server) createBotConnector(c *gin.Context) {
 	agentID := c.Param("id")
 	if _, err := s.loadAgent(c.Request.Context(), owner, agentID); err != nil {
 		writeErr(c, http.StatusNotFound, "agent not found")
+		return
+	}
+	if !s.requireCanManageBotConnectors(c, owner, agentID) {
 		return
 	}
 	var req botConnectorCreateReq
@@ -1152,6 +1230,9 @@ func (s *Server) updateBotConnector(c *gin.Context) {
 		writeErr(c, http.StatusNotFound, "agent not found")
 		return
 	}
+	if !s.requireCanManageBotConnectors(c, owner, agentID) {
+		return
+	}
 	existing, err := s.loadBotConnectorBinding(c.Request.Context(), owner, agentID, bindingID)
 	if err != nil {
 		if err == pgx.ErrNoRows {
@@ -1229,6 +1310,9 @@ func (s *Server) deleteBotConnector(c *gin.Context) {
 	bindingID := c.Param("bindingId")
 	if _, err := s.loadAgent(c.Request.Context(), owner, agentID); err != nil {
 		writeErr(c, http.StatusNotFound, "agent not found")
+		return
+	}
+	if !s.requireCanManageBotConnectors(c, owner, agentID) {
 		return
 	}
 	tag, err := s.db.Pool.Exec(c.Request.Context(),

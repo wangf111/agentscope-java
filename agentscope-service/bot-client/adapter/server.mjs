@@ -41,6 +41,12 @@ import {
   createBotConnector,
   updateBotConnector,
   deleteBotConnector,
+  createConnectorSubmission,
+  listMyConnectorSubmissions,
+  updateConnectorSubmission,
+  listConnectorSubmissions,
+  approveConnectorSubmission,
+  rejectConnectorSubmission,
   getChannel,
   listChatAgents,
   listChats,
@@ -1528,13 +1534,58 @@ async function handle(req, res) {
     return fail(res, 405, "不支持的连接器模板操作");
   }
 
+  const connectorSubActionMatch = pathname.match(/^\/bot-plaza\/connectors\/submissions\/([^/]+)\/(approve|reject)$/);
+  if (connectorSubActionMatch && method === "POST") {
+    const submissionId = decodeURIComponent(connectorSubActionMatch[1]);
+    const action = connectorSubActionMatch[2];
+    const body = await readJson(req);
+    if (action === "approve") {
+      const result = await approveConnectorSubmission(user.token, submissionId, body || {});
+      json(res, 200, result);
+      return;
+    }
+    const result = await rejectConnectorSubmission(user.token, submissionId, body || {});
+    json(res, 200, result);
+    return;
+  }
+
+  if (pathname === "/bot-plaza/connectors/submissions/mine" && method === "GET") {
+    const items = await listMyConnectorSubmissions(user.token);
+    json(res, 200, { items });
+    return;
+  }
+
+  const connectorSubMatch = pathname.match(/^\/bot-plaza\/connectors\/submissions(?:\/([^/]+))?$/);
+  if (connectorSubMatch) {
+    const submissionId = connectorSubMatch[1] ? decodeURIComponent(connectorSubMatch[1]) : "";
+    if (method === "GET" && !submissionId) {
+      const status = url.searchParams.get("status") || "pending";
+      const data = await listConnectorSubmissions(user.token, status);
+      json(res, 200, data);
+      return;
+    }
+    if (method === "POST" && !submissionId) {
+      const body = await readJson(req);
+      const created = await createConnectorSubmission(user.token, body);
+      json(res, 201, created);
+      return;
+    }
+    if (method === "PUT" && submissionId) {
+      const body = await readJson(req);
+      const updated = await updateConnectorSubmission(user.token, submissionId, body);
+      json(res, 200, updated);
+      return;
+    }
+    return fail(res, 405, "不支持的连接器提交审批操作");
+  }
+
   const botConnectorMatch = pathname.match(/^\/bot-plaza\/bots\/([^/]+)\/connectors(?:\/([^/]+))?$/);
   if (botConnectorMatch) {
     const agentId = botConnectorMatch[1];
     const bindingId = botConnectorMatch[2] ? decodeURIComponent(botConnectorMatch[2]) : "";
     if (method === "GET" && !bindingId) {
-      const items = await listBotConnectors(user.token, agentId);
-      json(res, 200, { items: items.map(sanitizeConnectorBindingResponse) });
+      const { items, canManage } = await listBotConnectors(user.token, agentId);
+      json(res, 200, { items: items.map(sanitizeConnectorBindingResponse), canManage });
       return;
     }
     if (method === "POST" && !bindingId) {

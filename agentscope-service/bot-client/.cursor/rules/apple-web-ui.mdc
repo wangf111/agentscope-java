@@ -1,0 +1,33 @@
+---
+description: bot-client Web UI 视觉与无障碍规范（借鉴 Apple HIG 通用原则：层级、克制、无障碍）
+globs:
+  - "src/**/*.css"
+  - "src/**/*.tsx"
+alwaysApply: false
+---
+
+# bot-client Web UI 规范
+
+只采用 Apple 设计的通用原则（信息层级、克制留白、清晰反馈、无障碍），不照搬 iOS/macOS 原生控件与营销页滚动叙事；不引入 Tailwind、外部 UI 库或 SF 字体文件。
+
+## 1. 字体与排版
+- 使用系统字体栈 `var(--font-sans)`；正文字号 14px，行高 1.5；次要说明 12–13px。
+- 数值、计数、时间戳使用 `font-variant-numeric: tabular-nums`。
+- 表单每个输入项必须有可见 `<label>`，禁止只用 placeholder 充当标签。
+
+## 2. 色彩与对比度（WCAG AA）
+- 浅色语义变量统一定义在 `src/tokens.css`：背景 `#f5f5f7`，卡片 `#ffffff`，主字 `#1d1d1f`，次字 `#6e6e73`（白底 ≥ 4.5:1），强调色 `#0071e3` / 文字 `#0066cc`，危险 `#b42318`，成功 `#1f8a3b`。
+- 严禁写死低对比度浅灰文字（如 `#8b919a`）。
+
+## 3. 间距、圆角与层次
+- 间距只用 4px/8px 网格（`--sp-1` 到 `--sp-7`）。
+- 圆角只用四档 + 胶囊形：`--r-control (8px)`、`--r-field (10px)`、`--r-card (16px)`、`--r-overlay (20px)`、`--r-pill (999px)`。
+- 卡片用 `1px solid var(--line)` + 轻投影 `var(--shadow-card)`，禁止使用重投影（如 `0 16px 40px`）。
+- 毛玻璃（`.toolbar-floating`）只用于吸顶栏和抽屉头部，并带 `@supports` 与 `prefers-reduced-transparency` 降级。
+
+## 4. 交互与无障碍
+- 严禁写 `outline: none` 移除焦点环；统一用 `:focus-visible` 2px 强调色焦点环。
+- 严禁使用 `window.confirm` / `window.prompt`；危险操作使用内联确认条或轻量对话框。
+- 严禁在连接器市场/配置组件中使用行内 `style={{...}}`，样式统一收口到 `src/connectors.css`。
+- 列表与搜索必须覆盖四种界面状态：加载中、空列表、搜索无结果、请求失败。
+- 遵守 `prefers-reduced-motion: reduce`，高频操作（搜索输入、切换筛选、勾选）不加动画。

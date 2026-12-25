@@ -4,9 +4,9 @@
   --card: #ffffff;
   --line: #eceef2;
   --text: #1f2329;
-  --muted: #8b919a;
+  --muted: var(--text-2);
   --me: #1f2329;
-  --shadow: 0 16px 40px rgba(31, 35, 41, 0.12);
+  --shadow: var(--shadow-card);
   font-family: "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
 }
 
@@ -47,12 +47,23 @@ img { display: block; }
   border-radius: 14px;
   padding: 12px 14px;
   margin-bottom: 12px;
-  outline: none;
 }
-.login-card button, .primary {
+.login-card button {
   width: 100%;
   border: 0;
-  background: #1f2329;
+  background: var(--accent);
+  color: #ffffff;
+  border-radius: var(--r-field);
+  padding: 12px 14px;
+  font-weight: 600;
+}
+.primary {
+  width: auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: 0;
+  background: var(--accent);
   color: white;
   border-radius: 14px;
   padding: 12px 16px;
@@ -277,14 +288,12 @@ img { display: block; }
   border: 1px solid #c7d2fe;
   border-radius: 8px;
   padding: 4px 8px;
-  outline: none;
 }
 .bot-rename {
   width: 100%;
   border: 1px solid #c7d2fe;
   border-radius: 8px;
   padding: 2px 6px;
-  outline: none;
   font-weight: 650;
 }
 .bot-rename.header {
@@ -430,7 +439,6 @@ img { display: block; }
   border: 1px solid var(--line);
   border-radius: 12px;
   padding: 8px 10px;
-  outline: none;
   background: white;
 }
 .side-actions input { flex: 1; min-width: 0; }
@@ -530,7 +538,6 @@ img { display: block; }
 .composer input {
   flex: 1;
   border: 0;
-  outline: none;
   padding: 8px;
   background: transparent;
 }
@@ -561,10 +568,15 @@ img { display: block; }
 .cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 16px; }
 .card {
   border: 1px solid var(--line);
-  border-radius: 20px;
-  padding: 18px;
-  background: white;
-  box-shadow: var(--shadow);
+  border-radius: var(--r-card);
+  padding: var(--sp-4);
+  background: var(--surface);
+  box-shadow: var(--shadow-card);
+  transition: box-shadow var(--dur-fast) var(--ease-out), border-color var(--dur-fast) var(--ease-out);
+}
+.card:hover {
+  box-shadow: var(--shadow-card-hover);
+  border-color: var(--line-strong);
 }
 .card h3 { margin: 12px 0 6px; }
 .row-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
