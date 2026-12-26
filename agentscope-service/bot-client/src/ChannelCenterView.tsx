@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { api } from "./api";
 import { getEnterpriseRoles, type EnterpriseUserLike } from "./enterpriseRoles";
 import { DingTalkProgressFields, type DingTalkProgressValue } from "./components/DingTalkProgressFields";
+import { DwsPersonalAvatarPanel } from "./DwsPersonalAvatarPanel";
 import "./channel-center.css";
 
 type GroupRouteRow = { openConversationId: string; agentId: string };
@@ -121,10 +122,10 @@ export function ChannelCenterView({
   onBack,
 }: {
   home: any;
-  initialTab?: "channels" | "targets";
+  initialTab?: "channels" | "targets" | "personal";
   onBack?: () => void;
 }) {
-  const [tab, setTab] = useState<"channels" | "targets">(initialTab);
+  const [tab, setTab] = useState<"channels" | "targets" | "personal">(initialTab);
   const [channels, setChannels] = useState<any[]>([]);
   const [targets, setTargets] = useState<any[]>([]);
   const [loading, setLoading] = useState(false);
@@ -357,7 +358,7 @@ export function ChannelCenterView({
               >
                 {showCreateChannel ? "收起表单" : "＋ 新增企业钉钉通道"}
               </button>
-            ) : (
+            ) : tab === "targets" ? (
               <button
                 type="button"
                 className="cc-btn-primary"
@@ -368,7 +369,7 @@ export function ChannelCenterView({
               >
                 {showTargetForm ? "收起表单" : "＋ 新增钉钉群推送目标"}
               </button>
-            )}
+            ) : null}
           </div>
         </header>
 
@@ -391,9 +392,16 @@ export function ChannelCenterView({
           >
             钉钉群推送目标（{targets.length}）
           </button>
-          <span className="cc-tab-future" title="后续扩展预留">
-            个人钉钉 DWS 分身（预留扩展）
-          </span>
+          <button
+            type="button"
+            role="tab"
+            data-testid="cc-tab-personal"
+            aria-selected={tab === "personal"}
+            className={`cc-tab${tab === "personal" ? " active" : ""}`}
+            onClick={() => setTab("personal")}
+          >
+            个人钉钉 DWS 分身
+          </button>
         </div>
 
         {notice ? (
@@ -402,7 +410,9 @@ export function ChannelCenterView({
           </div>
         ) : null}
 
-        {tab === "channels" ? (
+        {tab === "personal" ? (
+          <DwsPersonalAvatarPanel home={home} />
+        ) : tab === "channels" ? (
           <>
             {(showCreateChannel || editingChannelId) ? (
               <section className="cc-card" aria-label="编辑企业钉钉通道">

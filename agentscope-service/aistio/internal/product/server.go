@@ -26,6 +26,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
+	"github.com/spring-ai-alibaba/aistio/internal/dwsavatar"
 )
 
 // Server is the product control plane module. It owns the `cp` schema and
@@ -85,7 +86,9 @@ type Server struct {
 	oauthHTTPClient             *http.Client // Optional transport override for in-process provider tests.
 	briefingHTTPClient          *http.Client // Optional HTTP client override for DingTalk briefing tests.
 	briefingWebhookURLOverride  string       // Optional endpoint override for DingTalk webhook tests.
-	briefingOpenAPIBaseOverride string       // Optional endpoint override for DingTalk OpenAPI tests.
+	briefingOpenAPIBaseOverride string             // Optional endpoint override for DingTalk OpenAPI tests.
+	dwsAvatarManager            *dwsavatar.Manager // Per-user personal DingTalk DWS avatar process manager.
+	dwsBotReplyFn               DWSBotReplyFunc    // Optional Bot reply generator override for DWS tests.
 	channelWork             *ChannelWorkRuntime
 	cfg                     Config
 	db                      *DB
@@ -262,6 +265,9 @@ func (s *Server) SetAccountDisableGuard(fn func(context.Context, string) error) 
 // Close releases the database pool.
 func (s *Server) Close() {
 	if s != nil {
+		if s.dwsAvatarManager != nil {
+			s.dwsAvatarManager.Close()
+		}
 		s.db.Close()
 	}
 }
