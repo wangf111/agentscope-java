@@ -41,6 +41,13 @@ async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
 }
 
 export const api = {
+  authConfig: () => request<{ allowLocalRegister: boolean; ssoEnabled: boolean }>("/bot-plaza/auth/config"),
+  listEnterpriseUsers: () => request<{ items: any[] }>("/bot-plaza/admin/enterprise-roles"),
+  updateEnterpriseUserRoles: (userId: string, roles: string[]) =>
+    request<{ user_id: string; enterprise_roles: string[]; is_platform_admin?: boolean }>(
+      `/bot-plaza/admin/enterprise-roles/${encodeURIComponent(userId)}`,
+      { method: "PUT", body: JSON.stringify({ roles }) },
+    ),
   login: (username: string, password: string) =>
     request<any>("/bot-plaza/auth/login", {
       method: "POST",

@@ -103,6 +103,16 @@ import {
 } from "./sso.mjs";
 import { randomUUID } from "node:crypto";
 import { PlazaDbClient } from "./plaza-db.mjs";
+import {
+  canManageBots,
+  canReviewPortal,
+  isLocalRegisterAllowed,
+  matchesAdminBootstrap,
+  normalizeEnterpriseRoles,
+  requireEnterpriseRole,
+  toLegacyPlazaRoles,
+  updateStoreEnterpriseRoles,
+} from "./enterprise-rbac.mjs";
 import { handleBotPortalRoute } from "./bot-portal-routes.mjs";
 import { captureExplicitTurnMemories, handleBotMemoryRoute, injectMemoryContextForTurn } from "./bot-memory-routes.mjs";
 import { DispatchQueueWorker } from "./dispatch-queue.mjs";
@@ -125,15 +135,57 @@ const tokens = new Map();
 const usersById = new Map();
 const ssoSession = createSsoSession();
 
-function plazaRoles(javaRoles = []) {
-  const roles = new Set(javaRoles);
-  roles.add("user");
-  if (roles.has("admin")) {
-    roles.add("publisher");
-    roles.add("reviewer");
-    roles.add("owner");
+let cachedAistioAdmin = null;
+async function getAistioAdminToken() {
+  if (cachedAistioAdmin && cachedAistioAdmin.expires > Date.now()) {
+    return cachedAistioAdmin.token;
   }
-  return [...roles];
+  const login = await loginJava(ADMIN_USER, ADMIN_PASSWORD);
+  cachedAistioAdmin = { token: login.token, expires: Date.now() + 5 * 60 * 1000 };
+  return login.token;
+}
+
+async function resolveEnterpriseIdentity(userId, username, javaRoles = []) {
+  const isJavaAdmin = Array.isArray(javaRoles) && javaRoles.includes("admin");
+  if (plazaDb) {
+    try {
+      const data = await plazaDb.getEnterpriseUser(userId);
+      const isPlatformAdmin = Boolean(data?.is_platform_admin || isJavaAdmin);
+      const enterpriseRoles = normalizeEnterpriseRoles(data?.enterprise_roles || ["member"], { isPlatformAdmin });
+      return {
+        enterprise_roles: enterpriseRoles,
+        roles: toLegacyPlazaRoles(enterpriseRoles, javaRoles),
+        is_platform_admin: isPlatformAdmin,
+        employee_no: data?.employee_no || "",
+        display_name: data?.display_name || username,
+        email: data?.email || "",
+        department: data?.department || "",
+        dingtalk_union_id: data?.dingtalk_union_id || "",
+        dingtalk_staff_id: data?.dingtalk_staff_id || "",
+      };
+    } catch {
+      // Fallback gracefully if enterprise endpoint temporarily unavailable
+    }
+  }
+  const prof = store.getEnterpriseProfile(userId);
+  const storedRoles = store.getEnterpriseRoles(userId);
+  const enterpriseRoles = normalizeEnterpriseRoles(storedRoles, { isPlatformAdmin: isJavaAdmin });
+  return {
+    enterprise_roles: enterpriseRoles,
+    roles: toLegacyPlazaRoles(enterpriseRoles, javaRoles),
+    is_platform_admin: isJavaAdmin,
+    employee_no: prof?.employee_no || "",
+    display_name: prof?.display_name || store.state.users[userId]?.display_name || username,
+    email: prof?.email || "",
+    department: prof?.department || "",
+    dingtalk_union_id: prof?.dingtalk_union_id || "",
+    dingtalk_staff_id: prof?.dingtalk_staff_id || "",
+  };
+}
+
+function plazaRoles(javaRoles = []) {
+  const isAdmin = Array.isArray(javaRoles) && javaRoles.includes("admin");
+  return toLegacyPlazaRoles(isAdmin ? ["member", "admin"] : ["member"], javaRoles);
 }
 
 function redirect(res, location) {
@@ -220,12 +272,20 @@ async function currentUser(req) {
     session = { token, userId: me.userId, username: me.username, roles: me.roles || [] };
     tokens.set(token, session);
   }
+  const identity = await resolveEnterpriseIdentity(session.userId, session.username, session.roles);
   const existing = store.state.users[session.userId];
   const user = store.upsertUser({
     id: session.userId,
     username: session.username,
-    display_name: existing?.display_name || session.username,
-    roles: plazaRoles(session.roles),
+    display_name: identity.display_name || existing?.display_name || session.username,
+    roles: identity.roles,
+    enterprise_roles: identity.enterprise_roles,
+    is_platform_admin: identity.is_platform_admin,
+    employee_no: identity.employee_no,
+    email: identity.email,
+    department: identity.department,
+    dingtalk_union_id: identity.dingtalk_union_id,
+    dingtalk_staff_id: identity.dingtalk_staff_id,
   });
   const hydrated = { ...user, token };
   usersById.set(hydrated.id, hydrated);
@@ -496,6 +556,31 @@ async function proxyJava(req, res, user, pathname, search = "") {
   res.end(text);
 }
 
+async function persistEnterpriseSsoProfile(userId, profile) {
+  const bootstrapAdmin = matchesAdminBootstrap(profile);
+  const payload = {
+    user_id: userId,
+    provider: "bgi_iam",
+    external_sub: profile.externalSub || profile.username || "",
+    employee_no: profile.employeeNo || profile.username || "",
+    display_name: profile.displayName || profile.username || "",
+    email: profile.email || "",
+    department: profile.department || "",
+    dingtalk_union_id: profile.dingtalkUnionId || "",
+    dingtalk_staff_id: profile.dingtalkStaffId || "",
+    bootstrap_admin: bootstrapAdmin,
+  };
+  if (plazaDb) {
+    await plazaDb.upsertEnterpriseProfile(payload);
+    return;
+  }
+  store.upsertEnterpriseProfile(payload);
+  if (bootstrapAdmin) {
+    const cur = store.getEnterpriseRoles(userId);
+    store.setEnterpriseRoles(userId, normalizeEnterpriseRoles([...cur, "admin"]));
+  }
+}
+
 async function loginSsoUser(profile) {
   const username = String(profile.username || "").trim();
   if (!username) {
@@ -503,25 +588,49 @@ async function loginSsoUser(profile) {
     error.status = 401;
     throw error;
   }
-  const stored = store.ssoPassword(username);
-  if (stored) {
-    try {
-      return await loginJava(username, stored);
-    } catch {
-      // Password may have been reset; recreate the local mapping below.
-    }
-  }
   const admin = await loginJava(ADMIN_USER, ADMIN_PASSWORD);
   const users = await adminListUsers(admin.token);
   const existing = (Array.isArray(users) ? users : users.items || []).find((item) => item.username === username);
+  const existingUserId = existing?.userId || existing?.id || "";
+
+  let stored = "";
+  if (plazaDb && existingUserId) {
+    try {
+      const cred = await plazaDb.getEnterpriseSsoCredential(existingUserId);
+      stored = cred?.secret || "";
+    } catch {
+      stored = "";
+    }
+  }
+  if (!stored) {
+    stored = store.ssoPassword(username);
+  }
+  if (stored) {
+    try {
+      const login = await loginJava(username, stored);
+      if (plazaDb) {
+        await plazaDb.putEnterpriseSsoCredential(login.userId, stored).catch(() => {});
+      }
+      await persistEnterpriseSsoProfile(login.userId, profile);
+      return login;
+    } catch {
+      // Password may have been rotated; recreate the local mapping below.
+    }
+  }
   const password = stored || `Sso-${randomUUID()}`;
   if (!existing) {
     await adminCreateUser(admin.token, username, password);
   } else {
-    await adminResetPassword(admin.token, existing.userId, password);
+    await adminResetPassword(admin.token, existingUserId, password);
   }
-  store.setSsoPassword(username, password);
-  return loginJava(username, password);
+  const login = await loginJava(username, password);
+  if (plazaDb) {
+    await plazaDb.putEnterpriseSsoCredential(login.userId, password);
+  } else {
+    store.setSsoPassword(username, password);
+  }
+  await persistEnterpriseSsoProfile(login.userId, profile);
+  return login;
 }
 
 async function handle(req, res) {
@@ -545,6 +654,15 @@ async function handle(req, res) {
     return;
   }
 
+  if (method === "GET" && pathname === "/bot-plaza/auth/config") {
+    const config = loadUmsConfig();
+    json(res, 200, {
+      allowLocalRegister: isLocalRegisterAllowed(),
+      ssoEnabled: Boolean(config.clientId && config.clientSecret),
+    });
+    return;
+  }
+
   if (method === "POST" && pathname === "/bot-plaza/auth/login") {
     const body = await readJson(req);
     try {
@@ -555,11 +673,17 @@ async function handle(req, res) {
         username: login.username,
         roles: login.roles || [],
       });
+      const identity = await resolveEnterpriseIdentity(login.userId, login.username, login.roles || []);
       const user = store.upsertUser({
         id: login.userId,
         username: login.username,
-        display_name: login.username,
-        roles: plazaRoles(login.roles || []),
+        display_name: identity.display_name || login.username,
+        roles: identity.roles,
+        enterprise_roles: identity.enterprise_roles,
+        is_platform_admin: identity.is_platform_admin,
+        employee_no: identity.employee_no,
+        email: identity.email,
+        department: identity.department,
       });
       json(res, 200, { ...user, token: login.token });
     } catch (error) {
@@ -626,17 +750,27 @@ async function handle(req, res) {
       username: payload.username,
       roles: payload.roles || [],
     });
+    const identity = await resolveEnterpriseIdentity(payload.userId, payload.username, payload.roles || []);
     const user = store.upsertUser({
       id: payload.userId,
       username: payload.username,
-      display_name: payload.displayName || payload.username,
-      roles: plazaRoles(payload.roles || []),
+      display_name: identity.display_name || payload.displayName || payload.username,
+      roles: identity.roles,
+      enterprise_roles: identity.enterprise_roles,
+      is_platform_admin: identity.is_platform_admin,
+      employee_no: identity.employee_no,
+      email: identity.email,
+      department: identity.department,
     });
     json(res, 200, { ...user, token: payload.token });
     return;
   }
 
   if (method === "POST" && pathname === "/bot-plaza/auth/register") {
+    if (!isLocalRegisterAllowed()) {
+      fail(res, 403, "管理员已关闭自助注册，请使用公司统一登录");
+      return;
+    }
     const body = await readJson(req);
     try {
       const admin = await loginJava(ADMIN_USER, ADMIN_PASSWORD);
@@ -666,6 +800,58 @@ async function handle(req, res) {
   if (method === "GET" && pathname === "/bot-plaza/me") {
     const fresh = await ensurePrimary(user);
     json(res, 200, { ...fresh, token: user.token });
+    return;
+  }
+
+  if (method === "GET" && (pathname === "/bot-plaza/admin/enterprise-roles" || pathname === "/bot-plaza/admin/users")) {
+    requireEnterpriseRole(user, "admin");
+    if (plazaDb) {
+      const data = await plazaDb.listEnterpriseUsers();
+      json(res, 200, { items: Array.isArray(data?.items) ? data.items : [] });
+      return;
+    }
+    const items = Object.values(store.state.users || {}).map((u) => {
+      const prof = store.getEnterpriseProfile(u.id);
+      const isPlatformAdmin = Boolean(u.is_platform_admin || (Array.isArray(u.roles) && u.roles.includes("admin")));
+      return {
+        user_id: u.id,
+        username: u.username,
+        display_name: prof?.display_name || u.display_name || u.username,
+        employee_no: prof?.employee_no || u.employee_no || "",
+        email: prof?.email || u.email || "",
+        department: prof?.department || u.department || "",
+        enterprise_roles: normalizeEnterpriseRoles(store.getEnterpriseRoles(u.id), { isPlatformAdmin }),
+        is_platform_admin: isPlatformAdmin,
+      };
+    });
+    json(res, 200, { items });
+    return;
+  }
+
+  const entRoleMatch =
+    pathname.match(/^\/bot-plaza\/admin\/enterprise-roles\/([^/]+)$/) ||
+    pathname.match(/^\/bot-plaza\/admin\/users\/([^/]+)\/roles$/);
+  if (entRoleMatch && method === "PUT") {
+    requireEnterpriseRole(user, "admin");
+    const targetUserId = decodeURIComponent(entRoleMatch[1]);
+    const body = await readJson(req);
+    const roles = Array.isArray(body.roles) ? body.roles : [];
+    try {
+      if (plazaDb) {
+        const updated = await plazaDb.putEnterpriseUserRoles(targetUserId, roles, user.id);
+        json(res, 200, updated);
+        return;
+      }
+      const platformAdminIds = new Set(
+        Object.values(store.state.users || {})
+          .filter((u) => u.is_platform_admin)
+          .map((u) => u.id),
+      );
+      const updated = updateStoreEnterpriseRoles(store, targetUserId, roles, user.id, platformAdminIds);
+      json(res, 200, updated);
+    } catch (error) {
+      fail(res, error.status || 400, error.message || "更新角色失败");
+    }
     return;
   }
 
@@ -804,7 +990,7 @@ async function handle(req, res) {
   }
 
   if (method === "POST" && pathname === "/bot-plaza/listings") {
-    requireRole(user, "publisher", "admin", "owner");
+    requireEnterpriseRole(user, "bot_admin", "admin");
     const body = await readJson(req);
     const existing = store.state.listings.find(
       (item) => item.owner_id === user.id && item.agent_id === body.agent_id && ["pending", "published"].includes(item.status),
@@ -838,14 +1024,14 @@ async function handle(req, res) {
   }
 
   if (method === "GET" && pathname === "/bot-plaza/reviews") {
-    requireRole(user, "reviewer", "admin", "owner");
+    requireEnterpriseRole(user, "reviewer", "admin");
     json(res, 200, { items: store.state.listings.filter((item) => item.status === "pending") });
     return;
   }
 
   const reviewMatch = pathname.match(/^\/bot-plaza\/listings\/([^/]+)\/review$/);
   if (reviewMatch && method === "POST") {
-    requireRole(user, "reviewer", "admin", "owner");
+    requireEnterpriseRole(user, "reviewer", "admin");
     const body = await readJson(req);
     const listing = store.state.listings.find((item) => item.id === reviewMatch[1]);
     if (!listing) return fail(res, 404, "上架申请不存在");
@@ -916,6 +1102,7 @@ async function handle(req, res) {
   }
 
   if (method === "POST" && pathname === "/bot-plaza/bots") {
+    requireEnterpriseRole(user, "bot_admin", "admin");
     const body = await readJson(req);
     const template = store.state.templates.find((item) => item.id === body.template_id);
     if (!template) return fail(res, 404, "模板不存在");
@@ -983,6 +1170,9 @@ async function handle(req, res) {
     }
     if (method === "PATCH" && !rest) {
       const body = await readJson(req);
+      if (body.name != null || body.summary != null || body.avatar_url != null) {
+        requireEnterpriseRole(user, "bot_admin", "admin");
+      }
       let name = await agentName(user, agentId);
       if (body.name != null) {
         name = String(body.name).trim();
@@ -1013,6 +1203,7 @@ async function handle(req, res) {
       return;
     }
     if (method === "DELETE" && !rest) {
+      requireEnterpriseRole(user, "bot_admin", "admin");
       if (user.primary_bot_id === agentId) return fail(res, 400, "主 Bot 不能删除");
       await archiveAgent(user.token, agentId);
       store.purgeBot(user.id, agentId);
@@ -1790,25 +1981,33 @@ async function handle(req, res) {
   if (connectorTplMatch) {
     const templateId = connectorTplMatch[1] ? decodeURIComponent(connectorTplMatch[1]) : "";
     if (method === "GET" && !templateId) {
-      const includeUnpublished = url.searchParams.get("includeUnpublished") === "true";
-      const items = await listConnectorTemplates(user.token, { includeUnpublished });
+      const wantUnpublished = url.searchParams.get("includeUnpublished") === "true";
+      const includeUnpublished = wantUnpublished && (canManageBots(user) || canReviewPortal(user));
+      const upstreamToken = includeUnpublished && !user.is_platform_admin ? await getAistioAdminToken() : user.token;
+      const items = await listConnectorTemplates(upstreamToken, { includeUnpublished });
       json(res, 200, { items });
       return;
     }
     if (method === "POST" && !templateId) {
+      requireEnterpriseRole(user, "bot_admin", "admin");
       const body = await readJson(req);
-      const created = await createConnectorTemplate(user.token, body);
+      const upstreamToken = user.is_platform_admin ? user.token : await getAistioAdminToken();
+      const created = await createConnectorTemplate(upstreamToken, body);
       json(res, 201, created);
       return;
     }
     if (method === "PUT" && templateId) {
+      requireEnterpriseRole(user, "bot_admin", "admin");
       const body = await readJson(req);
-      const updated = await updateConnectorTemplate(user.token, templateId, body);
+      const upstreamToken = user.is_platform_admin ? user.token : await getAistioAdminToken();
+      const updated = await updateConnectorTemplate(upstreamToken, templateId, body);
       json(res, 200, updated);
       return;
     }
     if (method === "DELETE" && templateId) {
-      const deleted = await deleteConnectorTemplate(user.token, templateId);
+      requireEnterpriseRole(user, "bot_admin", "admin");
+      const upstreamToken = user.is_platform_admin ? user.token : await getAistioAdminToken();
+      const deleted = await deleteConnectorTemplate(upstreamToken, templateId);
       json(res, 200, deleted);
       return;
     }
@@ -1817,15 +2016,17 @@ async function handle(req, res) {
 
   const connectorSubActionMatch = pathname.match(/^\/bot-plaza\/connectors\/submissions\/([^/]+)\/(approve|reject)$/);
   if (connectorSubActionMatch && method === "POST") {
+    requireEnterpriseRole(user, "reviewer", "admin");
     const submissionId = decodeURIComponent(connectorSubActionMatch[1]);
     const action = connectorSubActionMatch[2];
     const body = await readJson(req);
+    const upstreamToken = user.is_platform_admin ? user.token : await getAistioAdminToken();
     if (action === "approve") {
-      const result = await approveConnectorSubmission(user.token, submissionId, body || {});
+      const result = await approveConnectorSubmission(upstreamToken, submissionId, body || {});
       json(res, 200, result);
       return;
     }
-    const result = await rejectConnectorSubmission(user.token, submissionId, body || {});
+    const result = await rejectConnectorSubmission(upstreamToken, submissionId, body || {});
     json(res, 200, result);
     return;
   }
@@ -1840,20 +2041,25 @@ async function handle(req, res) {
   if (connectorSubMatch) {
     const submissionId = connectorSubMatch[1] ? decodeURIComponent(connectorSubMatch[1]) : "";
     if (method === "GET" && !submissionId) {
+      requireEnterpriseRole(user, "reviewer", "admin");
       const status = url.searchParams.get("status") || "pending";
-      const data = await listConnectorSubmissions(user.token, status);
+      const upstreamToken = user.is_platform_admin ? user.token : await getAistioAdminToken();
+      const data = await listConnectorSubmissions(upstreamToken, status);
       json(res, 200, data);
       return;
     }
     if (method === "POST" && !submissionId) {
+      requireEnterpriseRole(user, "bot_admin", "admin");
       const body = await readJson(req);
       const created = await createConnectorSubmission(user.token, body);
       json(res, 201, created);
       return;
     }
     if (method === "PUT" && submissionId) {
+      requireEnterpriseRole(user, "reviewer", "admin");
       const body = await readJson(req);
-      const updated = await updateConnectorSubmission(user.token, submissionId, body);
+      const upstreamToken = user.is_platform_admin ? user.token : await getAistioAdminToken();
+      const updated = await updateConnectorSubmission(upstreamToken, submissionId, body);
       json(res, 200, updated);
       return;
     }
@@ -1903,6 +2109,7 @@ async function handle(req, res) {
       return;
     }
     if (method === "PUT" && !serverName) {
+      requireEnterpriseRole(user, "bot_admin", "admin");
       const body = await readJson(req);
       const servers = mergeMcpServers(definition.mcpServers || [], body.mcp_servers || body.mcpServers || []);
       const tools = mergeToolsWithMcp(definition.tools || [], servers);
@@ -1955,6 +2162,7 @@ async function handle(req, res) {
       return;
     }
     if (method === "POST" && !channelId) {
+      requireEnterpriseRole(user, "bot_admin", "admin");
       const body = await readJson(req);
       const type = body.type || "dingtalk";
       if (type !== "dingtalk") return fail(res, 400, "本阶段仅支持钉钉渠道");
@@ -1984,11 +2192,13 @@ async function handle(req, res) {
       return;
     }
     if (method === "DELETE" && channelId) {
+      requireEnterpriseRole(user, "bot_admin", "admin");
       await deleteChannel(user.token, channelId);
       json(res, 200, { ok: true });
       return;
     }
     if (method === "PATCH" && channelId) {
+      requireEnterpriseRole(user, "bot_admin", "admin");
       const body = await readJson(req);
       const all = await listChannels(user.token);
       const current = (Array.isArray(all) ? all : []).find((item) => item.channelId === channelId);

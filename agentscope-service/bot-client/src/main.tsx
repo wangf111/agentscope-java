@@ -7,6 +7,7 @@ import "./bot-portal.css";
 import "./bot-memory.css";
 import "./desktop-settings.css";
 import "./floating-question-popover.css";
+import "./enterprise-roles.css";
 import App from "./App";
 
 createRoot(document.getElementById("root")!).render(

@@ -11,6 +11,8 @@ import {
 import { DingTalkProgressFields, type DingTalkProgressValue, normalizeProgressValue, progressModeLabel } from "./components/DingTalkProgressFields";
 import { ConnectorMarketplaceView } from "./ConnectorMarketplaceView";
 import { BotPlazaPortalView } from "./BotPlazaPortalView";
+import { EnterpriseRolesView } from "./EnterpriseRolesView";
+import { canManageBots, canManageRoles, canReviewPortal } from "./enterpriseRoles";
 import { DesktopSettingsModal, getDesktopBridge } from "./DesktopSettingsModal";
 import { BotConnectorsSection } from "./BotConnectorsSection";
 import { useEffect, useRef, useState, type FormEvent } from "react";
@@ -227,6 +229,10 @@ export default function App() {
           setView({ kind: "connectors" });
           setNavOpen(false);
         }}
+        onAdminRoles={() => {
+          setView({ kind: "admin-roles" });
+          setNavOpen(false);
+        }}
         onOpen={(next) => {
           setView(next);
           setNavOpen(false);
@@ -257,9 +263,26 @@ export default function App() {
         ) : null}
         {view.kind === "connectors" ? (
           <ConnectorMarketplaceView
-            isAdmin={Boolean(home?.user?.roles?.includes("admin"))}
+            isAdmin={canReviewPortal(home?.user)}
+            canManageTemplates={canManageBots(home?.user)}
+            canReview={canReviewPortal(home?.user)}
             onBack={() => setView({ kind: "plaza" })}
           />
+        ) : null}
+        {view.kind === "admin-roles" ? (
+          canManageRoles(home?.user) ? (
+            <EnterpriseRolesView
+              currentUserId={home?.user?.id || ""}
+              onBack={() => setView({ kind: "plaza" })}
+              onRolesUpdated={() => refresh()}
+            />
+          ) : (
+            <div className="er-page">
+              <div className="er-banner er-banner--error" role="alert">
+                <span>仅超级管理员可访问成员与角色管理。</span>
+              </div>
+            </div>
+          )
         ) : null}
         {view.kind === "bot" ? (
           <BotChat
@@ -376,7 +399,19 @@ function Login({ onDone, initialError = "", onDesktopSettings }: { onDone: () =>
   const [password, setPassword] = useState("admin");
   const [displayName, setDisplayName] = useState("");
   const [registering, setRegistering] = useState(false);
+  const [allowLocalRegister, setAllowLocalRegister] = useState(true);
   const [error, setError] = useState(initialError);
+
+  useEffect(() => {
+    let active = true;
+    api.authConfig().then((cfg) => {
+      if (!active) return;
+      const allowed = cfg?.allowLocalRegister !== false;
+      setAllowLocalRegister(allowed);
+      if (!allowed) setRegistering(false);
+    }).catch(() => {});
+    return () => { active = false; };
+  }, []);
 
   async function submit(event: FormEvent) {
     event.preventDefault();
@@ -419,17 +454,18 @@ function Login({ onDone, initialError = "", onDesktopSettings }: { onDone: () =>
             </button>
           </div>
         ) : null}
-        <button
-          type="button"
-          className="ghost"
-          style={{ width: "100%", marginTop: 12 }}
-          onClick={() => {
-            setRegistering((value) => !value);
-            setError("");
-          }}
-        >
-          {registering ? "已有账号，去登录" : "没有账号，去注册"}
-        </button>
+        {allowLocalRegister ? (
+          <button
+            type="button"
+            className="ghost login-toggle-btn"
+            onClick={() => {
+              setRegistering((value) => !value);
+              setError("");
+            }}
+          >
+            {registering ? "已有账号，去登录" : "没有账号，去注册"}
+          </button>
+        ) : null}
         {onDesktopSettings ? (
           <button
             type="button"

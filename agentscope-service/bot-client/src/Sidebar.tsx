@@ -3,10 +3,17 @@ import { api } from "./api";
 import { groupAvatarLayout, groupFaces } from "./groupAvatar";
 import { placeContextMenu } from "./menuPosition";
 import { listedSidebarBots } from "./sidebarList";
+import {
+  canManageBots,
+  canManageRoles,
+  primaryEnterpriseRole,
+  primaryRoleLabel,
+} from "./enterpriseRoles";
 
 export type View =
   | { kind: "plaza" }
   | { kind: "connectors" }
+  | { kind: "admin-roles" }
   | { kind: "bot"; agentId: string }
   | { kind: "group"; groupId: string }
   | { kind: "thread"; threadId: string };
@@ -98,6 +105,7 @@ export function Sidebar({
   view,
   onPlaza,
   onConnectors,
+  onAdminRoles,
   onOpen,
   onRefresh,
   onLogout,
@@ -107,12 +115,17 @@ export function Sidebar({
   view: View;
   onPlaza: () => void;
   onConnectors: () => void;
+  onAdminRoles?: () => void;
   onOpen: (view: View) => void;
   onRefresh: () => Promise<void>;
   onLogout: () => void;
   onDesktopSettings?: () => void;
 }) {
   const primary = home?.bots?.find((bot: any) => bot.agent_id === home.primary_bot_id);
+  const allowManageBots = canManageBots(home?.user);
+  const allowManageRoles = canManageRoles(home?.user);
+  const userPrimaryRole = primaryEnterpriseRole(home?.user);
+  const userPrimaryRoleLabel = primaryRoleLabel(home?.user);
   const [query, setQuery] = useState("");
   const [searching, setSearching] = useState(false);
   const [createOpen, setCreateOpen] = useState(false);
@@ -495,13 +508,13 @@ export function Sidebar({
               setGroupOpen(true);
             },
           },
-          { label: "创建新 Bot", onClick: openCreate },
+          ...(allowManageBots ? [{ label: "创建新 Bot", onClick: openCreate }] : []),
         ])
       }
     >
       <div className="side-top">
         <button className="icon-btn" onClick={() => setSearching(true)} title="搜索">⌕</button>
-        <button className="icon-btn" onClick={openCreate} title="创建新 Bot">＋</button>
+        {allowManageBots ? <button className="icon-btn" onClick={openCreate} title="创建新 Bot">＋</button> : null}
       </div>
       {createOpen ? (
         <div className="sheet-mask" onClick={() => setCreateOpen(false)}>
@@ -821,6 +834,9 @@ export function Sidebar({
           <div className="user-menu">
             <button className="sheet-item" onClick={() => { setUserMenu(false); onPlaza(); }}>Bot 广场</button>
             <button className="sheet-item" onClick={() => { setUserMenu(false); onConnectors(); }}>连接器市场</button>
+            {allowManageRoles && onAdminRoles ? (
+              <button className="sheet-item" onClick={() => { setUserMenu(false); onAdminRoles(); }}>成员与角色管理</button>
+            ) : null}
             <button
               className="sheet-item"
               onClick={async () => {
@@ -839,7 +855,15 @@ export function Sidebar({
         ) : null}
         <button className="user-chip user-btn" onClick={() => setUserMenu((value) => !value)}>
           <Avatar name={home?.user?.display_name || "我"} />
-          <span>{home?.user?.display_name}</span>
+          <span className="user-card-meta">
+            <span className="user-card-name-row">
+              <span className="user-card-name">{home?.user?.display_name || home?.user?.username || "我"}</span>
+              <span className={`role-badge role-badge--${userPrimaryRole}`}>{userPrimaryRoleLabel}</span>
+            </span>
+            {home?.user?.employee_no ? (
+              <span className="user-card-empno">工号 {home.user.employee_no}</span>
+            ) : null}
+          </span>
         </button>
       </div>
       {menu ? (

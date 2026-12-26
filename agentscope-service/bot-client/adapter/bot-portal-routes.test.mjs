@@ -126,7 +126,7 @@ async function call(method, pathname, { body, user } = {}) {
     url: new URL(`http://adapter.local${pathname}`),
     pathname,
     method,
-    user: user || { id: "alice", username: "alice", display_name: "alice", roles: ["member"], token: "tok-alice" },
+    user: user || { id: "alice", username: "alice", display_name: "alice", roles: ["user", "publisher"], enterprise_roles: ["member", "bot_admin"], token: "tok-alice" },
     plazaDb,
     json: (r, status, obj) => {
       r.writeHead(status, { "Content-Type": "application/json" });
@@ -229,4 +229,20 @@ test("local import of exported package returns connector credential guide fields
   const conn = res.json().missing_credentials.find((m) => m.kind === "connector");
   assert.ok(conn);
   assert.deepEqual(conn.required_fields, ["apiKey"]);
+});
+
+test("RBAC rejects plain member with 403 on submit, direct publish, and review", async () => {
+  const plainMember = { id: "carol", username: "carol", display_name: "carol", roles: ["user"], enterprise_roles: ["member"], token: "tok-carol" };
+  await assert.rejects(
+    () => call("POST", "/bot-plaza/portal/submissions", { user: plainMember, body: { agent_id: "bot-alice-secret" } }),
+    (err) => err.status === 403,
+  );
+  await assert.rejects(
+    () => call("POST", "/bot-plaza/portal/listings/direct", { user: plainMember, body: { agent_id: "bot-alice-secret" } }),
+    (err) => err.status === 403,
+  );
+  await assert.rejects(
+    () => call("POST", "/bot-plaza/portal/submissions/sub-1/review", { user: plainMember, body: { decision: "approve" } }),
+    (err) => err.status === 403,
+  );
 });
