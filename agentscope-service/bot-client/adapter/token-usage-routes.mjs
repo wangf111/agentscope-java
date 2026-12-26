@@ -150,6 +150,11 @@ export async function handleTokenUsageRoute({
       fail(res, 403, "仅 Bot 管理员或超级管理员可查看负责 Bot 消耗视角");
       return true;
     }
+    // 未知 scope（如 scope=all）不得被静默降级为本人视角返回 200，统一按越权拒绝。
+    if (!["member", "reviewer", "bot_admin", "admin"].includes(requestedScope)) {
+      fail(res, 403, "不支持的 scope 参数或无权查看该 Token 消耗视角");
+      return true;
+    }
   }
 
   const filterUserId = String(url.searchParams.get("filterUserId") || "").trim();
@@ -170,7 +175,9 @@ export async function handleTokenUsageRoute({
     return true;
   }
 
-  if (plazaDb?.enabled && typeof plazaDb.getTokenUsageSummary === "function") {
+  // server.mjs 在 PG 模式（PLAZA_USE_PG=1 / BUILDER_INTERNAL_TOKEN）下传入 PlazaDbClient 实例，否则为 null。
+  // PlazaDbClient 没有 enabled 属性，因此与其他路由一致，仅以实例是否存在判断是否转发 aistio。
+  if (plazaDb && typeof plazaDb.getTokenUsageSummary === "function") {
     try {
       const data = await plazaDb.getTokenUsageSummary({
         range: parsedRange.range,
@@ -183,7 +190,9 @@ export async function handleTokenUsageRoute({
       });
       json(res, 200, data);
     } catch (err) {
-      const status = Number(err?.status) || 500;
+      // PlazaDbClient.request 在非 2xx 时抛出带 err.status 的 Error；兼容 statusCode。
+      const upstream = Number(err?.status ?? err?.statusCode);
+      const status = Number.isInteger(upstream) && upstream >= 400 && upstream <= 599 ? upstream : 500;
       fail(res, status, err?.message || "获取 Token 消耗统计失败");
     }
     return true;
