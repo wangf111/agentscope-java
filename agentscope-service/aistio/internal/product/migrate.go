@@ -300,6 +300,63 @@ ALTER TABLE sessions ADD COLUMN IF NOT EXISTS runtime_dispatch_generation BIGINT
 ALTER TABLE sessions ADD COLUMN IF NOT EXISTS runtime_turn_id TEXT;
 `
 
+const modelConfigMigrationSQL = `
+CREATE SCHEMA IF NOT EXISTS cp;
+
+CREATE TABLE IF NOT EXISTS cp.platform_models (
+    id                 TEXT PRIMARY KEY,
+    display_name       TEXT NOT NULL,
+    protocol           TEXT NOT NULL,
+    model_id           TEXT NOT NULL,
+    base_url           TEXT NOT NULL DEFAULT '',
+    api_key_ciphertext TEXT NOT NULL DEFAULT '',
+    api_key_mask       TEXT NOT NULL DEFAULT '',
+    enabled            BOOLEAN NOT NULL DEFAULT TRUE,
+    is_default         BOOLEAN NOT NULL DEFAULT FALSE,
+    max_tokens_limit   INTEGER NOT NULL DEFAULT 8192,
+    created_by         TEXT NOT NULL DEFAULT '',
+    updated_by         TEXT NOT NULL DEFAULT '',
+    created_at         TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    updated_at         TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS cp.user_custom_models (
+    id                 TEXT PRIMARY KEY,
+    user_id            TEXT NOT NULL,
+    display_name       TEXT NOT NULL,
+    protocol           TEXT NOT NULL,
+    model_id           TEXT NOT NULL,
+    base_url           TEXT NOT NULL DEFAULT '',
+    api_key_ciphertext TEXT NOT NULL DEFAULT '',
+    api_key_mask       TEXT NOT NULL DEFAULT '',
+    enabled            BOOLEAN NOT NULL DEFAULT TRUE,
+    created_at         TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    updated_at         TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+CREATE INDEX IF NOT EXISTS idx_user_custom_models_user_id ON cp.user_custom_models (user_id);
+
+CREATE TABLE IF NOT EXISTS cp.bot_model_configs (
+    agent_id     TEXT PRIMARY KEY,
+    model_source TEXT NOT NULL DEFAULT '',
+    model_ref_id TEXT NOT NULL DEFAULT '',
+    params_json  TEXT NOT NULL DEFAULT '{}',
+    locked       BOOLEAN NOT NULL DEFAULT FALSE,
+    updated_by   TEXT NOT NULL DEFAULT '',
+    updated_at   TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS cp.conversation_model_prefs (
+    user_id      TEXT NOT NULL,
+    session_id   TEXT NOT NULL,
+    agent_id     TEXT NOT NULL DEFAULT '',
+    model_source TEXT NOT NULL DEFAULT '',
+    model_ref_id TEXT NOT NULL DEFAULT '',
+    params_json  TEXT NOT NULL DEFAULT '{}',
+    updated_at   TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    PRIMARY KEY (user_id, session_id)
+);
+`
+
 func migrate(ctx context.Context, db *DB) error {
 	log.Printf("running cp schema migration")
 	if _, err := db.Pool.Exec(ctx, migrationSQL+channelWorkMigrationSQL+oauthMigrationSQL+workspacePublicationMigration); err != nil {
@@ -322,6 +379,9 @@ func migrate(ctx context.Context, db *DB) error {
 	}
 	if _, err := db.Pool.Exec(ctx, enterpriseAuthMigrationSQL); err != nil {
 		return fmt.Errorf("migrate enterprise auth: %w", err)
+	}
+	if _, err := db.Pool.Exec(ctx, modelConfigMigrationSQL); err != nil {
+		return fmt.Errorf("migrate model config: %w", err)
 	}
 	if err := seedBuiltinConnectorTemplates(ctx, db); err != nil {
 		return fmt.Errorf("seed connector templates: %w", err)

@@ -115,6 +115,7 @@ import {
 } from "./enterprise-rbac.mjs";
 import { handleBotPortalRoute } from "./bot-portal-routes.mjs";
 import { handleTokenUsageRoute } from "./token-usage-routes.mjs";
+import { handleModelConfigRoute } from "./model-config-routes.mjs";
 import { captureExplicitTurnMemories, handleBotMemoryRoute, injectMemoryContextForTurn } from "./bot-memory-routes.mjs";
 import { DispatchQueueWorker } from "./dispatch-queue.mjs";
 import { BotCommOrchestrator } from "./bot-comm.mjs";
@@ -974,6 +975,9 @@ async function handle(req, res) {
     return;
   }
   if (await handleTokenUsageRoute({ req, res, url, pathname, method, user, plazaDb, json, fail })) {
+    return;
+  }
+  if (await handleModelConfigRoute({ req, res, url, pathname, method, user, plazaDb, json, fail, readJson })) {
     return;
   }
 

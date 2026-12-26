@@ -207,6 +207,7 @@ func (s *Server) registerPlaza(r gin.IRouter) {
 		s.registerPlazaMemory(p)
 		s.registerEnterpriseAuth(p)
 		s.registerTokenUsage(p)
+		s.registerModelConfigRoutes(p)
 	}
 }
 

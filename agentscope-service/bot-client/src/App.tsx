@@ -13,6 +13,8 @@ import { ConnectorMarketplaceView } from "./ConnectorMarketplaceView";
 import { BotPlazaPortalView } from "./BotPlazaPortalView";
 import { EnterpriseRolesView } from "./EnterpriseRolesView";
 import { TokenUsageView } from "./TokenUsageView";
+import { ModelConfigView } from "./ModelConfigView";
+import { ChatModelSwitcher } from "./ChatModelSwitcher";
 import { canManageBots, canManageRoles, canReviewPortal } from "./enterpriseRoles";
 import { DesktopSettingsModal, getDesktopBridge } from "./DesktopSettingsModal";
 import { BotConnectorsSection } from "./BotConnectorsSection";
@@ -238,6 +240,10 @@ export default function App() {
           setView({ kind: "usage" });
           setNavOpen(false);
         }}
+        onModelConfig={() => {
+          setView({ kind: "model-config" });
+          setNavOpen(false);
+        }}
         onOpen={(next) => {
           setView(next);
           setNavOpen(false);
@@ -291,6 +297,13 @@ export default function App() {
         ) : null}
         {view.kind === "usage" ? (
           <TokenUsageView onBack={() => setView({ kind: "plaza" })} />
+        ) : null}
+        {view.kind === "model-config" ? (
+          <ModelConfigView
+            user={home?.user}
+            bots={home?.bots || []}
+            onBack={() => setView({ kind: "plaza" })}
+          />
         ) : null}
         {view.kind === "bot" ? (
           <BotChat
@@ -1102,6 +1115,7 @@ function BotChat({
           onChange={(e) => setText(e.target.value)}
           onKeyDown={(e) => e.key === "Enter" && (running ? stop() : send())}
         />
+        <ChatModelSwitcher agentId={agentId} sessionId={detail?.session_id || ""} />
         {uploads.length ? (
           <div className="upload-chips">
             {uploads.map((item) => (

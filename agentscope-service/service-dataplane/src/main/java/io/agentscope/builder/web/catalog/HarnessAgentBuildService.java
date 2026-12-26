@@ -31,6 +31,7 @@ import io.agentscope.builder.web.managed.MemoryStoreFilesystem;
 import io.agentscope.builder.web.managed.SessionAgentBuildSpec;
 import io.agentscope.builder.web.managed.SessionResourceMountService;
 import io.agentscope.builder.web.managed.VaultCredentialResolver;
+import io.agentscope.builder.web.modelcfg.TurnModelOverrideMiddleware;
 import io.agentscope.builder.web.toolbus.AskUserQuestionTool;
 import io.agentscope.builder.web.toolbus.ToolConfirmationMiddleware;
 import io.agentscope.builder.web.toolbus.ToolEventBus;
@@ -489,6 +490,7 @@ public class HarnessAgentBuildService {
 
         b.middleware(new ToolNotificationMiddleware(toolEventBus));
         b.middleware(toolConfirmationMiddleware);
+        b.middleware(new TurnModelOverrideMiddleware());
 
         applyManagedSessionBuildOptions(
                 b,
