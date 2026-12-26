@@ -1,4 +1,4 @@
-/* Token Quota Budget & Admin Audit Logs (0 inline style, 0 horizontal overflow) */
+/* Token Quota Budget & Admin Audit Logs — Apple Design (macOS Sequoia HIG) */
 
 .qa-page {
   display: flex;
@@ -9,8 +9,8 @@
   width: 100%;
   overflow-y: auto;
   overflow-x: hidden;
-  padding: 24px 28px 36px;
-  background: var(--bg, #f9fafb);
+  padding: 28px 32px 40px;
+  background: var(--bg);
   box-sizing: border-box;
   gap: 18px;
 }
@@ -40,16 +40,16 @@
 
 .qa-title {
   margin: 0;
-  font-size: 20px;
+  font-size: 22px;
   font-weight: 700;
-  color: var(--ink, #111827);
-  letter-spacing: -0.01em;
+  color: var(--text);
+  letter-spacing: -0.02em;
 }
 
 .qa-subtitle {
   margin: 0;
   font-size: 13px;
-  color: var(--muted, #6b7280);
+  color: var(--text-2);
   line-height: 1.5;
 }
 
@@ -64,151 +64,161 @@
   display: inline-flex;
   align-items: center;
   padding: 3px 10px;
-  border-radius: 999px;
-  font-size: 12px;
+  border-radius: var(--r-pill);
+  font-size: 11.5px;
   font-weight: 600;
   white-space: nowrap;
 }
 
 .qa-badge--admin {
-  background: #ede9fe;
-  color: #6d28d9;
+  background: var(--purple-soft);
+  color: var(--purple-text);
 }
 
 .qa-badge--bot_admin {
-  background: #dbeafe;
-  color: #1d4ed8;
+  background: var(--accent-soft);
+  color: var(--accent-text);
 }
 
 .qa-badge--member {
-  background: #f3f4f6;
-  color: #374151;
+  background: var(--surface-muted);
+  color: var(--text-2);
 }
 
 .qa-badge--scope {
-  background: #eff6ff;
-  color: #1d4ed8;
+  background: var(--accent-soft);
+  color: var(--accent-text);
 }
 
 .qa-badge--warn {
-  background: #fef3c7;
-  color: #b45309;
+  background: var(--warning-soft);
+  color: var(--warning-text);
 }
 
 .qa-badge--block {
-  background: #fee2e2;
-  color: #b91c1c;
+  background: var(--danger-soft);
+  color: var(--danger-text);
 }
 
 .qa-badge--enabled {
-  background: #dcfce7;
-  color: #15803d;
+  background: var(--success-soft);
+  color: var(--success-text);
 }
 
 .qa-badge--disabled {
-  background: #f3f4f6;
-  color: #6b7280;
+  background: var(--surface-muted);
+  color: var(--text-2);
 }
 
 .qa-badge--status-success {
-  background: #dcfce7;
-  color: #15803d;
+  background: var(--success-soft);
+  color: var(--success-text);
 }
 
 .qa-badge--status-blocked {
-  background: #fee2e2;
-  color: #b91c1c;
+  background: var(--danger-soft);
+  color: var(--danger-text);
 }
 
 .qa-badge--status-denied {
-  background: #fef3c7;
-  color: #b45309;
+  background: var(--warning-soft);
+  color: var(--warning-text);
 }
 
 .qa-badge--status-failed {
-  background: #f3f4f6;
-  color: #4b5563;
+  background: var(--surface-muted);
+  color: var(--text-2);
 }
 
 .qa-tabs {
   display: flex;
   align-items: center;
-  gap: 8px;
-  border-bottom: 1px solid var(--border, #e5e7eb);
-  padding-bottom: 10px;
+  gap: 6px;
+  border-bottom: 1px solid var(--line);
+  padding-bottom: 12px;
   flex-wrap: wrap;
 }
 
 .qa-tab {
   padding: 7px 14px;
-  border-radius: 8px;
+  border-radius: var(--r-field);
   border: 1px solid transparent;
   background: transparent;
-  color: var(--muted, #6b7280);
+  color: var(--text-2);
   font-size: 13px;
-  font-weight: 600;
+  font-weight: 500;
   cursor: pointer;
+  transition: background var(--dur-fast) var(--ease-out), color var(--dur-fast) var(--ease-out);
 }
 
 .qa-tab:hover {
-  background: #f3f4f6;
-  color: var(--ink, #111827);
+  background: rgba(0, 0, 0, 0.05);
+  color: var(--text);
 }
 
 .qa-tab--active {
-  background: var(--ink, #111827);
+  background: var(--accent);
+  color: #ffffff;
+  font-weight: 600;
+}
+
+.qa-tab--active:hover {
+  background: var(--accent-hover);
   color: #ffffff;
 }
 
 .qa-btn {
-  padding: 7px 12px;
-  border-radius: 8px;
-  border: 1px solid var(--border, #d1d5db);
-  background: #ffffff;
-  color: var(--ink, #111827);
+  padding: 7px 13px;
+  border-radius: var(--r-control);
+  border: 1px solid var(--line-strong);
+  background: var(--surface);
+  color: var(--text);
   font-size: 13px;
   font-weight: 500;
   cursor: pointer;
   white-space: nowrap;
+  transition: background var(--dur-fast) var(--ease-out), border-color var(--dur-fast) var(--ease-out);
 }
 
 .qa-btn:hover:not(:disabled) {
-  background: #f3f4f6;
+  background: var(--surface-2);
 }
 
 .qa-btn:disabled {
-  opacity: 0.55;
+  opacity: 0.5;
   cursor: not-allowed;
 }
 
 .qa-btn--primary {
-  background: var(--ink, #111827);
-  border-color: var(--ink, #111827);
+  background: var(--accent);
+  border-color: var(--accent);
   color: #ffffff;
+  font-weight: 600;
 }
 
 .qa-btn--primary:hover:not(:disabled) {
-  background: #1f2937;
+  background: var(--accent-hover);
+  border-color: var(--accent-hover);
 }
 
 .qa-btn--danger {
-  border-color: #fca5a5;
-  color: #b91c1c;
-  background: #fef2f2;
+  border-color: var(--danger-border);
+  color: var(--danger-text);
+  background: var(--danger-soft);
 }
 
 .qa-btn--danger:hover:not(:disabled) {
-  background: #fee2e2;
+  background: rgba(255, 59, 48, 0.16);
 }
 
 .qa-btn--sm {
-  padding: 4px 9px;
+  padding: 4px 10px;
   font-size: 12px;
 }
 
 .qa-banner {
   padding: 11px 14px;
-  border-radius: 10px;
+  border-radius: var(--r-card-sm);
   font-size: 13px;
   line-height: 1.5;
   display: flex;
@@ -219,41 +229,42 @@
 }
 
 .qa-banner--error {
-  background: #fef2f2;
-  border: 1px solid #fecaca;
-  color: #991b1b;
+  background: var(--danger-soft);
+  border: 1px solid var(--danger-border);
+  color: var(--danger-text);
 }
 
 .qa-banner--warn {
-  background: #fffbeb;
-  border: 1px solid #fde68a;
-  color: #92400e;
+  background: var(--warning-soft);
+  border: 1px solid var(--warning-border);
+  color: var(--warning-text);
 }
 
 .qa-banner--info {
-  background: #eff6ff;
-  border: 1px solid #bfdbfe;
-  color: #1e40af;
+  background: var(--accent-soft);
+  border: 1px solid var(--accent-border);
+  color: var(--accent-text);
 }
 
 .qa-banner--success {
-  background: #f0fdf4;
-  border: 1px solid #bbf7d0;
-  color: #166534;
+  background: var(--success-soft);
+  border: 1px solid var(--success-border);
+  color: var(--success-text);
 }
 
 .qa-summary-grid {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(190px, 1fr));
-  gap: 12px;
+  gap: 14px;
   min-width: 0;
 }
 
 .qa-stat-card {
-  background: #ffffff;
-  border: 1px solid var(--border, #e5e7eb);
-  border-radius: 12px;
-  padding: 14px 16px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--r-card);
+  padding: 16px 18px;
+  box-shadow: var(--shadow-card);
   display: flex;
   flex-direction: column;
   gap: 6px;
@@ -262,26 +273,30 @@
 
 .qa-stat-label {
   font-size: 12px;
-  color: var(--muted, #6b7280);
+  font-weight: 500;
+  color: var(--text-2);
 }
 
 .qa-stat-value {
-  font-size: 22px;
+  font-size: 24px;
   font-weight: 700;
-  color: var(--ink, #111827);
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -0.025em;
+  color: var(--text);
   line-height: 1.2;
 }
 
 .qa-stat-hint {
   font-size: 12px;
-  color: var(--muted, #6b7280);
+  color: var(--text-2);
 }
 
 .qa-card {
-  background: #ffffff;
-  border: 1px solid var(--border, #e5e7eb);
-  border-radius: 12px;
-  padding: 16px 18px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--r-card);
+  padding: 18px 20px;
+  box-shadow: var(--shadow-card);
   display: flex;
   flex-direction: column;
   gap: 14px;
@@ -299,14 +314,15 @@
 .qa-card-title {
   margin: 0;
   font-size: 15px;
-  font-weight: 700;
-  color: var(--ink, #111827);
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  color: var(--text);
 }
 
 .qa-card-sub {
   margin: 2px 0 0;
   font-size: 12px;
-  color: var(--muted, #6b7280);
+  color: var(--text-2);
 }
 
 .qa-form-grid {
@@ -330,26 +346,28 @@
 .qa-label {
   font-size: 12px;
   font-weight: 600;
-  color: #374151;
+  color: var(--text-2);
 }
 
 .qa-input,
 .qa-select {
   width: 100%;
   box-sizing: border-box;
-  padding: 7px 10px;
-  border-radius: 8px;
-  border: 1px solid var(--border, #d1d5db);
-  background: #ffffff;
-  color: var(--ink, #111827);
+  padding: 8px 11px;
+  border-radius: var(--r-field);
+  border: 1px solid var(--line-strong);
+  background: var(--surface);
+  color: var(--text);
   font-size: 13px;
   min-width: 0;
+  transition: border-color var(--dur-fast) var(--ease-out), box-shadow var(--dur-fast) var(--ease-out);
 }
 
 .qa-input:focus,
 .qa-select:focus {
-  outline: 2px solid #2563eb;
-  outline-offset: 1px;
+  outline: none;
+  border-color: var(--accent);
+  box-shadow: var(--focus-ring);
 }
 
 .qa-checkbox-row {
@@ -357,8 +375,12 @@
   align-items: center;
   gap: 8px;
   font-size: 13px;
-  color: #374151;
+  color: var(--text);
   cursor: pointer;
+}
+
+.qa-checkbox-row input[type="checkbox"] {
+  accent-color: var(--accent);
 }
 
 .qa-form-actions {
@@ -376,10 +398,10 @@
 }
 
 .qa-progress-card {
-  border: 1px solid var(--border, #e5e7eb);
-  border-radius: 10px;
-  padding: 12px 14px;
-  background: #f9fafb;
+  border: 1px solid var(--line);
+  border-radius: var(--r-card-sm);
+  padding: 13px 15px;
+  background: var(--surface-subtle);
   display: flex;
   flex-direction: column;
   gap: 8px;
@@ -397,7 +419,7 @@
 .qa-progress-title {
   font-size: 13px;
   font-weight: 600;
-  color: var(--ink, #111827);
+  color: var(--text);
   word-break: break-word;
 }
 
@@ -407,55 +429,56 @@
   justify-content: space-between;
   gap: 8px;
   font-size: 12px;
-  color: var(--muted, #6b7280);
+  font-variant-numeric: tabular-nums;
+  color: var(--text-2);
   flex-wrap: wrap;
 }
 
 .qa-progress {
   width: 100%;
-  height: 8px;
+  height: 7px;
   appearance: none;
   -webkit-appearance: none;
   border: none;
-  border-radius: 999px;
+  border-radius: var(--r-pill);
   overflow: hidden;
-  background: #e5e7eb;
+  background: var(--surface-muted);
   display: block;
 }
 
 .qa-progress::-webkit-progress-bar {
-  background: #e5e7eb;
-  border-radius: 999px;
+  background: var(--surface-muted);
+  border-radius: var(--r-pill);
 }
 
 .qa-progress--ok::-webkit-progress-value {
-  background: #2563eb;
-  border-radius: 999px;
+  background: var(--accent);
+  border-radius: var(--r-pill);
 }
 
 .qa-progress--ok::-moz-progress-bar {
-  background: #2563eb;
-  border-radius: 999px;
+  background: var(--accent);
+  border-radius: var(--r-pill);
 }
 
 .qa-progress--warn::-webkit-progress-value {
-  background: #d97706;
-  border-radius: 999px;
+  background: var(--warning);
+  border-radius: var(--r-pill);
 }
 
 .qa-progress--warn::-moz-progress-bar {
-  background: #d97706;
-  border-radius: 999px;
+  background: var(--warning);
+  border-radius: var(--r-pill);
 }
 
 .qa-progress--danger::-webkit-progress-value {
-  background: #dc2626;
-  border-radius: 999px;
+  background: var(--danger);
+  border-radius: var(--r-pill);
 }
 
 .qa-progress--danger::-moz-progress-bar {
-  background: #dc2626;
-  border-radius: 999px;
+  background: var(--danger);
+  border-radius: var(--r-pill);
 }
 
 .qa-table-wrap {
@@ -476,15 +499,16 @@
 .qa-table td {
   padding: 10px 10px;
   text-align: left;
-  border-bottom: 1px solid #f3f4f6;
+  border-bottom: 1px solid var(--line-subtle);
   vertical-align: middle;
 }
 
 .qa-table th {
   font-size: 12px;
   font-weight: 600;
-  color: var(--muted, #6b7280);
-  background: #f9fafb;
+  color: var(--text-2);
+  background: var(--surface-subtle);
+  border-bottom: 1px solid var(--line);
   white-space: nowrap;
 }
 
@@ -493,15 +517,17 @@
   flex-direction: column;
   gap: 4px;
   min-width: 130px;
+  font-variant-numeric: tabular-nums;
 }
 
 .qa-cell-sub {
   font-size: 11px;
-  color: var(--muted, #6b7280);
+  color: var(--text-2);
+  font-variant-numeric: tabular-nums;
 }
 
 .qa-cell-mono {
-  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-family: var(--font-mono);
   font-size: 12px;
   word-break: break-all;
 }
@@ -509,12 +535,13 @@
 .qa-audit-time {
   white-space: nowrap;
   word-break: keep-all;
+  font-variant-numeric: tabular-nums;
 }
 
 .qa-cell-summary {
   max-width: 280px;
   font-size: 12px;
-  color: #374151;
+  color: var(--text-2);
   word-break: break-word;
   line-height: 1.45;
 }
@@ -557,7 +584,8 @@
   flex-wrap: wrap;
   padding-top: 4px;
   font-size: 12px;
-  color: var(--muted, #6b7280);
+  font-variant-numeric: tabular-nums;
+  color: var(--text-2);
 }
 
 .qa-pagination-btns {
@@ -567,18 +595,19 @@
 }
 
 .qa-empty {
-  padding: 24px 12px;
+  padding: 28px 12px;
   text-align: center;
-  color: var(--muted, #6b7280);
+  color: var(--text-2);
   font-size: 13px;
 }
 
 /* Lightweight strip inside TokenUsageView */
 .qa-usage-strip {
-  background: #ffffff;
-  border: 1px solid var(--border, #e5e7eb);
-  border-radius: 12px;
-  padding: 12px 16px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--r-card);
+  padding: 14px 18px;
+  box-shadow: var(--shadow-card);
   display: flex;
   flex-direction: column;
   gap: 10px;
@@ -594,20 +623,20 @@
 }
 
 .qa-usage-strip-title {
-  font-size: 13px;
-  font-weight: 700;
-  color: var(--ink, #111827);
+  font-size: 13.5px;
+  font-weight: 600;
+  color: var(--text);
 }
 
 /* Dismissible warning banner above chat composer */
 .qa-chat-warning {
-  margin: 0 16px 8px;
-  padding: 9px 12px;
-  border-radius: 10px;
-  background: #fffbeb;
-  border: 1px solid #fde68a;
-  color: #92400e;
-  font-size: 12px;
+  margin: 0 24px 8px;
+  padding: 9px 14px;
+  border-radius: var(--r-card-sm);
+  background: var(--warning-soft);
+  border: 1px solid var(--warning-border);
+  color: var(--warning-text);
+  font-size: 12.5px;
   line-height: 1.45;
   display: flex;
   align-items: center;
@@ -618,7 +647,7 @@
 .qa-chat-warning-close {
   border: none;
   background: transparent;
-  color: #92400e;
+  color: var(--warning-text);
   font-size: 12px;
   font-weight: 600;
   cursor: pointer;
@@ -628,7 +657,7 @@
 
 @media (max-width: 1180px) {
   .qa-page {
-    padding: 18px 18px 28px;
+    padding: 20px 18px 28px;
   }
   .qa-table th,
   .qa-table td {

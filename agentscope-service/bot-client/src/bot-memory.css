@@ -1,4 +1,4 @@
-/* Bot Memory & Controllable Evolution Panel (Apple Design, 0 inline style, 0 overflow) */
+/* Bot Memory & Controllable Evolution Panel — Apple Design (macOS Sequoia HIG) */
 .bme-panel {
   display: flex;
   flex-direction: column;
@@ -17,7 +17,7 @@
 
 .bme-title {
   margin: 0;
-  font-size: 14px;
+  font-size: 13.5px;
   font-weight: 600;
   color: var(--text);
 }
@@ -25,22 +25,22 @@
 .bme-segmented {
   display: grid;
   grid-template-columns: 1fr 1fr;
-  gap: 4px;
+  gap: 3px;
   padding: 3px;
-  border-radius: 10px;
-  background: var(--bg);
-  border: 1px solid var(--line);
+  border-radius: var(--r-field);
+  background: var(--surface-muted);
+  border: 1px solid var(--line-subtle);
 }
 
 .bme-seg-btn {
   border: 0;
-  border-radius: 8px;
+  border-radius: var(--r-control);
   padding: 6px 8px;
   font-size: 12px;
-  font-weight: 600;
-  color: var(--muted);
+  font-weight: 500;
+  color: var(--text-2);
   background: transparent;
-  transition: background 0.15s ease, color 0.15s ease, box-shadow 0.15s ease;
+  transition: background var(--dur-fast) var(--ease-out), color var(--dur-fast) var(--ease-out), box-shadow var(--dur-fast) var(--ease-out);
   min-width: 0;
   white-space: nowrap;
   overflow: hidden;
@@ -48,9 +48,10 @@
 }
 
 .bme-seg-btn.active {
-  background: var(--card);
+  background: var(--surface);
   color: var(--text);
-  box-shadow: 0 1px 3px rgba(15, 23, 42, 0.08);
+  font-weight: 600;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.08);
 }
 
 .bme-banner {
@@ -59,9 +60,10 @@
   justify-content: space-between;
   gap: 10px;
   padding: 10px 12px;
-  border-radius: 12px;
+  border-radius: var(--r-card-sm);
   border: 1px solid var(--line);
-  background: var(--panel);
+  background: var(--surface);
+  box-shadow: var(--shadow-xs);
   flex-wrap: wrap;
 }
 
@@ -81,59 +83,60 @@
 
 .bme-banner-sub {
   font-size: 11px;
-  color: var(--muted);
+  color: var(--text-2);
   overflow-wrap: anywhere;
 }
 
 .bme-toggle {
   border: 1px solid var(--line);
-  border-radius: 999px;
-  padding: 5px 12px;
+  border-radius: var(--r-pill);
+  padding: 4px 12px;
   font-size: 12px;
   font-weight: 600;
   white-space: nowrap;
-  transition: background 0.15s ease, color 0.15s ease;
+  transition: background var(--dur-fast) var(--ease-out), color var(--dur-fast) var(--ease-out);
 }
 
 .bme-toggle.on {
-  background: #e8f7ee;
-  border-color: #b7e4c7;
-  color: #166534;
+  background: var(--success-soft);
+  border-color: var(--success-border);
+  color: var(--success-text);
 }
 
 .bme-toggle.off {
-  background: #f3f4f6;
-  border-color: #d1d5db;
-  color: #4b5563;
+  background: var(--surface-muted);
+  border-color: var(--line);
+  color: var(--text-2);
 }
 
 .bme-notice {
   padding: 8px 10px;
-  border-radius: 10px;
+  border-radius: var(--r-field);
   font-size: 12px;
   overflow-wrap: anywhere;
 }
 
 .bme-notice.error {
-  background: #fef2f2;
-  border: 1px solid #fecaca;
-  color: #b91c1c;
+  background: var(--danger-soft);
+  border: 1px solid var(--danger-border);
+  color: var(--danger-text);
 }
 
 .bme-notice.success {
-  background: #f0fdf4;
-  border: 1px solid #bbf7d0;
-  color: #15803d;
+  background: var(--success-soft);
+  border: 1px solid var(--success-border);
+  color: var(--success-text);
 }
 
 .bme-form {
   display: flex;
   flex-direction: column;
   gap: 8px;
-  padding: 10px;
-  border-radius: 12px;
+  padding: 12px;
+  border-radius: var(--r-card-sm);
   border: 1px solid var(--line);
-  background: var(--card);
+  background: var(--surface);
+  box-shadow: var(--shadow-xs);
 }
 
 .bme-label {
@@ -142,7 +145,7 @@
   gap: 4px;
   font-size: 12px;
   font-weight: 500;
-  color: var(--text);
+  color: var(--text-2);
   min-width: 0;
 }
 
@@ -151,11 +154,11 @@
 .bme-textarea {
   width: 100%;
   min-width: 0;
-  border: 1px solid var(--line);
-  border-radius: 10px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--r-field);
   padding: 8px 10px;
   font-size: 12px;
-  background: var(--card);
+  background: var(--surface);
   color: var(--text);
   font-family: inherit;
 }
@@ -174,36 +177,47 @@
 }
 
 .bme-btn {
-  border: 1px solid var(--line);
-  border-radius: 8px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--r-control);
   padding: 5px 10px;
   font-size: 12px;
   font-weight: 500;
-  background: var(--card);
+  background: var(--surface);
   color: var(--text);
   white-space: nowrap;
+  transition: background var(--dur-fast) var(--ease-out);
+}
+
+.bme-btn:hover:not(:disabled) {
+  background: var(--surface-2);
 }
 
 .bme-btn.primary {
-  background: var(--accent, #0071e3);
-  border-color: var(--accent, #0071e3);
+  background: var(--accent);
+  border-color: var(--accent);
   color: #ffffff;
+  font-weight: 600;
+}
+
+.bme-btn.primary:hover:not(:disabled) {
+  background: var(--accent-hover);
+  border-color: var(--accent-hover);
 }
 
 .bme-btn.danger {
-  background: #fef2f2;
-  border-color: #fecaca;
-  color: #b91c1c;
+  background: var(--danger-soft);
+  border-color: var(--danger-border);
+  color: var(--danger-text);
 }
 
 .bme-btn.approve {
-  background: #ecfdf5;
-  border-color: #a7f3d0;
-  color: #065f46;
+  background: var(--success-soft);
+  border-color: var(--success-border);
+  color: var(--success-text);
 }
 
 .bme-btn:disabled {
-  opacity: 0.55;
+  opacity: 0.5;
   cursor: not-allowed;
 }
 
@@ -218,10 +232,11 @@
   display: flex;
   flex-direction: column;
   gap: 8px;
-  padding: 10px 12px;
-  border-radius: 12px;
+  padding: 11px 12px;
+  border-radius: var(--r-card-sm);
   border: 1px solid var(--line);
-  background: var(--card);
+  background: var(--surface);
+  box-shadow: var(--shadow-xs);
   min-width: 0;
 }
 
@@ -235,7 +250,7 @@
 }
 
 .bme-card-title {
-  font-size: 12px;
+  font-size: 12.5px;
   font-weight: 600;
   color: var(--text);
   overflow-wrap: anywhere;
@@ -243,7 +258,8 @@
 
 .bme-meta {
   font-size: 11px;
-  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+  color: var(--text-2);
   overflow-wrap: anywhere;
 }
 
@@ -258,36 +274,36 @@
 .bme-badge {
   display: inline-flex;
   align-items: center;
-  padding: 2px 7px;
-  border-radius: 999px;
+  padding: 2px 8px;
+  border-radius: var(--r-pill);
   font-size: 11px;
   font-weight: 600;
   white-space: nowrap;
 }
 
 .bme-badge.version {
-  background: #eef2ff;
-  color: #3730a3;
+  background: var(--accent-soft);
+  color: var(--accent-text);
 }
 
 .bme-badge.pending {
-  background: #fef3c7;
-  color: #92400e;
+  background: var(--warning-soft);
+  color: var(--warning-text);
 }
 
 .bme-badge.approved {
-  background: #dcfce7;
-  color: #166534;
+  background: var(--success-soft);
+  color: var(--success-text);
 }
 
 .bme-badge.rejected {
-  background: #fee2e2;
-  color: #991b1b;
+  background: var(--danger-soft);
+  color: var(--danger-text);
 }
 
 .bme-badge.rolled-back {
-  background: #f3f4f6;
-  color: #4b5563;
+  background: var(--surface-muted);
+  color: var(--text-2);
 }
 
 .bme-confirm-bar {
@@ -297,11 +313,11 @@
   gap: 8px;
   flex-wrap: wrap;
   padding: 8px 10px;
-  border-radius: 10px;
-  background: #fffbeb;
-  border: 1px solid #fde68a;
+  border-radius: var(--r-field);
+  background: var(--warning-soft);
+  border: 1px solid var(--warning-border);
   font-size: 12px;
-  color: #92400e;
+  color: var(--warning-text);
 }
 
 .bme-versions-box {
@@ -316,10 +332,10 @@
   display: flex;
   flex-direction: column;
   gap: 4px;
-  padding: 8px;
-  border-radius: 10px;
-  background: var(--panel);
-  border: 1px solid var(--line);
+  padding: 8px 10px;
+  border-radius: var(--r-field);
+  background: var(--surface-2);
+  border: 1px solid var(--line-subtle);
   min-width: 0;
 }
 
@@ -335,29 +351,29 @@
   flex-direction: column;
   gap: 4px;
   padding: 8px 10px;
-  border-radius: 10px;
+  border-radius: var(--r-field);
   min-width: 0;
 }
 
 .bme-diff-col.before {
-  background: #fef2f2;
-  border: 1px solid #fecaca;
+  background: var(--danger-soft);
+  border: 1px solid var(--danger-border);
 }
 
 .bme-diff-col.after {
-  background: #f0fdf4;
-  border: 1px solid #bbf7d0;
+  background: var(--success-soft);
+  border: 1px solid var(--success-border);
 }
 
 .bme-diff-label {
   font-size: 11px;
   font-weight: 600;
-  color: var(--muted);
+  color: var(--text-2);
 }
 
 .bme-diff-text {
   margin: 0;
-  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-family: var(--font-mono);
   font-size: 11px;
   line-height: 1.45;
   white-space: pre-wrap;
@@ -369,14 +385,14 @@
   margin: 4px 0 0;
   font-size: 12px;
   font-weight: 600;
-  color: var(--muted);
+  color: var(--text-2);
 }
 
 .bme-empty {
-  padding: 12px;
-  border-radius: 10px;
-  border: 1px dashed var(--line);
+  padding: 14px;
+  border-radius: var(--r-field);
+  border: 1px dashed var(--line-strong);
   font-size: 12px;
-  color: var(--muted);
+  color: var(--text-2);
   text-align: center;
 }

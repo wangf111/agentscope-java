@@ -219,14 +219,14 @@
 }
 
 .cm-btn-danger {
-  color: var(--danger);
-  border-color: rgba(180, 35, 24, 0.28);
+  color: var(--danger-text);
+  border-color: var(--danger-border);
   background: var(--surface);
 }
 
 .cm-btn-danger:hover:not(:disabled) {
   background: var(--danger-soft);
-  border-color: var(--danger);
+  border-color: var(--danger-text);
 }
 
 .cm-btn-sm {
@@ -245,19 +245,19 @@
 }
 
 .cm-banner-error {
-  border-color: rgba(180, 35, 24, 0.28);
+  border-color: var(--danger-border);
   background: var(--danger-soft);
-  color: var(--danger);
+  color: var(--danger-text);
 }
 
 .cm-banner-success {
-  border-color: rgba(31, 138, 59, 0.28);
+  border-color: var(--success-border);
   background: var(--success-soft);
-  color: var(--success);
+  color: var(--success-text);
 }
 
 .cm-banner-info {
-  border-color: rgba(0, 113, 227, 0.24);
+  border-color: var(--accent-border);
   background: var(--accent-soft);
   color: var(--accent-text);
 }
@@ -340,17 +340,17 @@
 
 .cm-tag-success {
   background: var(--success-soft);
-  color: var(--success);
+  color: var(--success-text);
 }
 
 .cm-tag-warning {
   background: var(--warning-soft);
-  color: var(--warning);
+  color: var(--warning-text);
 }
 
 .cm-tag-danger {
   background: var(--danger-soft);
-  color: var(--danger);
+  color: var(--danger-text);
 }
 
 .cm-card-desc {
@@ -410,9 +410,9 @@
   padding: 8px 10px;
   border-radius: var(--r-field);
   background: var(--danger-soft);
-  border: 1px solid rgba(180, 35, 24, 0.24);
+  border: 1px solid var(--danger-border);
   font-size: 12px;
-  color: var(--danger);
+  color: var(--danger-text);
   width: 100%;
 }
 
@@ -476,7 +476,7 @@
 }
 
 .cm-label-req {
-  color: var(--danger);
+  color: var(--danger-text);
 }
 
 .cm-input,
