@@ -1,4 +1,8 @@
 import { BotMemoryEvolutionPanel } from "./BotMemoryEvolutionPanel";
+import { TemplateCenterView } from "./TemplateCenterView";
+import { SharedKnowledgeView } from "./SharedKnowledgeView";
+import { BotSharedKnowledgeSection } from "./BotSharedKnowledgeSection";
+import { PublishTemplateModal } from "./PublishTemplateModal";
 import { ToolConfirmationCard, type ToolConfirmationBlock } from "./components/ToolConfirmationCard";
 import { ToolConfirmationPopover } from "./components/ToolConfirmationPopover";
 import {
@@ -329,6 +333,14 @@ export default function App() {
           setView({ kind: "desktop-releases" });
           setNavOpen(false);
         }}
+        onTemplateCenter={() => {
+          setView({ kind: "template-center" });
+          setNavOpen(false);
+        }}
+        onSharedKb={() => {
+          setView({ kind: "shared-kb" });
+          setNavOpen(false);
+        }}
         onOpen={(next) => {
           setView(next);
           setNavOpen(false);
@@ -414,6 +426,17 @@ export default function App() {
               </div>
             </div>
           )
+        ) : null}
+        {view.kind === "template-center" ? (
+          <TemplateCenterView
+            home={home}
+            onBack={() => setView({ kind: "plaza" })}
+            onRefresh={() => refresh()}
+            onOpenBot={(agentId) => setView({ kind: "bot", agentId })}
+          />
+        ) : null}
+        {view.kind === "shared-kb" ? (
+          <SharedKnowledgeView onBack={() => setView({ kind: "plaza" })} />
         ) : null}
         {view.kind === "bot" ? (
           <BotChat
@@ -1535,6 +1558,8 @@ function Detail({
   const [rules, setRules] = useState("");
   const [exampleTask, setExampleTask] = useState("");
   const [scheduleError, setScheduleError] = useState("");
+  const [publishModalOpen, setPublishModalOpen] = useState(false);
+  const [publishNotice, setPublishNotice] = useState("");
   const [schedules, setSchedules] = useState<any[]>([]);
   const [scheduleName, setScheduleName] = useState("例行任务");
   const [scheduleCron, setScheduleCron] = useState("0 9 * * 1-5");
@@ -1733,6 +1758,21 @@ function Detail({
             <div className="block">
               <h3>关于</h3>
               <div className="muted">{detail?.profile?.summary || detail?.system_prompt || "选择左侧会话查看详情。"}</div>
+              {view.kind === "bot" && detail ? (
+                <>
+                  <button
+                    type="button"
+                    className="tk-btn-soft tk-drawer-publish-btn"
+                    onClick={() => {
+                      setPublishNotice("");
+                      setPublishModalOpen(true);
+                    }}
+                  >
+                    发布为模板
+                  </button>
+                  {publishNotice ? <div className="tk-alert tk-alert-success">{publishNotice}</div> : null}
+                </>
+              ) : null}
             </div>
             {view.kind === "bot" ? (
               <div className="block">
@@ -2206,6 +2246,11 @@ function Detail({
                 />
               </div>
             ) : null}
+            {view.kind === "bot" ? (
+              <div className="block">
+                <BotSharedKnowledgeSection agentId={view.agentId} />
+              </div>
+            ) : null}
           </>
         ) : null}
         {tab === "成员" ? (
@@ -2236,6 +2281,21 @@ function Detail({
           </div>
         ) : null}
       </div>
+      {publishModalOpen && view.kind === "bot" && detail ? (
+        <PublishTemplateModal
+          detail={detail}
+          actorTier={
+            (home?.user?.enterprise_roles || []).includes("admin")
+              ? "admin"
+              : (home?.user?.enterprise_roles || []).includes("bot_admin")
+                ? "bot_admin"
+                : "member"
+          }
+          actorDepartment={String(home?.user?.department || "")}
+          onClose={() => setPublishModalOpen(false)}
+          onPublished={(tplName) => setPublishNotice(`已发布模板「${tplName}」到模板中心`)}
+        />
+      ) : null}
     </aside>
   );
 }

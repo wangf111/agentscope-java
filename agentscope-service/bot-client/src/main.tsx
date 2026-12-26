@@ -10,6 +10,7 @@ import "./desktop-releases.css";
 import "./floating-question-popover.css";
 import "./enterprise-roles.css";
 import "./quota-audit.css";
+import "./templates-kb.css";
 import App from "./App";
 
 createRoot(document.getElementById("root")!).render(

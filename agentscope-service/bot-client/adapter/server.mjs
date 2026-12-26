@@ -118,6 +118,8 @@ import { handleBotPortalRoute } from "./bot-portal-routes.mjs";
 import { handleTokenUsageRoute } from "./token-usage-routes.mjs";
 import { handleModelConfigRoute } from "./model-config-routes.mjs";
 import { checkQuotaBeforeChat, handleQuotaAuditRoute } from "./quota-audit-routes.mjs";
+import { createTemplatesKbControlClient, handleTemplatesKbRoute } from "./templates-kb-routes.mjs";
+import { injectSharedKnowledgeContextForTurn } from "./shared-kb-store.mjs";
 import { createDesktopReleaseManager } from "./desktop-releases.mjs";
 import { captureExplicitTurnMemories, handleBotMemoryRoute, injectMemoryContextForTurn } from "./bot-memory-routes.mjs";
 import { DispatchQueueWorker } from "./dispatch-queue.mjs";
@@ -126,6 +128,7 @@ import { handleBotCommMcpRequest } from "./bot-comm-mcp.mjs";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(__dirname, "..");
+const templatesKbControl = createTemplatesKbControlClient();
 const DATA_DIR = process.env.BOT_DATA_DIR || path.join(ROOT, "data");
 const desktopReleases = createDesktopReleaseManager({ dataDir: DATA_DIR });
 const PORT = Number(process.env.BOT_ADAPTER_PORT || 52775);
@@ -468,7 +471,15 @@ async function withPreference(user, agentId, text) {
   const rules = pref?.rules || "";
   const extras = [rules ? `沟通规则：${rules}` : "", prefText ? `用户偏好：${prefText}` : ""].filter(Boolean);
   const withPref = extras.length ? `${extras.join("\n")}\n\n${text}` : text;
-  return injectMemoryContextForTurn({ plazaDb, user, agentId, text: withPref });
+  const withMem = await injectMemoryContextForTurn({ plazaDb, user, agentId, text: withPref });
+  return injectSharedKnowledgeContextForTurn({
+    controlClient: templatesKbControl,
+    dataDir: process.env.BOT_DATA_DIR || path.join(ROOT, ".bot-data"),
+    user,
+    agentId,
+    queryText: text,
+    text: withMem,
+  });
 }
 
 async function waitForReply(token, sessionId, afterSeq, timeoutMs = 120000) {
@@ -989,6 +1000,88 @@ async function handle(req, res) {
     return;
   }
   if (await handleQuotaAuditRoute({ req, res, url, pathname, method, user, plazaDb, json, fail, readJson })) {
+    return;
+  }
+  if (await handleTemplatesKbRoute({
+    req,
+    res,
+    url,
+    pathname,
+    method,
+    user,
+    controlClient: templatesKbControl,
+    dataDir: process.env.BOT_DATA_DIR || path.join(ROOT, ".bot-data"),
+    json,
+    fail,
+    readJson,
+    createBotFromEnterpriseTemplate: async ({ user: actor, template, overrides }) => {
+      const name = String(overrides?.name || template.name || "新建 Bot").trim();
+      const summary = String(overrides?.summary !== undefined ? overrides.summary : template.summary || "").trim();
+      const systemPrompt = String(overrides?.systemPrompt !== undefined ? overrides.systemPrompt : template.systemPrompt || "");
+      const commRules = String(overrides?.communicationRules !== undefined ? overrides.communicationRules : template.communicationRules || "").trim();
+      const recModelId = String(overrides?.recommendedModelId !== undefined ? overrides.recommendedModelId : template.recommendedModelId || "").trim();
+      const recConnectorIds = Array.isArray(overrides?.recommendedConnectorIds)
+        ? overrides.recommendedConnectorIds
+        : Array.isArray(template.recommendedConnectorIds)
+          ? template.recommendedConnectorIds
+          : [];
+      const warnings = [];
+
+      let model;
+      try {
+        const sample = (await visibleAgents(actor))[0];
+        if (sample) model = (await getAgent(actor.token, sample.id)).definition?.model;
+      } catch {
+        model = undefined;
+      }
+
+      if (recModelId && plazaDb && typeof plazaDb.listPlatformModels === "function") {
+        try {
+          const modelsResp = await plazaDb.listPlatformModels(actor.id);
+          const list = Array.isArray(modelsResp?.items) ? modelsResp.items : [];
+          const found = list.find((m) => m.id === recModelId || m.modelId === recModelId);
+          if (!found || found.enabled === false) {
+            warnings.push(`推荐模型「${recModelId}」当前不可用或已停用，已自动降级为平台默认模型`);
+          }
+        } catch {
+          warnings.push(`无法校验推荐模型「${recModelId}」，已按默认模型继续创建`);
+        }
+      }
+
+      if (recConnectorIds.length > 0) {
+        try {
+          const cList = await listConnectorTemplates(actor.token);
+          const avail = new Set((Array.isArray(cList) ? cList : cList?.items || []).filter((c) => c.enabled !== false).map((c) => c.id || c.templateId));
+          const missing = recConnectorIds.filter((cid) => !avail.has(cid));
+          if (missing.length > 0) {
+            warnings.push(`推荐连接器「${missing.join("、")}」已停用或不存在，已跳过自动绑定，创建后可在连接器中手动补充`);
+          }
+        } catch {
+          warnings.push("推荐连接器状态校验失败，已继续创建 Bot");
+        }
+      }
+
+      const created = await createAgent(actor.token, {
+        name,
+        description: summary,
+        system: systemPrompt,
+        model,
+      });
+      store.upsertProfile(created.id, actor.id, { summary, avatar_url: "" });
+      if (commRules) {
+        try {
+          const curPref = await getUserBotPref(actor.id, created.id);
+          if (plazaDb) {
+            await plazaDb.putUserPref(actor.id, created.id, { ...curPref, rules: commRules });
+          }
+        } catch {
+          // Best-effort rule prefill
+        }
+      }
+      const session = await ensureChat(actor, created.id, name);
+      return { agent_id: created.id, session_id: session.sessionId, name, warnings };
+    },
+  })) {
     return;
   }
   if (await desktopReleases.handleAdminRoute({ req, res, url, pathname, method, user, json, fail })) {

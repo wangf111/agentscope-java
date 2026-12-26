@@ -437,6 +437,9 @@ func migrate(ctx context.Context, db *DB) error {
 	if _, err := db.Pool.Exec(ctx, quotaAuditMigrationSQL); err != nil {
 		return fmt.Errorf("migrate quota audit: %w", err)
 	}
+	if _, err := db.Pool.Exec(ctx, templatesKBMigrationSQL); err != nil {
+		return fmt.Errorf("migrate templates kb: %w", err)
+	}
 	if err := seedBuiltinConnectorTemplates(ctx, db); err != nil {
 		return fmt.Errorf("seed connector templates: %w", err)
 	}

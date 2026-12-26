@@ -557,4 +557,44 @@ export const api = {
     const suffix = qs.toString() ? `?${qs.toString()}` : "";
     return request<any>(`/bot-plaza/audit/logs${suffix}`);
   },
+  // Enterprise Bot Templates
+  listBotTemplates: (scope = "") => {
+    const qs = scope ? `?scope=${encodeURIComponent(scope)}` : "";
+    return request<any>(`/bot-plaza/bot-templates${qs}`);
+  },
+  createBotTemplate: (payload: Record<string, unknown>) =>
+    request<any>("/bot-plaza/bot-templates", { method: "POST", body: JSON.stringify(payload) }),
+  updateBotTemplate: (id: string, payload: Record<string, unknown>) =>
+    request<any>(`/bot-plaza/bot-templates/${encodeURIComponent(id)}`, { method: "PUT", body: JSON.stringify(payload) }),
+  patchBotTemplateStatus: (id: string, status: "active" | "disabled") =>
+    request<any>(`/bot-plaza/bot-templates/${encodeURIComponent(id)}/status`, { method: "PATCH", body: JSON.stringify({ status }) }),
+  deleteBotTemplate: (id: string) =>
+    request<any>(`/bot-plaza/bot-templates/${encodeURIComponent(id)}`, { method: "DELETE" }),
+  createBotFromTemplate: (id: string, payload: Record<string, unknown>) =>
+    request<any>(`/bot-plaza/bot-templates/${encodeURIComponent(id)}/create-bot`, { method: "POST", body: JSON.stringify(payload) }),
+  // Shared Knowledge Bases
+  listSharedKbs: (scope = "") => {
+    const qs = scope ? `?scope=${encodeURIComponent(scope)}` : "";
+    return request<any>(`/bot-plaza/shared-kb${qs}`);
+  },
+  createSharedKb: (payload: Record<string, unknown>) =>
+    request<any>("/bot-plaza/shared-kb", { method: "POST", body: JSON.stringify(payload) }),
+  updateSharedKb: (id: string, payload: Record<string, unknown>) =>
+    request<any>(`/bot-plaza/shared-kb/${encodeURIComponent(id)}`, { method: "PUT", body: JSON.stringify(payload) }),
+  deleteSharedKb: (id: string) =>
+    request<any>(`/bot-plaza/shared-kb/${encodeURIComponent(id)}`, { method: "DELETE" }),
+  listSharedKbDocuments: (kbId: string) =>
+    request<any>(`/bot-plaza/shared-kb/${encodeURIComponent(kbId)}/documents`),
+  uploadSharedKbDocument: (kbId: string, payload: { fileName: string; contentBase64?: string; content?: string }) =>
+    request<any>(`/bot-plaza/shared-kb/${encodeURIComponent(kbId)}/documents`, { method: "POST", body: JSON.stringify(payload) }),
+  previewSharedKbDocument: (kbId: string, docId: string) =>
+    request<any>(`/bot-plaza/shared-kb/${encodeURIComponent(kbId)}/documents/${encodeURIComponent(docId)}/preview`),
+  deleteSharedKbDocument: (kbId: string, docId: string) =>
+    request<any>(`/bot-plaza/shared-kb/${encodeURIComponent(kbId)}/documents/${encodeURIComponent(docId)}`, { method: "DELETE" }),
+  listBotSharedKbs: (agentId: string) =>
+    request<any>(`/bot-plaza/bots/${encodeURIComponent(agentId)}/shared-kb`),
+  bindBotSharedKb: (agentId: string, kbId: string) =>
+    request<any>(`/bot-plaza/bots/${encodeURIComponent(agentId)}/shared-kb`, { method: "POST", body: JSON.stringify({ kbId }) }),
+  unbindBotSharedKb: (agentId: string, kbId: string) =>
+    request<any>(`/bot-plaza/bots/${encodeURIComponent(agentId)}/shared-kb/${encodeURIComponent(kbId)}`, { method: "DELETE" }),
 };
