@@ -102,6 +102,7 @@ import {
 } from "./sso.mjs";
 import { randomUUID } from "node:crypto";
 import { PlazaDbClient } from "./plaza-db.mjs";
+import { handleBotPortalRoute } from "./bot-portal-routes.mjs";
 import { DispatchQueueWorker } from "./dispatch-queue.mjs";
 import { BotCommOrchestrator } from "./bot-comm.mjs";
 import { handleBotCommMcpRequest } from "./bot-comm-mcp.mjs";
@@ -768,6 +769,10 @@ async function handle(req, res) {
         body.hidden == null ? null : Number(Boolean(body.hidden)),
       ),
     );
+    return;
+  }
+
+  if (await handleBotPortalRoute({ req, res, url, pathname, method, user, plazaDb, json, fail, readJson, requireRole, assertVisibleBot })) {
     return;
   }
 

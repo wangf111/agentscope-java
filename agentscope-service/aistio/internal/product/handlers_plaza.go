@@ -29,7 +29,7 @@ import (
 	"github.com/jackc/pgx/v5"
 )
 
-const plazaMigrationSQL = `
+var plazaMigrationSQL = `
 CREATE TABLE IF NOT EXISTS cp.plaza_kv (
     ns         TEXT NOT NULL,
     key        TEXT NOT NULL,
@@ -157,7 +157,7 @@ CREATE TABLE IF NOT EXISTS cp.plaza_dispatch_queue (
 CREATE INDEX IF NOT EXISTS idx_plaza_dispatch_queue_claim ON cp.plaza_dispatch_queue (status, next_run_at, created_at);
 CREATE INDEX IF NOT EXISTS idx_plaza_dispatch_queue_partition ON cp.plaza_dispatch_queue (partition_key, status, lease_until);
 CREATE INDEX IF NOT EXISTS idx_plaza_dispatch_queue_group_round ON cp.plaza_dispatch_queue (group_id, round_id, status);
-`
+` + plazaPortalMigrationSQL
 
 func (s *Server) registerPlaza(r gin.IRouter) {
 	p := r.Group("/api/internal/plaza")
@@ -202,6 +202,8 @@ func (s *Server) registerPlaza(r gin.IRouter) {
 		p.POST("/queue/:id/dead-letter", s.plazaQueueDeadLetter)
 		p.POST("/queue/cancel", s.plazaQueueCancel)
 		p.GET("/queue/stats", s.plazaQueueStats)
+
+		s.registerPlazaPortal(p)
 	}
 }
 

@@ -354,4 +354,38 @@ export const api = {
   credentials: () => request<any>("/credential/"),
   createCredential: (data: Record<string, unknown>) =>
     request("/credential/", { method: "POST", body: JSON.stringify({ data }) }),
+  portalListings: (q = "", category = "") => {
+    const qs = new URLSearchParams();
+    if (q) qs.set("q", q);
+    if (category) qs.set("category", category);
+    const suffix = qs.toString() ? `?${qs.toString()}` : "";
+    return request<any>(`/bot-plaza/portal/listings${suffix}`);
+  },
+  portalSubmissions: (status = "") =>
+    request<any>(`/bot-plaza/portal/submissions${status ? `?status=${encodeURIComponent(status)}` : ""}`),
+  portalPreviewExport: (body: Record<string, unknown>) =>
+    request<any>("/bot-plaza/portal/preview-export", {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
+  portalCreateSubmission: (body: Record<string, unknown>) =>
+    request<any>("/bot-plaza/portal/submissions", {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
+  portalDirectPublish: (body: Record<string, unknown>) =>
+    request<any>("/bot-plaza/portal/listings/direct", {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
+  portalReviewSubmission: (submissionId: string, body: Record<string, unknown>) =>
+    request<any>(`/bot-plaza/portal/submissions/${encodeURIComponent(submissionId)}/review`, {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
+  portalImport: (body: Record<string, unknown>) =>
+    request<any>("/bot-plaza/portal/import", {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
 };

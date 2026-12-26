@@ -113,4 +113,39 @@ export class PlazaDbClient {
   deadLetterDispatch(id, error) { return this.request("POST", `/queue/${encodeURIComponent(id)}/dead-letter`, { error: String(error || "") }); }
   cancelDispatch(groupId, excludeRoundId = "") { return this.request("POST", "/queue/cancel", { group_id: groupId, exclude_round_id: excludeRoundId }); }
   queueStats() { return this.request("GET", "/queue/stats"); }
+
+  // Bot Plaza Portal (cp.plaza_bot_submissions & cp.plaza_bot_listings)
+  listPortalSubmissions({ status = "", submitterId = "" } = {}) {
+    const qs = new URLSearchParams();
+    if (status) qs.set("status", status);
+    if (submitterId) qs.set("submitterId", submitterId);
+    const suffix = qs.toString() ? `?${qs.toString()}` : "";
+    return this.request("GET", `/bot-submissions${suffix}`);
+  }
+  createPortalSubmission(payload) {
+    return this.request("POST", "/bot-submissions", payload);
+  }
+  reviewPortalSubmission(submissionId, payload) {
+    return this.request("POST", `/bot-submissions/${encodeURIComponent(submissionId)}/review`, payload);
+  }
+  listPortalListings({ q = "", category = "", includeArchived = false } = {}) {
+    const qs = new URLSearchParams();
+    if (q) qs.set("q", q);
+    if (category) qs.set("category", category);
+    if (includeArchived) qs.set("includeArchived", "true");
+    const suffix = qs.toString() ? `?${qs.toString()}` : "";
+    return this.request("GET", `/bot-listings${suffix}`);
+  }
+  createPortalListing(payload) {
+    return this.request("POST", "/bot-listings", payload);
+  }
+  getPortalListing(listingId) {
+    return this.request("GET", `/bot-listings/${encodeURIComponent(listingId)}`);
+  }
+  incrementPortalListingCounter(listingId, kind) {
+    return this.request("POST", `/bot-listings/${encodeURIComponent(listingId)}/counter`, { kind });
+  }
+  patchPortalListing(listingId, patch) {
+    return this.request("PATCH", `/bot-listings/${encodeURIComponent(listingId)}`, patch);
+  }
 }

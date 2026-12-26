@@ -1,5 +1,6 @@
 import { DingTalkProgressFields, type DingTalkProgressValue, normalizeProgressValue, progressModeLabel } from "./components/DingTalkProgressFields";
 import { ConnectorMarketplaceView } from "./ConnectorMarketplaceView";
+import { BotPlazaPortalView } from "./BotPlazaPortalView";
 import { BotConnectorsSection } from "./BotConnectorsSection";
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { api, clearToken, getToken, setToken } from "./api";
@@ -191,7 +192,7 @@ export default function App() {
         {error ? <div className="error" style={{ padding: 12 }}>{error}</div> : null}
         {needCredential ? <CredentialSetup onSaved={() => refresh()} /> : null}
         {view.kind === "plaza" ? (
-          <Plaza
+          <BotPlazaPortalView
             home={home}
             onOpenBot={(agentId) => setView({ kind: "bot", agentId })}
             onRefresh={() => refresh()}
