@@ -1,31 +1,20 @@
 import { useEffect, useRef, useState } from "react";
 import {
-  clampConfirmationPageIndex,
+  clampQuestionPageIndex,
   isEditableTarget,
-  stepConfirmationPageIndex,
-} from "../toolConfirmation";
+  stepQuestionPageIndex,
+  type FloatingQuestionItem,
+  type FloatingQuestionOption,
+  type FloatingQuestionOptionTone,
+  type FloatingQuestionTone,
+} from "../floatingQuestion";
 
-export type FloatingQuestionOptionTone = "default" | "primary" | "danger";
-
-export interface FloatingQuestionOption {
-  id: string;
-  label: string;
-  value: string;
-  tone?: FloatingQuestionOptionTone;
-  description?: string;
-}
-
-export interface FloatingQuestionItem {
-  id: string;
-  title: string;
-  description?: string;
-  options: FloatingQuestionOption[];
-  allowCustom?: boolean;
-  customPlaceholder?: string;
-  detailTitle?: string;
-  detailBadge?: string;
-  detailContent?: string;
-}
+export type {
+  FloatingQuestionItem,
+  FloatingQuestionOption,
+  FloatingQuestionOptionTone,
+  FloatingQuestionTone,
+};
 
 export interface FloatingQuestionPopoverProps {
   items: FloatingQuestionItem[];
@@ -55,12 +44,12 @@ export function FloatingQuestionPopover({
   const customInputRef = useRef<HTMLInputElement>(null);
 
   const total = items.length;
-  const safeIndex = clampConfirmationPageIndex(pageIndex, total);
+  const safeIndex = clampQuestionPageIndex(pageIndex, total);
   const current = total > 0 ? items[safeIndex] : null;
   const currentId = current?.id || "";
 
   useEffect(() => {
-    setPageIndex((prev) => clampConfirmationPageIndex(prev, total));
+    setPageIndex((prev) => clampQuestionPageIndex(prev, total));
   }, [total]);
 
   useEffect(() => {
@@ -184,12 +173,12 @@ export function FloatingQuestionPopover({
           </div>
 
           <div className="wb-confirm-controls">
-            <div className="wb-confirm-pager" aria-label="切换待确认项">
+            <div className="wb-confirm-pager" aria-label="切换待处理项">
               <button
                 type="button"
                 className="wb-confirm-pager-btn"
                 disabled={total <= 1 || safeIndex <= 0 || submittingId !== null}
-                onClick={() => setPageIndex((prev) => stepConfirmationPageIndex(prev, -1, total))}
+                onClick={() => setPageIndex((prev) => stepQuestionPageIndex(prev, -1, total))}
                 aria-label="上一条"
                 data-testid="workbuddy-confirm-prev"
               >
@@ -202,7 +191,7 @@ export function FloatingQuestionPopover({
                 type="button"
                 className="wb-confirm-pager-btn"
                 disabled={total <= 1 || safeIndex >= total - 1 || submittingId !== null}
-                onClick={() => setPageIndex((prev) => stepConfirmationPageIndex(prev, 1, total))}
+                onClick={() => setPageIndex((prev) => stepQuestionPageIndex(prev, 1, total))}
                 aria-label="下一条"
                 data-testid="workbuddy-confirm-next"
               >
@@ -214,8 +203,8 @@ export function FloatingQuestionPopover({
               type="button"
               className="wb-confirm-close"
               onClick={() => onCollapsedChange(true)}
-              aria-label="收起确认选框"
-              title="收起确认选框"
+              aria-label="收起选框"
+              title="收起选框"
               data-testid="workbuddy-confirm-close"
             >
               ×
@@ -261,48 +250,59 @@ export function FloatingQuestionPopover({
           </div>
         ) : null}
 
-        <div className="wb-confirm-options" role="list">
-          {current.options.map((option, index) => {
-            const isSubmittingThis = submittingId === option.id;
-            const toneClass =
-              option.tone === "primary"
-                ? " is-primary"
-                : option.tone === "danger"
-                  ? " is-danger"
-                  : index === 0 && !option.tone
-                    ? " is-primary"
-                    : "";
-            return (
-              <button
-                key={option.id}
-                type="button"
-                role="listitem"
-                className={`wb-confirm-option${toneClass}${isSubmittingThis ? " is-submitting" : ""}`}
-                disabled={submittingId !== null}
-                onClick={() => void handleSelectOption(option)}
-                data-testid={`workbuddy-confirm-opt-${index + 1}`}
-              >
-                <span className="wb-confirm-num num" aria-hidden="true">
-                  {index + 1}
-                </span>
-                <span className="wb-confirm-option-body">
-                  <span className="wb-confirm-option-label">{option.label}</span>
-                  {option.description ? (
-                    <span className="wb-confirm-option-desc">{option.description}</span>
-                  ) : null}
-                </span>
-                <span className="wb-confirm-arrow" aria-hidden="true">
-                  {isSubmittingThis ? "…" : "→"}
-                </span>
-              </button>
-            );
-          })}
-        </div>
+        {current.options.length > 0 ? (
+          <div className="wb-confirm-options" role="list">
+            {current.options.map((option, index) => {
+              const isSubmittingThis = submittingId === option.id;
+              const toneClass =
+                option.tone === "primary"
+                  ? " is-primary"
+                  : option.tone === "danger"
+                    ? " is-danger"
+                    : index === 0 && !option.tone
+                      ? " is-primary"
+                      : "";
+              return (
+                <button
+                  key={option.id}
+                  type="button"
+                  role="listitem"
+                  className={`wb-confirm-option${toneClass}${isSubmittingThis ? " is-submitting" : ""}`}
+                  disabled={submittingId !== null}
+                  onClick={() => void handleSelectOption(option)}
+                  data-testid={`workbuddy-confirm-opt-${index + 1}`}
+                >
+                  <span className="wb-confirm-num num" aria-hidden="true">
+                    {index + 1}
+                  </span>
+                  <span className="wb-confirm-option-body">
+                    <span className="wb-confirm-option-label">{option.label}</span>
+                    {option.description ? (
+                      <span className="wb-confirm-option-desc">{option.description}</span>
+                    ) : null}
+                  </span>
+                  <span className="wb-confirm-arrow" aria-hidden="true">
+                    {isSubmittingThis ? "…" : "→"}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+        ) : null}
 
         {showCustom ? (
           <div className="wb-confirm-other">
             <span className="wb-confirm-other-icon" aria-hidden="true">
-              <svg viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
+              <svg
+                viewBox="0 0 16 16"
+                width="15"
+                height="15"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="1.5"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+              >
                 <path d="M11.5 2.5a1.414 1.414 0 0 1 2 2L5.25 12.75 2 13.75l1-3.25L11.5 2.5z" />
               </svg>
             </span>
@@ -334,7 +334,17 @@ export function FloatingQuestionPopover({
               title="提交补充意见"
               data-testid="workbuddy-confirm-other-send"
             >
-              <svg viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+              <svg
+                viewBox="0 0 16 16"
+                width="15"
+                height="15"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="1.8"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                aria-hidden="true"
+              >
                 <path d="M8 12.5V3.5" />
                 <path d="M4.25 7.25 8 3.5l3.75 3.75" />
               </svg>

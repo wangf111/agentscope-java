@@ -246,3 +246,33 @@ test("toFloatingQuestionItem adapts ToolConfirmationBlock to generic FloatingQue
   assert.equal(optionMap.get(question.options[0].id)?.allow, true);
   assert.equal(optionMap.get(question.options[1].id)?.allow, false);
 });
+
+test("toFloatingQuestionItem maps ask_user_question to dynamic question with allow=false and USER_CHOICE_PREFIX", () => {
+  const item: ToolConfirmationBlock = {
+    type: "tool_confirmation",
+    toolUseId: "tu-dyn-1",
+    toolName: "ask_user_question",
+    toolInput: {
+      title: "请选择本单审批动作",
+      description: "请根据预算审核结果决定后续步骤。",
+      options: [
+        { label: "通过", value: "approve", tone: "primary" },
+        { label: "退回", value: "return" },
+        { label: "终止", value: "terminate", tone: "danger" },
+      ],
+    },
+    status: "pending",
+  };
+  const { question, optionMap } = toFloatingQuestionItem(item);
+  assert.equal(question.title, "请选择本单审批动作");
+  assert.equal(question.options.length, 3);
+  assert.equal(question.detailTitle, undefined);
+  assert.equal(question.detailBadge, undefined);
+
+  const second = optionMap.get(question.options[1].id);
+  assert.equal(second?.allow, false);
+  assert.equal(second?.denyMessage, "用户选择：2 退回（value=return）");
+
+  const aborted = abortPendingConfirmations([item]);
+  assert.equal(aborted[0].status, "aborted");
+});

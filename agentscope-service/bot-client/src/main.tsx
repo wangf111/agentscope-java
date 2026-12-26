@@ -6,7 +6,7 @@ import "./connectors.css";
 import "./bot-portal.css";
 import "./bot-memory.css";
 import "./desktop-settings.css";
-import "./tool-confirmation-popover.css";
+import "./floating-question-popover.css";
 import App from "./App";
 
 createRoot(document.getElementById("root")!).render(

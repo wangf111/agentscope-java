@@ -1,3 +1,37 @@
+import {
+  ASK_USER_QUESTION_TOOL_NAME,
+  OTHER_NOTE_PREFIX,
+  USER_CHOICE_PREFIX,
+  clampQuestionPageIndex,
+  formatOtherNoteMessage,
+  formatUserChoiceMessage,
+  isDynamicQuestionTool,
+  isEditableTarget,
+  normalizeDynamicQuestionInput,
+  parseUserAnswerMessage,
+  stepQuestionPageIndex,
+  type FloatingQuestionItem,
+  type FloatingQuestionOption,
+  type FloatingQuestionTone,
+} from "./floatingQuestion.ts";
+
+export {
+  ASK_USER_QUESTION_TOOL_NAME,
+  OTHER_NOTE_PREFIX,
+  USER_CHOICE_PREFIX,
+  clampQuestionPageIndex,
+  formatOtherNoteMessage,
+  formatUserChoiceMessage,
+  isDynamicQuestionTool,
+  isEditableTarget,
+  normalizeDynamicQuestionInput,
+  parseUserAnswerMessage,
+  stepQuestionPageIndex,
+  type FloatingQuestionItem,
+  type FloatingQuestionOption,
+  type FloatingQuestionTone,
+};
+
 export type ToolConfirmationStatus = "pending" | "approved" | "rejected" | "aborted";
 
 export interface ToolConfirmationBlock {
@@ -27,7 +61,6 @@ export interface ConfirmationSummary {
 
 export const DEFAULT_ABORTED_CONFIRMATION_MESSAGE = "会话已终止，该工具调用未执行";
 export const DEFAULT_REJECT_CONFIRMATION_MESSAGE = "用户终止了该工具调用";
-export const OTHER_NOTE_PREFIX = "用户补充意见：";
 
 const SENSITIVE_KEY_RE =
   /token|secret|password|passwd|api[_-]?key|authorization|cookie|credential|appsecret|access[_-]?token|private[_-]?key/i;
@@ -108,9 +141,7 @@ export function formatToolInputPreview(input: unknown): string {
 }
 
 export function formatOtherNoteDenyMessage(note: string): string {
-  const trimmed = String(note ?? "").trim();
-  if (!trimmed) return "";
-  return `${OTHER_NOTE_PREFIX}${trimmed}`;
+  return formatOtherNoteMessage(note);
 }
 
 function truncateText(text: string, maxLen = 36): string {
@@ -143,6 +174,17 @@ function extractTargetHint(safeInput: unknown): string {
 export function buildConfirmationSummary(
   item: Pick<ToolConfirmationBlock, "toolName" | "toolInput">,
 ): ConfirmationSummary {
+  if (isDynamicQuestionTool(item.toolName)) {
+    const normalized = normalizeDynamicQuestionInput("", item.toolInput);
+    return {
+      title: normalized.title,
+      riskHint: normalized.description || "",
+      connectorLabel: "业务问询",
+      actionLabel: "请选择",
+      targetHint: "",
+    };
+  }
+
   const safeInput = sanitizeToolInputPreview(item.toolInput ?? {});
   const rawName = String(item.toolName || "外部工具").trim() || "外部工具";
   const parts = rawName.split("__");
@@ -283,45 +325,11 @@ export function collectPendingConfirmations(
 }
 
 export function clampConfirmationPageIndex(index: number, total: number): number {
-  if (!Number.isFinite(total) || total <= 0) return 0;
-  if (!Number.isFinite(index) || index < 0) return 0;
-  if (index >= total) return total - 1;
-  return Math.floor(index);
+  return clampQuestionPageIndex(index, total);
 }
 
 export function stepConfirmationPageIndex(current: number, delta: -1 | 1, total: number): number {
-  if (!Number.isFinite(total) || total <= 1) return 0;
-  const safeCurrent = clampConfirmationPageIndex(current, total);
-  return clampConfirmationPageIndex(safeCurrent + delta, total);
-}
-
-export function isEditableTarget(target: unknown): boolean {
-  if (!target || typeof target !== "object") return false;
-  const el = target as {
-    tagName?: unknown;
-    isContentEditable?: unknown;
-    getAttribute?: (name: string) => string | null;
-    closest?: (selector: string) => unknown;
-  };
-  const tag = typeof el.tagName === "string" ? el.tagName.toUpperCase() : "";
-  if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") {
-    return true;
-  }
-  if (el.isContentEditable === true) {
-    return true;
-  }
-  if (typeof el.getAttribute === "function") {
-    const ce = el.getAttribute("contenteditable");
-    if (ce === "" || ce === "true" || ce === "plaintext-only") {
-      return true;
-    }
-  }
-  if (typeof el.closest === "function") {
-    if (el.closest('input, textarea, select, [contenteditable="true"], [contenteditable=""], [contenteditable="plaintext-only"]')) {
-      return true;
-    }
-  }
-  return false;
+  return stepQuestionPageIndex(current, delta, total);
 }
 
 export function collectPendingConfirmationIds(
@@ -395,7 +403,11 @@ export function applyAbortedConfirmationIdsToMessages<T extends { content?: unkn
     if (!Array.isArray(msg.content)) return msg;
     let msgChanged = false;
     const nextContent = msg.content.map((block: unknown) => {
-      if (!isToolConfirmationBlock(block) || block.status !== "pending" || !abortedIds.has(block.toolUseId)) {
+      if (
+        !isToolConfirmationBlock(block) ||
+        block.status !== "pending" ||
+        !abortedIds.has(block.toolUseId)
+      ) {
         return block;
       }
       msgChanged = true;
@@ -412,44 +424,44 @@ export function applyAbortedConfirmationIdsToMessages<T extends { content?: unkn
   return anyChanged ? next : messages;
 }
 
-export interface ToolConfirmationQuestionItem {
-  id: string;
-  title: string;
-  description?: string;
-  options: Array<{
-    id: string;
-    label: string;
-    value: string;
-    tone?: "default" | "primary" | "danger";
-    description?: string;
-  }>;
-  allowCustom?: boolean;
-  customPlaceholder?: string;
-  detailTitle?: string;
-  detailBadge?: string;
-  detailContent?: string;
-}
+export type ToolConfirmationQuestionItem = FloatingQuestionItem;
 
 export function toFloatingQuestionItem(item: ToolConfirmationBlock): {
   question: ToolConfirmationQuestionItem;
   optionMap: Map<string, ConfirmationOption>;
 } {
+  if (isDynamicQuestionTool(item.toolName)) {
+    const question = normalizeDynamicQuestionInput(item.toolUseId, item.toolInput);
+    const optionMap = new Map<string, ConfirmationOption>();
+    question.options.forEach((opt, idx) => {
+      optionMap.set(opt.id, {
+        id: opt.id,
+        label: opt.label,
+        allow: false,
+        denyMessage: formatUserChoiceMessage(idx, opt),
+        description: opt.description,
+      });
+    });
+    return { question, optionMap };
+  }
+
   const summary = buildConfirmationSummary(item);
   const resolvedOptions = resolveConfirmationOptions(item);
   const optionMap = new Map<string, ConfirmationOption>();
   const paramsText = formatToolInputPreview(item.toolInput);
   const hasParams = paramsText !== "{}" && paramsText !== "null" && paramsText !== "";
 
-  const options = resolvedOptions.map((opt, idx) => {
+  const options: FloatingQuestionOption[] = resolvedOptions.map((opt, idx) => {
     optionMap.set(opt.id, opt);
     return {
       id: opt.id,
       label: opt.label,
       value: opt.allow ? "allow" : opt.denyMessage || opt.id,
-      tone: (opt.allow ? "primary" : idx === resolvedOptions.length - 1 ? "danger" : "default") as
-        | "default"
-        | "primary"
-        | "danger",
+      tone: (opt.allow
+        ? "primary"
+        : idx === resolvedOptions.length - 1
+          ? "danger"
+          : "default") as FloatingQuestionTone,
       description: opt.description,
     };
   });

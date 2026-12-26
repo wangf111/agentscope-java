@@ -1,4 +1,4 @@
-/* WorkBuddy-style floating bottom tool confirmation popover */
+/* Generic WorkBuddy-style floating bottom question popover */
 .wb-confirm-dock {
   width: 100%;
   max-width: 100%;
@@ -469,4 +469,44 @@
     padding: 14px 14px 12px;
     border-radius: 16px;
   }
+}
+
+/* Dynamic ask_user_question history card styles */
+.tc-card.is-dynamic-question {
+  gap: 8px;
+}
+
+.tc-card.tc-status-answered {
+  border-color: rgba(31, 138, 59, 0.24);
+}
+
+.tc-status-answered .tc-dot {
+  background: var(--success, #1f8a3b);
+}
+
+.tc-dynamic-desc {
+  margin: 0;
+  font-size: 12.5px;
+  line-height: 1.5;
+  color: var(--text-2, #6e6e73);
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+
+.tc-badge-answered {
+  color: var(--success, #1f8a3b);
+  background: var(--success-soft, rgba(31, 138, 59, 0.1));
+}
+
+.tc-badge-note {
+  color: #1d4ed8;
+  background: rgba(29, 78, 216, 0.08);
+}
+
+.tc-answer-text {
+  font-size: 12.5px;
+  font-weight: 500;
+  color: var(--text-1, #1d1d1f);
+  overflow-wrap: anywhere;
+  word-break: break-word;
 }

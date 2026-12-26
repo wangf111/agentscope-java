@@ -50,6 +50,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.context.annotation.Lazy;
 import org.springframework.stereotype.Component;
 import reactor.core.publisher.Flux;
+import reactor.core.publisher.Mono;
 
 /**
  * Harness middleware that enforces per-tool permission policies. Tools configured with
@@ -93,6 +94,16 @@ public class ToolConfirmationMiddleware implements MiddlewareBase {
         this.coordinator = coordinator;
         this.sessionService = sessionService;
         this.runtimeConnectorSupport = runtimeConnectorSupport;
+    }
+
+    @Override
+    public Mono<String> onSystemPrompt(Agent agent, RuntimeContext ctx, String currentPrompt) {
+        String basePrompt = currentPrompt == null ? "" : currentPrompt;
+        if (basePrompt.contains(AskUserQuestionTool.SYSTEM_PROMPT_MARKER)) {
+            return Mono.just(basePrompt);
+        }
+        String separator = basePrompt.isEmpty() ? "" : (basePrompt.endsWith("\n") ? "\n" : "\n\n");
+        return Mono.just(basePrompt + separator + AskUserQuestionTool.SYSTEM_PROMPT_GUIDANCE);
     }
 
     @Override
@@ -141,7 +152,8 @@ public class ToolConfirmationMiddleware implements MiddlewareBase {
                                 ToolResultState.ERROR));
                 continue;
             }
-            if (POLICY_ALWAYS_ASK.equals(policy)) {
+            boolean isDynamicQuestion = AskUserQuestionTool.isAskUserQuestion(toolUse.getName());
+            if (isDynamicQuestion || POLICY_ALWAYS_ASK.equals(policy)) {
                 Map<String, Object> toolInput = new LinkedHashMap<>();
                 if (toolUse.getInput() != null) {
                     toolInput.putAll(toolUse.getInput());
@@ -153,7 +165,40 @@ public class ToolConfirmationMiddleware implements MiddlewareBase {
                                 toolUse.getName(),
                                 toolInput,
                                 ctx.get(ManagedTurnContext.class));
-                if (decision.allow()) {
+                if (isDynamicQuestion) {
+                    if (decision.allow()) {
+                        shortCircuited.add(
+                                new ShortCircuitedCall(
+                                        toolUse,
+                                        AskUserQuestionTool.MANAGED_APPROVED_FALLBACK_MESSAGE,
+                                        ToolResultState.SUCCESS));
+                        log.info(
+                                "Dynamic question approved without explicit option: session={},"
+                                        + " toolUseId={}",
+                                sessionId,
+                                toolUse.getId());
+                    } else if (AskUserQuestionTool.isUserAnswerReason(decision.reason())) {
+                        shortCircuited.add(
+                                new ShortCircuitedCall(
+                                        toolUse, decision.reason(), ToolResultState.SUCCESS));
+                        log.info(
+                                "Dynamic question answered by user: session={}, toolUseId={}",
+                                sessionId,
+                                toolUse.getId());
+                    } else {
+                        shortCircuited.add(
+                                new ShortCircuitedCall(
+                                        toolUse,
+                                        decision.reason() != null
+                                                ? decision.reason()
+                                                : HUMAN_DENY_MESSAGE,
+                                        ToolResultState.DENIED));
+                        log.info(
+                                "Dynamic question aborted or denied: session={}, toolUseId={}",
+                                sessionId,
+                                toolUse.getId());
+                    }
+                } else if (decision.allow()) {
                     allowed.add(toolUse);
                 } else {
                     shortCircuited.add(

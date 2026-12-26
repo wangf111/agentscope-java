@@ -1,5 +1,10 @@
 import { useState } from "react";
 import {
+  isDynamicQuestionTool,
+  normalizeDynamicQuestionInput,
+  parseUserAnswerMessage,
+} from "../floatingQuestion";
+import {
   DEFAULT_ABORTED_CONFIRMATION_MESSAGE,
   DEFAULT_REJECT_CONFIRMATION_MESSAGE,
   buildConfirmationSummary,
@@ -37,10 +42,81 @@ export function ToolConfirmationCard({
     }
   }
 
+  const isAborted = item.status === "aborted";
+
+  if (isDynamicQuestionTool(item.toolName)) {
+    const question = normalizeDynamicQuestionInput(item.toolUseId, item.toolInput);
+    const parsedAnswer = parseUserAnswerMessage(item.denyMessage);
+    const isAnswered =
+      item.status === "approved" ||
+      (item.status === "rejected" &&
+        (parsedAnswer.kind === "choice" || parsedAnswer.kind === "note"));
+    const visualStatusClass = isAnswered
+      ? "tc-status-answered"
+      : `tc-status-${item.status}`;
+
+    return (
+      <div
+        className={`tc-card is-dynamic-question ${visualStatusClass}${isAborted ? " is-aborted" : ""}`}
+        data-tool-use-id={item.toolUseId}
+        data-dynamic-question="true"
+        aria-disabled={isAborted || undefined}
+      >
+        <div className="tc-head">
+          <div className="tc-title-row">
+            <span className="tc-dot" aria-hidden="true" />
+            <span className="tc-title">{question.title}</span>
+          </div>
+        </div>
+
+        {question.description ? (
+          <p className="tc-dynamic-desc">{question.description}</p>
+        ) : null}
+
+        {item.status === "pending" ? (
+          <div className="tc-dock-hint">
+            <span>等待在底部选框作答</span>
+            {onFocusDock ? (
+              <button type="button" className="tc-dock-focus-btn" onClick={onFocusDock}>
+                展开选框
+              </button>
+            ) : null}
+          </div>
+        ) : item.status === "approved" ? (
+          <div className="tc-status-bar">
+            <span className="tc-badge tc-badge-answered">已确认</span>
+            <span className="tc-answer-text">用户已确认继续</span>
+          </div>
+        ) : item.status === "aborted" ? (
+          <div className="tc-status-bar">
+            <span className="tc-badge tc-badge-aborted">已终止</span>
+            <span className="tc-deny-note">
+              {item.denyMessage || DEFAULT_ABORTED_CONFIRMATION_MESSAGE}
+            </span>
+          </div>
+        ) : parsedAnswer.kind === "choice" ? (
+          <div className="tc-status-bar">
+            <span className="tc-badge tc-badge-answered">已选择</span>
+            <span className="tc-answer-text">{parsedAnswer.text}</span>
+          </div>
+        ) : parsedAnswer.kind === "note" ? (
+          <div className="tc-status-bar">
+            <span className="tc-badge tc-badge-note">已补充意见</span>
+            <span className="tc-answer-text">{parsedAnswer.text}</span>
+          </div>
+        ) : (
+          <div className="tc-status-bar">
+            <span className="tc-badge tc-badge-rejected">已取消</span>
+            {item.denyMessage ? <span className="tc-deny-note">{item.denyMessage}</span> : null}
+          </div>
+        )}
+      </div>
+    );
+  }
+
   const summary = buildConfirmationSummary(item);
   const paramsText = formatToolInputPreview(item.toolInput);
   const hasParams = paramsText !== "{}" && paramsText !== "null" && paramsText !== "";
-  const isAborted = item.status === "aborted";
 
   return (
     <div
