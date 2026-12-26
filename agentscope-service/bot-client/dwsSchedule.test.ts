@@ -6,6 +6,7 @@ import {
   formatBeijingTime,
   triggerSourceLabel,
   actionModeLabel,
+  buildDefaultDwsRouteName,
 } from "./src/dwsSchedule.ts";
 
 test("describeDwsSchedule renders clear Chinese summaries without raw expressions", () => {
@@ -47,4 +48,19 @@ test("formatBeijingTime converts UTC ISO strings to UTC+8 Chinese display", () =
   assert.equal(formatBeijingTime(""), "—");
   assert.equal(triggerSourceLabel("o2o_all"), "我的钉钉单聊");
   assert.equal(actionModeLabel("direct_reply", "【AI 分身回复】"), "带「通过 AI 发送」角标直回（前缀：【AI 分身回复】）");
+});
+
+test("buildDefaultDwsRouteName generates clear Chinese names when user leaves name blank", () => {
+  assert.equal(
+    buildDefaultDwsRouteName("both", "科研助理", "draft_confirm"),
+    "单聊+群@我 · 科研助理 · 草稿确认",
+  );
+  assert.equal(
+    buildDefaultDwsRouteName("o2o_all", "值班助手", "direct_reply"),
+    "单聊 · 值班助手 · 自动直回",
+  );
+  assert.equal(
+    buildDefaultDwsRouteName("at_me", "", "summary_only"),
+    "群@我 · 指定 Bot · 汇总提醒",
+  );
 });

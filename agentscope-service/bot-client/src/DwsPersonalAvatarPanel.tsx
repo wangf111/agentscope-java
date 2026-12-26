@@ -3,6 +3,7 @@ import { getToken } from "./api";
 import { QrCodeSvg } from "./QrCodeSvg";
 import {
   actionModeLabel,
+  buildDefaultDwsRouteName,
   describeDwsSchedule,
   formatBeijingTime,
   triggerSourceLabel,
@@ -161,14 +162,14 @@ function emptyRouteForm(defaultBot?: { id: string; name: string }): RouteFormSta
     contactAllowlistText: "",
     contactBlocklistText: "",
     groupAllowlistText: "",
-    scheduleMode: "off_hours",
+    scheduleMode: "always",
     weekdays: [1, 2, 3, 4, 5],
     startTime: "18:00",
     endTime: "09:00",
     targetAgentId: defaultBot?.id || "",
     targetAgentName: defaultBot?.name || "",
     actionMode: "draft_confirm",
-    replyPrefix: "【AI 分身回复】",
+    replyPrefix: "",
     aiFlagPolicy: "downgrade_to_draft",
   };
 }
@@ -226,14 +227,14 @@ export function DwsPersonalAvatarPanel({ home }: { home: any }) {
   const [loginInfo, setLoginInfo] = useState<DeviceLoginInfo | null>(null);
   const [countdownSec, setCountdownSec] = useState<number>(0);
 
-  // Guardrail form state
+  // Guardrail form state (lives inside collapsible Advanced Guardrails section)
   const [autoMuteMinutes, setAutoMuteMinutes] = useState(15);
   const [maxConsecutiveReplies, setMaxConsecutiveReplies] = useState(3);
   const [fallbackHandoffText, setFallbackHandoffText] = useState("已为您转达本人，稍后回复您");
   const [historyPollEnabled, setHistoryPollEnabled] = useState(false);
   const [profileName, setProfileName] = useState("");
 
-  // Inline confirmation states (zero window.confirm!)
+  // Inline confirmation states (zero window.confirm)
   const [confirmUnbind, setConfirmUnbind] = useState(false);
   const [confirmDeleteRouteId, setConfirmDeleteRouteId] = useState<string | null>(null);
 
@@ -353,7 +354,7 @@ export function DwsPersonalAvatarPanel({ home }: { home: any }) {
         historyPollEnabled,
         profileName,
       });
-      setNotice({ kind: "ok", text: "护栏参数已保存并立即生效。" });
+      setNotice({ kind: "ok", text: "高级护栏参数已保存并立即生效。" });
       await refreshAll();
     } catch (err: any) {
       setNotice({ kind: "err", text: err?.message || "保存护栏配置失败" });
@@ -435,8 +436,14 @@ export function DwsPersonalAvatarPanel({ home }: { home: any }) {
     setNotice(null);
     try {
       const selectedBot = bots.find((b) => b.id === routeForm.targetAgentId);
+      const resolvedBotName =
+        selectedBot?.name || routeForm.targetAgentName.trim() || routeForm.targetAgentId.trim();
+      const resolvedName =
+        routeForm.name.trim() ||
+        buildDefaultDwsRouteName(routeForm.triggerSource, resolvedBotName, routeForm.actionMode);
+
       const payload = {
-        name: routeForm.name.trim(),
+        name: resolvedName,
         enabled: routeForm.enabled,
         priority: Number(routeForm.priority) || 100,
         triggerSource: routeForm.triggerSource,
@@ -450,7 +457,7 @@ export function DwsPersonalAvatarPanel({ home }: { home: any }) {
           endTime: routeForm.endTime,
         },
         targetAgentId: routeForm.targetAgentId.trim(),
-        targetAgentName: selectedBot?.name || routeForm.targetAgentName.trim() || routeForm.targetAgentId.trim(),
+        targetAgentName: resolvedBotName,
         actionMode: routeForm.actionMode,
         replyPrefix: routeForm.replyPrefix.trim(),
         aiFlagPolicy: routeForm.aiFlagPolicy,
@@ -547,6 +554,12 @@ export function DwsPersonalAvatarPanel({ home }: { home: any }) {
     startTime: routeForm.startTime,
     endTime: routeForm.endTime,
   });
+  const selectedBotForPreview = bots.find((b) => b.id === routeForm.targetAgentId);
+  const autoNamePreview = buildDefaultDwsRouteName(
+    routeForm.triggerSource,
+    selectedBotForPreview?.name || routeForm.targetAgentName || routeForm.targetAgentId,
+    routeForm.actionMode,
+  );
 
   return (
     <div className="cc-dws-stack" data-testid="dws-personal-avatar-panel">
@@ -563,8 +576,8 @@ export function DwsPersonalAvatarPanel({ home }: { home: any }) {
         </div>
       ) : null}
 
-      {/* 1. Personal Avatar Status & Guardrails Card */}
-      <section className="cc-card" aria-label="个人钉钉 DWS 分身状态与护栏">
+      {/* 1. Minimal Personal Avatar Main Card */}
+      <section className="cc-card" aria-label="我的个人钉钉 DWS 分身">
         <div className="cc-card-head">
           <div>
             <h2 className="cc-card-title">我的个人钉钉 DWS 分身</h2>
@@ -624,6 +637,10 @@ export function DwsPersonalAvatarPanel({ home }: { home: any }) {
               解绑并销毁凭证
             </button>
           </div>
+        </div>
+
+        <div className="dws-guardrail-summary-hint" data-testid="dws-guardrail-hint">
+          平台已默认开启防抢话静默（{autoMuteMinutes} 分钟）与连续回复保护（{maxConsecutiveReplies} 轮），并保留官方 AI 标记防死循环。
         </div>
 
         {confirmUnbind ? (
@@ -686,86 +703,86 @@ export function DwsPersonalAvatarPanel({ home }: { home: any }) {
           </div>
         ) : null}
 
-        <div className="cc-dws-divider" />
-
-        <div className="cc-form-grid">
-          <label className="cc-field">
-            <span className="cc-label">本人发言后自动静默（分钟，防抢话）</span>
-            <input
-              type="number"
-              className="cc-input"
-              data-testid="dws-auto-mute-input"
-              min={1}
-              max={240}
-              value={autoMuteMinutes}
-              onChange={(e) => setAutoMuteMinutes(Number(e.target.value) || 15)}
-            />
-          </label>
-          <label className="cc-field">
-            <span className="cc-label">单会话连续自动回复熔断上限（轮）</span>
-            <input
-              type="number"
-              className="cc-input"
-              data-testid="dws-max-replies-input"
-              min={1}
-              max={20}
-              value={maxConsecutiveReplies}
-              onChange={(e) => setMaxConsecutiveReplies(Number(e.target.value) || 3)}
-            />
-          </label>
-          <label className="cc-field cc-field--full">
-            <span className="cc-label">熔断兜底转人工话术</span>
-            <input
-              type="text"
-              className="cc-input"
-              data-testid="dws-fallback-text-input"
-              value={fallbackHandoffText}
-              onChange={(e) => setFallbackHandoffText(e.target.value)}
-            />
-          </label>
-          <label className="cc-field">
-            <span className="cc-label">指定钉钉组织 Profile（多组织员工选填）</span>
-            <input
-              type="text"
-              className="cc-input"
-              placeholder="留空则使用默认组织"
-              value={profileName}
-              onChange={(e) => setProfileName(e.target.value)}
-            />
-          </label>
-          <label className="cc-check cc-dws-check-align">
-            <input
-              type="checkbox"
-              checked={historyPollEnabled}
-              onChange={(e) => setHistoryPollEnabled(e.target.checked)}
-            />
-            <span>断线历史兜底轮询（预留开关，默认关闭）</span>
-          </label>
-        </div>
-
-        <div className="cc-actions">
-          <button
-            type="button"
-            className="cc-btn-primary"
-            data-testid="dws-save-settings-btn"
-            disabled={busy}
-            onClick={() => void handleSaveSettings()}
-          >
-            保存护栏配置
-          </button>
-          <span className="cc-hint">
-            平台级四重护栏始终启用：原始事件保留 AI 标记 · 已发回执去重 · 本人发言静默 · 连续回复熔断。
-          </span>
-        </div>
+        {/* 5 engineering guardrail settings collapsed by default */}
+        <details className="dws-advanced-details" data-testid="dws-guardrails-details">
+          <summary data-testid="dws-guardrails-summary">高级护栏设置（选填）</summary>
+          <div className="dws-advanced-body">
+            <div className="cc-form-grid">
+              <label className="cc-field">
+                <span className="cc-label">本人发言后自动静默（分钟，防抢话）</span>
+                <input
+                  type="number"
+                  className="cc-input"
+                  data-testid="dws-auto-mute-input"
+                  min={1}
+                  max={240}
+                  value={autoMuteMinutes}
+                  onChange={(e) => setAutoMuteMinutes(Number(e.target.value) || 15)}
+                />
+              </label>
+              <label className="cc-field">
+                <span className="cc-label">单会话连续自动回复熔断上限（轮）</span>
+                <input
+                  type="number"
+                  className="cc-input"
+                  data-testid="dws-max-replies-input"
+                  min={1}
+                  max={20}
+                  value={maxConsecutiveReplies}
+                  onChange={(e) => setMaxConsecutiveReplies(Number(e.target.value) || 3)}
+                />
+              </label>
+              <label className="cc-field cc-field--full">
+                <span className="cc-label">熔断兜底转人工话术</span>
+                <input
+                  type="text"
+                  className="cc-input"
+                  data-testid="dws-fallback-text-input"
+                  value={fallbackHandoffText}
+                  onChange={(e) => setFallbackHandoffText(e.target.value)}
+                />
+              </label>
+              <label className="cc-field">
+                <span className="cc-label">指定钉钉组织 Profile（多组织员工选填）</span>
+                <input
+                  type="text"
+                  className="cc-input"
+                  placeholder="留空则使用默认组织"
+                  value={profileName}
+                  onChange={(e) => setProfileName(e.target.value)}
+                />
+              </label>
+              <label className="cc-check cc-dws-check-align">
+                <input
+                  type="checkbox"
+                  checked={historyPollEnabled}
+                  onChange={(e) => setHistoryPollEnabled(e.target.checked)}
+                />
+                <span>断线历史兜底轮询（预留开关，默认关闭）</span>
+              </label>
+            </div>
+            <div className="cc-actions">
+              <button
+                type="button"
+                className="cc-btn-primary"
+                data-testid="dws-save-settings-btn"
+                disabled={busy}
+                onClick={() => void handleSaveSettings()}
+              >
+                保存护栏配置
+              </button>
+            </div>
+          </div>
+        </details>
       </section>
 
-      {/* 2. Unified Event Routing Rules Card */}
+      {/* 2. Minimal Unified Event Routing Rules Card */}
       <section className="cc-card" aria-label="统一事件托管路由规则">
         <div className="cc-card-head">
           <div>
             <h2 className="cc-card-title">统一事件托管路由（{routes.length}）</h2>
             <p className="cc-subtitle">
-              按优先级匹配：当 [触发来源] + [匹配条件与北京时间段] → 交给 [指定 Bot] → 执行 [回复动作]
+              3 步配置：选触发消息 → 选目标 Bot → 选处理方式，即可开启分身托管
             </p>
           </div>
           <button
@@ -782,166 +799,41 @@ export function DwsPersonalAvatarPanel({ home }: { home: any }) {
         </div>
 
         {showRouteForm ? (
-          <div className="cc-dws-subcard" data-testid="dws-route-form">
+          <div className="cc-dws-subcard dws-minimal-form" data-testid="dws-route-form">
             <div className="cc-card-head">
-              <h3 className="cc-card-title">{routeForm.id ? "编辑托管规则" : "新增托管路由规则"}</h3>
+              <h3 className="cc-card-title">{routeForm.id ? "编辑托管规则" : "新增托管规则"}</h3>
               <button type="button" className="soft-btn" onClick={() => setShowRouteForm(false)}>
                 收起
               </button>
             </div>
 
+            {/* 3 core questions only */}
+            <div className="dws-step-block">
+              <span className="cc-label">1. 什么消息交给分身？</span>
+              <div className="vsp-freq-row">
+                {(
+                  [
+                    ["o2o_all", "我的钉钉单聊"],
+                    ["at_me", "群 @我"],
+                    ["both", "单聊 + 群 @我"],
+                  ] as const
+                ).map(([val, lbl]) => (
+                  <button
+                    key={val}
+                    type="button"
+                    data-testid={"dws-trigger-" + val}
+                    className={"vsp-pill" + (routeForm.triggerSource === val ? " active" : "")}
+                    onClick={() => setRouteForm((f) => ({ ...f, triggerSource: val }))}
+                  >
+                    {lbl}
+                  </button>
+                ))}
+              </div>
+            </div>
+
             <div className="cc-form-grid">
               <label className="cc-field">
-                <span className="cc-label">规则名称</span>
-                <input
-                  type="text"
-                  className="cc-input"
-                  data-testid="dws-route-name-input"
-                  placeholder="例如：非工作时间单聊自动草稿"
-                  value={routeForm.name}
-                  onChange={(e) => setRouteForm((f) => ({ ...f, name: e.target.value }))}
-                />
-              </label>
-              <label className="cc-field">
-                <span className="cc-label">优先级（数字越小越优先）</span>
-                <input
-                  type="number"
-                  className="cc-input"
-                  value={routeForm.priority}
-                  onChange={(e) => setRouteForm((f) => ({ ...f, priority: Number(e.target.value) || 100 }))}
-                />
-              </label>
-
-              <div className="cc-field cc-field--full">
-                <span className="cc-label">1. 当触发来源</span>
-                <div className="vsp-freq-row">
-                  {(
-                    [
-                      ["o2o_all", "我的钉钉单聊"],
-                      ["at_me", "群 @我"],
-                      ["both", "单聊 + 群 @我"],
-                    ] as const
-                  ).map(([val, lbl]) => (
-                    <button
-                      key={val}
-                      type="button"
-                      className={"vsp-pill" + (routeForm.triggerSource === val ? " active" : "")}
-                      onClick={() => setRouteForm((f) => ({ ...f, triggerSource: val }))}
-                    >
-                      {lbl}
-                    </button>
-                  ))}
-                </div>
-              </div>
-
-              <label className="cc-field">
-                <span className="cc-label">联系人白名单（选填，逗号分隔姓名或 ID）</span>
-                <input
-                  type="text"
-                  className="cc-input"
-                  placeholder="留空表示不限联系人"
-                  value={routeForm.contactAllowlistText}
-                  onChange={(e) => setRouteForm((f) => ({ ...f, contactAllowlistText: e.target.value }))}
-                />
-              </label>
-              <label className="cc-field">
-                <span className="cc-label">联系人黑名单（命中优先排除）</span>
-                <input
-                  type="text"
-                  className="cc-input"
-                  placeholder="例如：重要客户或领导 ID"
-                  value={routeForm.contactBlocklistText}
-                  onChange={(e) => setRouteForm((f) => ({ ...f, contactBlocklistText: e.target.value }))}
-                />
-              </label>
-              <label className="cc-field cc-field--full">
-                <span className="cc-label">指定群白名单（群 @我 时生效，留空表示所有群）</span>
-                <input
-                  type="text"
-                  className="cc-input"
-                  placeholder="填写群 openConversationId，逗号分隔"
-                  value={routeForm.groupAllowlistText}
-                  onChange={(e) => setRouteForm((f) => ({ ...f, groupAllowlistText: e.target.value }))}
-                />
-              </label>
-
-              {/* Visual Beijing-time Hosting Schedule Picker (NO raw expressions!) */}
-              <div className="cc-field cc-field--full">
-                <span className="cc-label">2. 托管时段（可视化北京时间配置）</span>
-                <div className="vsp-wrap">
-                  <div className="vsp-freq-row">
-                    {(
-                      [
-                        ["always", "全天候"],
-                        ["off_hours", "仅非工作时间"],
-                        ["custom", "自定义北京时间段"],
-                      ] as const
-                    ).map(([m, lbl]) => (
-                      <button
-                        key={m}
-                        type="button"
-                        data-testid={"dws-schedule-mode-" + m}
-                        className={"vsp-pill" + (routeForm.scheduleMode === m ? " active" : "")}
-                        onClick={() => setRouteForm((f) => ({ ...f, scheduleMode: m }))}
-                      >
-                        {lbl}
-                      </button>
-                    ))}
-                  </div>
-
-                  {routeForm.scheduleMode === "custom" ? (
-                    <>
-                      <div className="vsp-freq-row">
-                        {WEEKDAY_ITEMS.map((item) => {
-                          const active = routeForm.weekdays.includes(item.day);
-                          return (
-                            <button
-                              key={item.day}
-                              type="button"
-                              className={"vsp-pill" + (active ? " active" : "")}
-                              onClick={() =>
-                                setRouteForm((f) => ({
-                                  ...f,
-                                  weekdays: active
-                                    ? f.weekdays.filter((d) => d !== item.day)
-                                    : [...f.weekdays, item.day].sort((a, b) => a - b),
-                                }))
-                              }
-                            >
-                              {item.label}
-                            </button>
-                          );
-                        })}
-                      </div>
-                      <div className="vsp-inline">
-                        <span className="cc-label">开始时间</span>
-                        <input
-                          type="time"
-                          className="vsp-time-input"
-                          data-testid="dws-schedule-start"
-                          value={routeForm.startTime}
-                          onChange={(e) => setRouteForm((f) => ({ ...f, startTime: e.target.value }))}
-                        />
-                        <span className="cc-label">结束时间</span>
-                        <input
-                          type="time"
-                          className="vsp-time-input"
-                          data-testid="dws-schedule-end"
-                          value={routeForm.endTime}
-                          onChange={(e) => setRouteForm((f) => ({ ...f, endTime: e.target.value }))}
-                        />
-                      </div>
-                    </>
-                  ) : null}
-
-                  <div className="vsp-summary" data-testid="dws-schedule-summary">
-                    生效时段：{schedulePreview}
-                  </div>
-                </div>
-              </div>
-
-              <label className="cc-field">
-                <span className="cc-label">3. 交给指定 Bot</span>
+                <span className="cc-label">2. 交给哪个 Bot？</span>
                 {bots.length > 0 ? (
                   <select
                     className="cc-select"
@@ -978,50 +870,177 @@ export function DwsPersonalAvatarPanel({ home }: { home: any }) {
               </label>
 
               <label className="cc-field">
-                <span className="cc-label">4. 执行回复动作</span>
+                <span className="cc-label">3. 怎么处理？</span>
                 <select
                   className="cc-select"
                   data-testid="dws-route-action-select"
                   value={routeForm.actionMode}
                   onChange={(e) => setRouteForm((f) => ({ ...f, actionMode: e.target.value as any }))}
                 >
-                  <option value="draft_confirm">生成草稿待本人确认（推荐）</option>
-                  <option value="direct_reply">带官方「通过 AI 发送」角标直回</option>
-                  <option value="summary_only">仅汇总提醒（不自动回复）</option>
+                  <option value="draft_confirm">生成草稿待我确认（推荐）</option>
+                  <option value="direct_reply">自动直接回复</option>
+                  <option value="summary_only">仅汇总提醒</option>
                 </select>
               </label>
+            </div>
 
-              {routeForm.actionMode === "direct_reply" || routeForm.actionMode === "draft_confirm" ? (
-                <label className="cc-field cc-field--full">
-                  <span className="cc-label">自定义回复前缀（选填，叠加在官方 AI 角标之上）</span>
-                  <input
-                    type="text"
-                    className="cc-input"
-                    placeholder="例如：【AI 分身回复】"
-                    value={routeForm.replyPrefix}
-                    onChange={(e) => setRouteForm((f) => ({ ...f, replyPrefix: e.target.value }))}
-                  />
-                </label>
-              ) : null}
+            {/* All advanced options collapsed by default */}
+            <details className="dws-advanced-details" data-testid="dws-route-advanced-details">
+              <summary data-testid="dws-route-advanced-summary">更多条件与高级设置（选填）</summary>
+              <div className="dws-advanced-body">
+                <div className="cc-form-grid">
+                  {/* Visual Beijing-time Hosting Schedule Picker */}
+                  <div className="cc-field cc-field--full">
+                    <span className="cc-label">托管时段（可视化北京时间配置，默认全天候）</span>
+                    <div className="vsp-wrap">
+                      <div className="vsp-freq-row">
+                        {(
+                          [
+                            ["always", "全天候"],
+                            ["off_hours", "仅非工作时间"],
+                            ["custom", "自定义北京时间段"],
+                          ] as const
+                        ).map(([m, lbl]) => (
+                          <button
+                            key={m}
+                            type="button"
+                            data-testid={"dws-schedule-mode-" + m}
+                            className={"vsp-pill" + (routeForm.scheduleMode === m ? " active" : "")}
+                            onClick={() => setRouteForm((f) => ({ ...f, scheduleMode: m }))}
+                          >
+                            {lbl}
+                          </button>
+                        ))}
+                      </div>
 
-              <details className="cc-dws-advanced cc-field--full">
-                <summary>高级：防双 AI 死循环策略（检测到对方 messageAiSendFlag 时）</summary>
-                <div className="cc-dws-advanced-body">
+                      {routeForm.scheduleMode === "custom" ? (
+                        <>
+                          <div className="vsp-freq-row">
+                            {WEEKDAY_ITEMS.map((item) => {
+                              const active = routeForm.weekdays.includes(item.day);
+                              return (
+                                <button
+                                  key={item.day}
+                                  type="button"
+                                  className={"vsp-pill" + (active ? " active" : "")}
+                                  onClick={() =>
+                                    setRouteForm((f) => ({
+                                      ...f,
+                                      weekdays: active
+                                        ? f.weekdays.filter((d) => d !== item.day)
+                                        : [...f.weekdays, item.day].sort((a, b) => a - b),
+                                    }))
+                                  }
+                                >
+                                  {item.label}
+                                </button>
+                              );
+                            })}
+                          </div>
+                          <div className="vsp-inline">
+                            <span className="cc-label">开始时间</span>
+                            <input
+                              type="time"
+                              className="vsp-time-input"
+                              data-testid="dws-schedule-start"
+                              value={routeForm.startTime}
+                              onChange={(e) => setRouteForm((f) => ({ ...f, startTime: e.target.value }))}
+                            />
+                            <span className="cc-label">结束时间</span>
+                            <input
+                              type="time"
+                              className="vsp-time-input"
+                              data-testid="dws-schedule-end"
+                              value={routeForm.endTime}
+                              onChange={(e) => setRouteForm((f) => ({ ...f, endTime: e.target.value }))}
+                            />
+                          </div>
+                        </>
+                      ) : null}
+
+                      <div className="vsp-summary" data-testid="dws-schedule-summary">
+                        生效时段：{schedulePreview}
+                      </div>
+                    </div>
+                  </div>
+
                   <label className="cc-field">
-                    <span className="cc-label">对方消息携带 AI 发送标记时的处理方式</span>
+                    <span className="cc-label">规则名称（留空自动生成）</span>
+                    <input
+                      type="text"
+                      className="cc-input"
+                      data-testid="dws-route-name-input"
+                      placeholder={autoNamePreview}
+                      value={routeForm.name}
+                      onChange={(e) => setRouteForm((f) => ({ ...f, name: e.target.value }))}
+                    />
+                  </label>
+                  <label className="cc-field">
+                    <span className="cc-label">优先级（数字越小越优先）</span>
+                    <input
+                      type="number"
+                      className="cc-input"
+                      value={routeForm.priority}
+                      onChange={(e) => setRouteForm((f) => ({ ...f, priority: Number(e.target.value) || 100 }))}
+                    />
+                  </label>
+
+                  <label className="cc-field">
+                    <span className="cc-label">联系人白名单（选填，逗号分隔）</span>
+                    <input
+                      type="text"
+                      className="cc-input"
+                      placeholder="留空表示不限联系人"
+                      value={routeForm.contactAllowlistText}
+                      onChange={(e) => setRouteForm((f) => ({ ...f, contactAllowlistText: e.target.value }))}
+                    />
+                  </label>
+                  <label className="cc-field">
+                    <span className="cc-label">联系人黑名单（命中优先排除）</span>
+                    <input
+                      type="text"
+                      className="cc-input"
+                      placeholder="例如：重要客户或领导 ID"
+                      value={routeForm.contactBlocklistText}
+                      onChange={(e) => setRouteForm((f) => ({ ...f, contactBlocklistText: e.target.value }))}
+                    />
+                  </label>
+                  <label className="cc-field cc-field--full">
+                    <span className="cc-label">指定群白名单（群 @我 时生效，留空表示所有群）</span>
+                    <input
+                      type="text"
+                      className="cc-input"
+                      placeholder="填写群 openConversationId，逗号分隔"
+                      value={routeForm.groupAllowlistText}
+                      onChange={(e) => setRouteForm((f) => ({ ...f, groupAllowlistText: e.target.value }))}
+                    />
+                  </label>
+
+                  <label className="cc-field">
+                    <span className="cc-label">自定义回复前缀（选填）</span>
+                    <input
+                      type="text"
+                      className="cc-input"
+                      placeholder="例如：【AI 分身回复】"
+                      value={routeForm.replyPrefix}
+                      onChange={(e) => setRouteForm((f) => ({ ...f, replyPrefix: e.target.value }))}
+                    />
+                  </label>
+                  <label className="cc-field">
+                    <span className="cc-label">防双 AI 死循环策略（检测到对方 AI 标记时）</span>
                     <select
                       className="cc-select"
                       data-testid="dws-route-aiflag-select"
                       value={routeForm.aiFlagPolicy}
                       onChange={(e) => setRouteForm((f) => ({ ...f, aiFlagPolicy: e.target.value as any }))}
                     >
-                      <option value="downgrade_to_draft">自动降级为草稿待本人确认（默认推荐，防死循环且不漏消息）</option>
+                      <option value="downgrade_to_draft">自动降级为草稿（推荐）</option>
                       <option value="ignore">直接忽略该消息</option>
                     </select>
                   </label>
                 </div>
-              </details>
-            </div>
+              </div>
+            </details>
 
             <div className="cc-actions">
               <button
@@ -1044,7 +1063,7 @@ export function DwsPersonalAvatarPanel({ home }: { home: any }) {
           <div className="cc-hint">正在加载托管规则…</div>
         ) : routes.length === 0 ? (
           <div className="cc-hint">
-            尚未配置托管规则。点击上方「+ 新增托管规则」即可为单聊或群 @我 指定分身处理方式。
+            尚未配置托管规则。点击上方「+ 新增托管规则」，3 步即可开启个人分身。
           </div>
         ) : (
           <div className="cc-dws-list">
@@ -1057,30 +1076,43 @@ export function DwsPersonalAvatarPanel({ home }: { home: any }) {
                       <span className={"cc-badge " + (r.enabled ? "cc-badge--green" : "cc-badge--amber")}>
                         {r.enabled ? "已启用" : "已停用"}
                       </span>
-                      <span className="cc-badge">优先级 {r.priority}</span>
                     </div>
                     <div className="cc-dws-rule-sentence">
                       <strong>当</strong> [{triggerSourceLabel(r.triggerSource)}] + [{describeDwsSchedule(r.scheduleMode, r.scheduleConfig)}]{" "}
                       <strong>→ 交给</strong> [{r.targetAgentName || r.targetAgentId}]{" "}
                       <strong>→ 执行</strong> [{actionModeLabel(r.actionMode, r.replyPrefix)}]
                     </div>
-                    <div className="cc-card-meta">
-                      {r.contactAllowlist?.length ? (
-                        <span className="cc-badge">白名单：{r.contactAllowlist.join("、")}</span>
-                      ) : null}
-                      {r.contactBlocklist?.length ? (
-                        <span className="cc-badge cc-badge--red">黑名单：{r.contactBlocklist.join("、")}</span>
-                      ) : null}
-                      <span className="cc-badge">
-                        AI 标记策略：{r.aiFlagPolicy === "ignore" ? "直接忽略" : "降级为草稿"}
-                      </span>
-                    </div>
+                    {(r.contactAllowlist?.length || r.contactBlocklist?.length || r.aiFlagPolicy === "ignore") ? (
+                      <div className="cc-card-meta">
+                        {r.contactAllowlist?.length ? (
+                          <span className="cc-badge">白名单：{r.contactAllowlist.join("、")}</span>
+                        ) : null}
+                        {r.contactBlocklist?.length ? (
+                          <span className="cc-badge cc-badge--red">黑名单：{r.contactBlocklist.join("、")}</span>
+                        ) : null}
+                        {r.aiFlagPolicy === "ignore" ? (
+                          <span className="cc-badge">AI 标记策略：直接忽略</span>
+                        ) : null}
+                      </div>
+                    ) : null}
                   </div>
                   <div className="cc-actions">
-                    <button type="button" className="soft-btn" disabled={busy} onClick={() => void handleToggleRoute(r)}>
+                    <button
+                      type="button"
+                      className="soft-btn"
+                      data-testid="dws-toggle-route-btn"
+                      disabled={busy}
+                      onClick={() => void handleToggleRoute(r)}
+                    >
                       {r.enabled ? "停用" : "启用"}
                     </button>
-                    <button type="button" className="soft-btn" disabled={busy} onClick={() => startEditRoute(r)}>
+                    <button
+                      type="button"
+                      className="soft-btn"
+                      data-testid="dws-edit-route-btn"
+                      disabled={busy}
+                      onClick={() => startEditRoute(r)}
+                    >
                       编辑
                     </button>
                     {confirmDeleteRouteId === r.id ? (
@@ -1123,7 +1155,7 @@ export function DwsPersonalAvatarPanel({ home }: { home: any }) {
           <div>
             <h2 className="cc-card-title">草稿待确认 & 汇总提醒箱（{drafts.length}）</h2>
             <p className="cc-subtitle">
-              含「生成草稿」规则命中及检测到对方 AI 标记自动降级的消息；确认后带官方「通过 AI 发送」角标发出
+              待确认草稿与 AI 标记降级消息将汇总于此，确认后带官方「通过 AI 发送」角标发出
             </p>
           </div>
           <div className="vsp-freq-row">
@@ -1217,50 +1249,53 @@ export function DwsPersonalAvatarPanel({ home }: { home: any }) {
         )}
       </section>
 
-      {/* 4. Personal Avatar Audit Logs Card */}
-      <section className="cc-card" aria-label="个人分身审计日志">
-        <div className="cc-card-head">
-          <div>
-            <h2 className="cc-card-title">个人分身审计日志（最近 {auditLogs.length} 条）</h2>
-            <p className="cc-subtitle">全部操作、防环拦截、静默、熔断与急停均按北京时间（UTC+8）留痕，仅本人可见</p>
+      {/* 4. Collapsible Personal Avatar Audit Logs */}
+      <details className="cc-card dws-advanced-details dws-audit-details" data-testid="dws-audit-details">
+        <summary className="dws-audit-summary" data-testid="dws-audit-summary">
+          <span>个人分身审计日志（最近 {auditLogs.length} 条）</span>
+          <span className="cc-hint">按北京时间（UTC+8）留痕 · 仅本人可见</span>
+        </summary>
+        <div className="dws-advanced-body">
+          <div className="cc-card-head">
+            <p className="cc-subtitle">全部操作、防环拦截、静默、熔断与急停记录</p>
+            <button type="button" className="soft-btn" disabled={busy} onClick={() => void refreshAll()}>
+              刷新日志
+            </button>
           </div>
-          <button type="button" className="soft-btn" disabled={busy} onClick={() => void refreshAll()}>
-            刷新日志
-          </button>
-        </div>
 
-        {auditLogs.length === 0 ? (
-          <div className="cc-hint">暂无审计记录。</div>
-        ) : (
-          <div className="cc-dws-audit-table-wrap">
-            <table className="cc-dws-audit-table" data-testid="dws-audit-table">
-              <thead>
-                <tr>
-                  <th>时间（北京时间）</th>
-                  <th>事件</th>
-                  <th>判定</th>
-                  <th>原因 / 会话</th>
-                </tr>
-              </thead>
-              <tbody>
-                {auditLogs.map((log) => (
-                  <tr key={log.id}>
-                    <td className="cc-dws-nowrap">{formatBeijingTime(log.createdAt)}</td>
-                    <td>{auditEventLabel(log.eventType)}</td>
-                    <td>
-                      <span className="cc-badge">{log.decision || "—"}</span>
-                    </td>
-                    <td>
-                      {log.reason || "—"}
-                      {log.conversationId ? " · 会话 " + log.conversationId : ""}
-                    </td>
+          {auditLogs.length === 0 ? (
+            <div className="cc-hint">暂无审计记录。</div>
+          ) : (
+            <div className="cc-dws-audit-table-wrap">
+              <table className="cc-dws-audit-table" data-testid="dws-audit-table">
+                <thead>
+                  <tr>
+                    <th>时间（北京时间）</th>
+                    <th>事件</th>
+                    <th>判定</th>
+                    <th>原因 / 会话</th>
                   </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        )}
-      </section>
+                </thead>
+                <tbody>
+                  {auditLogs.map((log) => (
+                    <tr key={log.id}>
+                      <td className="cc-dws-nowrap">{formatBeijingTime(log.createdAt)}</td>
+                      <td>{auditEventLabel(log.eventType)}</td>
+                      <td>
+                        <span className="cc-badge">{log.decision || "—"}</span>
+                      </td>
+                      <td>
+                        {log.reason || "—"}
+                        {log.conversationId ? " · 会话 " + log.conversationId : ""}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </div>
+      </details>
     </div>
   );
 }

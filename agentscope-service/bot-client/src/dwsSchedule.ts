@@ -129,3 +129,24 @@ export function actionModeLabel(mode: string, replyPrefix?: string): string {
   if (mode === "summary_only") return "仅汇总提醒";
   return "生成草稿待本人确认";
 }
+
+export function buildDefaultDwsRouteName(
+  triggerSource: string,
+  botName: string,
+  actionMode: string,
+): string {
+  const srcShort =
+    triggerSource === "o2o_all"
+      ? "单聊"
+      : triggerSource === "at_me"
+        ? "群@我"
+        : "单聊+群@我";
+  const botLabel = String(botName || "").trim() || "指定 Bot";
+  const actShort =
+    actionMode === "direct_reply"
+      ? "自动直回"
+      : actionMode === "summary_only"
+        ? "汇总提醒"
+        : "草稿确认";
+  return srcShort + " · " + botLabel + " · " + actShort;
+}
