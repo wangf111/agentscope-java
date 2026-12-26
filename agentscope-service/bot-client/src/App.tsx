@@ -2,6 +2,7 @@ import { BotMemoryEvolutionPanel } from "./BotMemoryEvolutionPanel";
 import { DingTalkProgressFields, type DingTalkProgressValue, normalizeProgressValue, progressModeLabel } from "./components/DingTalkProgressFields";
 import { ConnectorMarketplaceView } from "./ConnectorMarketplaceView";
 import { BotPlazaPortalView } from "./BotPlazaPortalView";
+import { DesktopSettingsModal, getDesktopBridge } from "./DesktopSettingsModal";
 import { BotConnectorsSection } from "./BotConnectorsSection";
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { api, clearToken, getToken, setToken } from "./api";
@@ -99,6 +100,33 @@ export default function App() {
   const [needCredential, setNeedCredential] = useState(false);
   const [navOpen, setNavOpen] = useState(false);
   const [detailOpen, setDetailOpen] = useState(false);
+  const desktopBridge = getDesktopBridge();
+  const [desktopSettingsOpen, setDesktopSettingsOpen] = useState(false);
+  const [desktopImportSignal, setDesktopImportSignal] = useState<{
+    seq: number;
+    rawText: string;
+    fileName?: string;
+  } | null>(null);
+
+  useEffect(() => {
+    if (!desktopBridge) return;
+    return desktopBridge.onNavigate((payload) => {
+      if (payload.action === "open-plaza") {
+        setView({ kind: "plaza" });
+        setNavOpen(false);
+      } else if (payload.action === "open-desktop-settings") {
+        setDesktopSettingsOpen(true);
+      } else if (payload.action === "import-bot-package" && payload.rawText) {
+        setView({ kind: "plaza" });
+        setNavOpen(false);
+        setDesktopImportSignal({
+          seq: Date.now(),
+          rawText: payload.rawText,
+          fileName: payload.fileName,
+        });
+      }
+    });
+  }, [desktopBridge]);
 
   async function refresh(openPrimary = false) {
     const data = await api.home();
@@ -149,14 +177,23 @@ export default function App() {
   if (!ready) return <div className="login-wrap">加载中…</div>;
   if (!user) {
     return (
-      <Login
-        initialError={error}
-        onDone={async () => {
-          setNavOpen(false);
-          setDetailOpen(false);
-          await refresh(true);
-        }}
-      />
+      <>
+        <Login
+          initialError={error}
+          onDesktopSettings={desktopBridge ? () => setDesktopSettingsOpen(true) : undefined}
+          onDone={async () => {
+            setNavOpen(false);
+            setDetailOpen(false);
+            await refresh(true);
+          }}
+        />
+        {desktopBridge ? (
+          <DesktopSettingsModal
+            open={desktopSettingsOpen}
+            onClose={() => setDesktopSettingsOpen(false)}
+          />
+        ) : null}
+      </>
     );
   }
 
@@ -184,6 +221,7 @@ export default function App() {
           setNavOpen(false);
           setDetailOpen(false);
         }}
+        onDesktopSettings={desktopBridge ? () => setDesktopSettingsOpen(true) : undefined}
       />
       <main className="chat">
         <div className="mobile-bar">
@@ -197,6 +235,7 @@ export default function App() {
             home={home}
             onOpenBot={(agentId) => setView({ kind: "bot", agentId })}
             onRefresh={() => refresh()}
+            desktopImportSignal={desktopImportSignal}
           />
         ) : null}
         {view.kind === "connectors" ? (
@@ -234,6 +273,23 @@ export default function App() {
           onClick={() => {
             setNavOpen(false);
             setDetailOpen(false);
+          }}
+        />
+      ) : null}
+      {desktopBridge ? (
+        <DesktopSettingsModal
+          open={desktopSettingsOpen}
+          onClose={() => setDesktopSettingsOpen(false)}
+          onOpenPlaza={() => {
+            setDesktopSettingsOpen(false);
+            setView({ kind: "plaza" });
+            setNavOpen(false);
+          }}
+          onImportPackage={(pkg) => {
+            setDesktopSettingsOpen(false);
+            setView({ kind: "plaza" });
+            setNavOpen(false);
+            setDesktopImportSignal({ seq: Date.now(), ...pkg });
           }}
         />
       ) : null}
@@ -298,7 +354,7 @@ function CredentialSetup({ onSaved }: { onSaved: () => void }) {
   );
 }
 
-function Login({ onDone, initialError = "" }: { onDone: () => Promise<void>; initialError?: string }) {
+function Login({ onDone, initialError = "", onDesktopSettings }: { onDone: () => Promise<void>; initialError?: string; onDesktopSettings?: () => void }) {
   const [username, setUsername] = useState("admin");
   const [password, setPassword] = useState("admin");
   const [displayName, setDisplayName] = useState("");
@@ -357,6 +413,15 @@ function Login({ onDone, initialError = "" }: { onDone: () => Promise<void>; ini
         >
           {registering ? "已有账号，去登录" : "没有账号，去注册"}
         </button>
+        {onDesktopSettings ? (
+          <button
+            type="button"
+            className="desktop-login-entry"
+            onClick={onDesktopSettings}
+          >
+            桌面设置与更新
+          </button>
+        ) : null}
       </form>
     </div>
   );

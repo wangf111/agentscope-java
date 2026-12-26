@@ -1,0 +1,53 @@
+appId: cn.genomics.harness.desktop
+productName: 华大智能体工作台
+copyright: Copyright © 2026 BGI Research
+directories:
+  output: release
+files:
+  - main.mjs
+  - preload.mjs
+  - config-store.mjs
+  - embedded-server.mjs
+  - updater.mjs
+  - package.json
+extraResources:
+  - from: ../dist
+    to: bot-client-dist
+    filter:
+      - "**/*"
+  - from: ../adapter
+    to: bot-client-adapter
+    filter:
+      - "**/*"
+      - "!**/*.test.mjs"
+      - "!selftest.mjs"
+      - "!data/**"
+linux:
+  target:
+    - dir
+    - AppImage
+  category: Utility
+  maintainer: BGI Research Harness Team <harness@genomics.cn>
+  artifactName: "huada-harness-desktop-${version}-${arch}.${ext}"
+win:
+  target:
+    - target: nsis
+      arch:
+        - x64
+    - target: portable
+      arch:
+        - x64
+  artifactName: "huada-harness-desktop-${version}-${arch}.${ext}"
+nsis:
+  oneClick: false
+  perMachine: false
+  allowToChangeInstallationDirectory: true
+  createDesktopShortcut: true
+  createStartMenuShortcut: true
+  shortcutName: 华大智能体工作台
+mac:
+  target:
+    - dmg
+    - zip
+  category: public.app-category.productivity
+  artifactName: "huada-harness-desktop-${version}-${arch}.${ext}"

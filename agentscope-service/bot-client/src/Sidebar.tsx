@@ -101,6 +101,7 @@ export function Sidebar({
   onOpen,
   onRefresh,
   onLogout,
+  onDesktopSettings,
 }: {
   home: any;
   view: View;
@@ -109,6 +110,7 @@ export function Sidebar({
   onOpen: (view: View) => void;
   onRefresh: () => Promise<void>;
   onLogout: () => void;
+  onDesktopSettings?: () => void;
 }) {
   const primary = home?.bots?.find((bot: any) => bot.agent_id === home.primary_bot_id);
   const [query, setQuery] = useState("");
@@ -808,6 +810,13 @@ export function Sidebar({
         })}
       </div>
       <div className="side-bottom">
+        {onDesktopSettings ? (
+          <button type="button" className="desktop-entry-btn" onClick={onDesktopSettings}>
+            <span className="desktop-entry-dot" />
+            <span className="desktop-entry-label">桌面设置与更新</span>
+            <span className="desktop-entry-tag">桌面端</span>
+          </button>
+        ) : null}
         {userMenu ? (
           <div className="user-menu">
             <button className="sheet-item" onClick={() => { setUserMenu(false); onPlaza(); }}>Bot 广场</button>

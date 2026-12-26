@@ -193,10 +193,12 @@ export function BotPlazaPortalView({
   home,
   onOpenBot,
   onRefresh,
+  desktopImportSignal,
 }: {
   home: any;
   onOpenBot: (agentId: string) => void;
-  onRefresh: () => Promise<void> | void;
+  onRefresh: () => void | Promise<void>;
+  desktopImportSignal?: { seq: number; rawText: string; fileName?: string } | null;
 }) {
   const roles: string[] = home?.user?.roles || [];
   const isAdmin = roles.some((r) => ["admin", "owner", "reviewer"].includes(r));
@@ -239,6 +241,13 @@ export function BotPlazaPortalView({
   const [importOpen, setImportOpen] = useState(false);
   const [importRawText, setImportRawText] = useState("");
   const [importNameOverride, setImportNameOverride] = useState("");
+
+  useEffect(() => {
+    if (!desktopImportSignal?.rawText) return;
+    setImportRawText(desktopImportSignal.rawText);
+    setImportNameOverride("");
+    setImportOpen(true);
+  }, [desktopImportSignal]);
   const [importResult, setImportResult] = useState<ImportSuccessState | null>(null);
 
   const mySubmissions = useMemo(
