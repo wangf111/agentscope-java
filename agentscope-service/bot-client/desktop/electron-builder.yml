@@ -3,12 +3,18 @@ productName: 华大智能体工作台
 copyright: Copyright © 2026 BGI Research
 directories:
   output: release
+  buildResources: build
+publish:
+  - provider: generic
+    url: https://updates.invalid/huada-harness-desktop/
 files:
   - main.mjs
   - preload.mjs
   - config-store.mjs
   - embedded-server.mjs
   - updater.mjs
+  - enterprise-defaults.json
+  - build/icon.png
   - package.json
 extraResources:
   - from: ../dist
@@ -22,7 +28,12 @@ extraResources:
       - "!**/*.test.mjs"
       - "!selftest.mjs"
       - "!data/**"
+  - from: enterprise-defaults.json
+    to: enterprise-defaults.json
+  - from: build/icon.png
+    to: build/icon.png
 linux:
+  icon: build/icon.png
   target:
     - dir
     - AppImage
@@ -30,6 +41,7 @@ linux:
   maintainer: BGI Research Harness Team <harness@genomics.cn>
   artifactName: "huada-harness-desktop-${version}-${arch}.${ext}"
 win:
+  icon: build/icon.ico
   target:
     - target: nsis
       arch:
@@ -45,7 +57,12 @@ nsis:
   createDesktopShortcut: true
   createStartMenuShortcut: true
   shortcutName: 华大智能体工作台
+  deleteAppDataOnUninstall: false
+  installerIcon: build/icon.ico
+  uninstallerIcon: build/icon.ico
+  installerHeaderIcon: build/icon.ico
 mac:
+  icon: build/icon.png
   target:
     - dmg
     - zip

@@ -13,7 +13,11 @@
     "pack:linux": "electron-builder --linux dir --config electron-builder.yml",
     "dist:linux": "electron-builder --linux dir AppImage --config electron-builder.yml",
     "dist:win": "electron-builder --win nsis portable --config electron-builder.yml",
+    "dist:win:nsis": "electron-builder --win nsis --config electron-builder.yml",
     "dist:mac": "electron-builder --mac dmg zip --config electron-builder.yml"
+  },
+  "dependencies": {
+    "electron-updater": "^6.3.9"
   },
   "devDependencies": {
     "electron": "^35.2.0",

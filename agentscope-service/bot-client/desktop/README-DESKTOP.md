@@ -74,3 +74,7 @@ npm run dist:mac
 - Linux: `sha256sum release/huada-harness-desktop-0.2.0-x64.AppImage`
 - macOS: `shasum -a 256 release/huada-harness-desktop-0.2.0-arm64.dmg`
 - Windows PowerShell: `Get-FileHash release\huada-harness-desktop-0.2.0-x64.exe -Algorithm SHA256`
+
+## Windows 原生发版模板
+
+Windows NSIS 发版工作流模板位于 `agentscope-service/bot-client/desktop/docs/desktop-windows-release.yml`。启用 GitHub Actions 自动发版时，可将该模板复制至仓库 `.github/workflows/desktop-windows-release.yml`。

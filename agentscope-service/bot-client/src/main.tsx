@@ -6,6 +6,7 @@ import "./connectors.css";
 import "./bot-portal.css";
 import "./bot-memory.css";
 import "./desktop-settings.css";
+import "./desktop-releases.css";
 import "./floating-question-popover.css";
 import "./enterprise-roles.css";
 import "./quota-audit.css";

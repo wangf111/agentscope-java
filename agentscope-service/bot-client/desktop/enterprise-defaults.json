@@ -1,0 +1,8 @@
+{
+  "mode": "remote",
+  "remoteUrl": "",
+  "backendServiceUrl": "",
+  "updateFeedUrl": "",
+  "allowInsecureIntranetUpdate": true,
+  "minimizeToTray": true
+}

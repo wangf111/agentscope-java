@@ -9,6 +9,7 @@ export default defineConfig({
     port: 52774,
     proxy: {
       "/bot-plaza": adapter,
+      "/desktop-updates": adapter,
       "/sessions": adapter,
       "/chat": adapter,
       "/agent": adapter,

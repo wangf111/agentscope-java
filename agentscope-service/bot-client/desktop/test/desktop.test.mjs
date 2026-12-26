@@ -1,53 +1,69 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import crypto from "node:crypto";
+import { EventEmitter } from "node:events";
 import fs from "node:fs";
 import http from "node:http";
 import os from "node:os";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
+import { createDesktopReleaseManager } from "../../adapter/desktop-releases.mjs";
 import {
   APP_DISPLAY_NAME,
   createConfigStore,
   DEFAULT_CONFIG,
   INVALID_UPDATE_FEED_URL_ERROR,
   isAllowedHttpOrHttpsUrl,
+  loadEnterpriseDefaults,
   sanitizeWindowBounds,
+  validateRemoteServerUrl,
   validateUpdateFeedUrl,
 } from "../config-store.mjs";
 import { startEmbeddedServer } from "../embedded-server.mjs";
 import {
   checkForUpdates,
   compareSemver,
+  deriveUpdateFeedUrl,
+  createElectronAutoUpdaterBridge,
   downloadAndVerifyUpdate,
   normalizeManifest,
+  parseLatestYml,
   validateUpdateUrl,
 } from "../updater.mjs";
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const DESKTOP_ROOT = path.resolve(__dirname, "..");
+const BOT_CLIENT_ROOT = path.resolve(DESKTOP_ROOT, "..");
 
 function mkTmpDir(prefix) {
   return fs.mkdtempSync(path.join(os.tmpdir(), prefix));
 }
 
-test("config-store: defaults leave updateFeedUrl empty and persist sanitized changes", () => {
+test("config-store: defaults use remote mode with empty URLs and persist sanitized changes", () => {
   const dir = mkTmpDir("harness-cfg-");
   try {
     assert.equal(APP_DISPLAY_NAME, "华大智能体工作台");
+    assert.equal(DEFAULT_CONFIG.mode, "remote");
+    assert.equal(DEFAULT_CONFIG.remoteUrl, "");
+    assert.equal(DEFAULT_CONFIG.backendServiceUrl, "");
     assert.equal(DEFAULT_CONFIG.updateFeedUrl, "");
     const store = createConfigStore(path.join(dir, "desktop-config.json"));
     const initial = store.load();
-    assert.equal(initial.mode, "embedded");
+    assert.equal(initial.mode, "remote");
+    assert.equal(initial.remoteUrl, "");
     assert.equal(initial.updateFeedUrl, "");
     assert.equal(initial.minimizeToTray, true);
 
     const saved = store.save({
       mode: "remote",
       remoteUrl: "  http://10.1.2.3:52774  ",
-      updateFeedUrl: "http://192.168.10.5/releases/latest.json",
+      updateFeedUrl: "http://192.168.10.5/releases/latest.yml",
       minimizeToTray: false,
       unknownSecretToken: "should-be-dropped",
     });
     assert.equal(saved.mode, "remote");
     assert.equal(saved.remoteUrl, "http://10.1.2.3:52774");
-    assert.equal(saved.updateFeedUrl, "http://192.168.10.5/releases/latest.json");
+    assert.equal(saved.updateFeedUrl, "http://192.168.10.5/releases/latest.yml");
     assert.equal(saved.minimizeToTray, false);
     assert.equal("unknownSecretToken" in saved, false);
 
@@ -56,6 +72,72 @@ test("config-store: defaults leave updateFeedUrl empty and persist sanitized cha
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test("config-store: loadEnterpriseDefaults strictly whitelists 6 non-secret fields and respects merge priority", () => {
+  const dir = mkTmpDir("harness-ent-");
+  try {
+    const defaultsPath = path.join(dir, "enterprise-defaults.json");
+    fs.writeFileSync(
+      defaultsPath,
+      JSON.stringify({
+        mode: "remote",
+        remoteUrl: "  https://harness.example.internal  ",
+        updateFeedUrl: "https://updates.example.internal/desktop/",
+        minimizeToTray: false,
+        apiKey: "MUST_BE_DROPPED",
+        appSecret: "MUST_BE_DROPPED",
+        token: "MUST_BE_DROPPED",
+        windowBounds: { width: 100 },
+      }),
+    );
+
+    const loaded = loadEnterpriseDefaults(defaultsPath);
+    assert.deepEqual(loaded, {
+      mode: "remote",
+      remoteUrl: "https://harness.example.internal",
+      updateFeedUrl: "https://updates.example.internal/desktop/",
+      minimizeToTray: false,
+    });
+    assert.equal("apiKey" in loaded, false);
+    assert.equal("appSecret" in loaded, false);
+    assert.equal("token" in loaded, false);
+    assert.equal("windowBounds" in loaded, false);
+
+    const cfgPath = path.join(dir, "desktop-config.json");
+    const store = createConfigStore(cfgPath, { enterpriseDefaultsPath: defaultsPath });
+
+    // Before user saves: enterprise defaults override DEFAULT_CONFIG
+    const fromDefaults = store.load();
+    assert.equal(fromDefaults.remoteUrl, "https://harness.example.internal");
+    assert.equal(fromDefaults.updateFeedUrl, "https://updates.example.internal/desktop/");
+    assert.equal(fromDefaults.minimizeToTray, false);
+
+    // After user saves: user desktop-config.json overrides enterprise-defaults.json
+    store.save({ remoteUrl: "https://custom.example.internal", minimizeToTray: true });
+    const overridden = store.load();
+    assert.equal(overridden.remoteUrl, "https://custom.example.internal");
+    assert.equal(overridden.minimizeToTray, true);
+    assert.equal(overridden.updateFeedUrl, "https://updates.example.internal/desktop/");
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("config-store: validateRemoteServerUrl enforces safe http/https URLs", () => {
+  assert.equal(validateRemoteServerUrl("").ok, false);
+  assert.deepEqual(validateRemoteServerUrl("", { allowEmpty: true }), { ok: true, normalized: "" });
+  assert.deepEqual(validateRemoteServerUrl("https://harness.example.internal"), {
+    ok: true,
+    normalized: "https://harness.example.internal",
+  });
+  assert.deepEqual(validateRemoteServerUrl("http://10.0.1.5:52774"), {
+    ok: true,
+    normalized: "http://10.0.1.5:52774",
+  });
+  assert.equal(validateRemoteServerUrl("http://public-untrusted.example.com").ok, false);
+  assert.equal(validateRemoteServerUrl("javascript:alert(1)").ok, false);
+  assert.equal(validateRemoteServerUrl("file:///C:/Windows/System32").ok, false);
 });
 
 test("config-store: sanitizeWindowBounds enforces min size and corrects off-screen coordinates", () => {
@@ -91,7 +173,6 @@ test("embedded-server: serves static dist files, SPA fallback, /healthz, and pro
   fs.writeFileSync(path.join(distDir, "index.html"), "<!doctype html><html><body>OK-SPA</body></html>");
   fs.writeFileSync(path.join(distDir, "app.js"), "console.log('ok');");
 
-  // Mock upstream adapter
   const mockAdapter = http.createServer((req, res) => {
     if (req.url === "/health") {
       res.writeHead(200, { "Content-Type": "application/json" });
@@ -135,6 +216,167 @@ test("embedded-server: serves static dist files, SPA fallback, /healthz, and pro
     await new Promise((resolve) => mockAdapter.close(resolve));
     fs.rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test("updater: parseLatestYml parses generic provider latest.yml with SHA512 and resolves artifact URL", () => {
+  const payload = Buffer.from("fake-windows-nsis-installer-bytes");
+  const sha512 = crypto.createHash("sha512").update(payload).digest("base64");
+  const yml = [
+    "version: 0.2.0",
+    "files:",
+    "  - url: huada-harness-desktop-0.2.0-x64.exe",
+    `    sha512: ${sha512}`,
+    `    size: ${payload.length}`,
+    "path: huada-harness-desktop-0.2.0-x64.exe",
+    `sha512: ${sha512}`,
+    "releaseDate: '2026-12-26T12:00:00.000Z'",
+    "releaseNotes: |",
+    "  - 支持 Windows NSIS 安装包",
+    "  - 支持内网 generic latest.yml 自动更新",
+  ].join("\n");
+
+  const parsed = parseLatestYml(yml, "http://10.0.0.8:8080/releases/", { platformKey: "win32-x64" });
+  assert.equal(parsed.sourceFormat, "electron-builder-latest-yml");
+  assert.equal(parsed.version, "0.2.0");
+  assert.equal(parsed.pubDate, "2026-12-26T12:00:00.000Z");
+  assert.match(parsed.notes, /Windows NSIS/);
+  assert.equal(parsed.platforms["win32-x64"].url, "http://10.0.0.8:8080/releases/huada-harness-desktop-0.2.0-x64.exe");
+  assert.equal(parsed.platforms["win32-x64"].sha512, sha512);
+  assert.equal(parsed.platforms["win32-x64"].size, payload.length);
+});
+
+test("updater: generic latest.yml E2E over local HTTP (available + SHA512 verify + offline graceful fallback)", async () => {
+  const dir = mkTmpDir("harness-yml-");
+  const exePayload = Buffer.from("MZ-simulated-nsis-installer-payload-v0.2.0");
+  const sha512 = crypto.createHash("sha512").update(exePayload).digest("base64");
+  const latestYml = [
+    "version: 0.2.0",
+    "files:",
+    "  - url: huada-harness-desktop-0.2.0-x64.exe",
+    `    sha512: ${sha512}`,
+    `    size: ${exePayload.length}`,
+    "path: huada-harness-desktop-0.2.0-x64.exe",
+    `sha512: ${sha512}`,
+    "releaseDate: '2026-12-26T13:30:00.000Z'",
+  ].join("\n");
+
+  const server = http.createServer((req, res) => {
+    if (req.url === "/releases/latest.yml") {
+      res.writeHead(200, { "Content-Type": "text/yaml; charset=utf-8" });
+      res.end(latestYml);
+      return;
+    }
+    if (req.url === "/releases/huada-harness-desktop-0.2.0-x64.exe") {
+      res.writeHead(200, { "Content-Type": "application/octet-stream", "Content-Length": String(exePayload.length) });
+      res.end(exePayload);
+      return;
+    }
+    res.writeHead(404);
+    res.end();
+  });
+
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const port = server.address().port;
+  const feedDirUrl = `http://127.0.0.1:${port}/releases/`;
+
+  try {
+    // Generic directory URL automatically resolves to /releases/latest.yml
+    const check = await checkForUpdates({
+      currentVersion: "0.1.0",
+      feedUrl: feedDirUrl,
+      platformKey: "win32-x64",
+      silentOnNetworkError: true,
+    });
+    assert.equal(check.status, "available");
+    assert.equal(check.latestVersion, "0.2.0");
+    assert.equal(check.artifact.sha512, sha512);
+
+    const downloaded = await downloadAndVerifyUpdate({ artifact: check.artifact, destDir: dir });
+    assert.equal(downloaded.verified, true);
+    assert.equal(downloaded.sha512, sha512);
+    assert.equal(fs.existsSync(downloaded.filePath), true);
+  } finally {
+    await new Promise((resolve) => server.close(resolve));
+  }
+
+  // Server is now closed -> offline graceful fallback without throwing
+  const offline = await checkForUpdates({
+    currentVersion: "0.1.0",
+    feedUrl: feedDirUrl,
+    platformKey: "win32-x64",
+    silentOnNetworkError: true,
+  });
+  assert.equal(offline.status, "offline-fallback");
+  assert.equal(offline.silent, true);
+  fs.rmSync(dir, { recursive: true, force: true });
+});
+
+test("updater: createElectronAutoUpdaterBridge skips network when unconfigured, handles available and offline fallback", async () => {
+  let feedCalls = 0;
+  let checkCalls = 0;
+  const mockUpdater = new EventEmitter();
+  mockUpdater.autoDownload = true;
+  mockUpdater.autoInstallOnAppQuit = false;
+  mockUpdater.setFeedURL = (opts) => {
+    feedCalls++;
+    mockUpdater.lastFeed = opts;
+  };
+  mockUpdater.checkForUpdates = async () => {
+    checkCalls++;
+    if (mockUpdater.failMode) {
+      throw new Error("ECONNREFUSED intranet update host");
+    }
+    const info = {
+      version: "0.2.0",
+      releaseDate: "2026-12-26T13:00:00.000Z",
+      files: [{ url: "huada-harness-desktop-0.2.0-x64.exe", sha512: "x".repeat(88), size: 12345 }],
+    };
+    mockUpdater.emit("update-available", info);
+    return { updateInfo: info };
+  };
+  mockUpdater.downloadUpdate = async () => {
+    mockUpdater.emit("download-progress", { percent: 50, transferred: 500, total: 1000 });
+    mockUpdater.emit("update-downloaded", { version: "0.2.0" });
+  };
+  mockUpdater.quitAndInstall = () => {};
+
+  const statuses = [];
+  let cfg = { updateFeedUrl: "", allowInsecureIntranetUpdate: true };
+  const bridge = createElectronAutoUpdaterBridge({
+    autoUpdater: mockUpdater,
+    currentVersion: "0.1.0",
+    getConfig: () => cfg,
+    onStatus: (s) => statuses.push(s),
+  });
+
+  assert.equal(mockUpdater.autoDownload, false);
+  assert.equal(mockUpdater.autoInstallOnAppQuit, true);
+
+  // 1. Unconfigured -> 0 network requests
+  const unconf = await bridge.checkForUpdates({ silent: true });
+  assert.equal(unconf.status, "unconfigured");
+  assert.equal(feedCalls, 0);
+  assert.equal(checkCalls, 0);
+
+  // 2. Configured -> finds 0.2.0 and strips trailing latest.yml for generic feed URL
+  cfg = { updateFeedUrl: "http://10.0.0.8:8080/releases/latest.yml", allowInsecureIntranetUpdate: true };
+  const avail = await bridge.checkForUpdates({ silent: true });
+  assert.equal(avail.status, "available");
+  assert.equal(avail.latestVersion, "0.2.0");
+  assert.deepEqual(mockUpdater.lastFeed, { provider: "generic", url: "http://10.0.0.8:8080/releases/" });
+
+  // 3. Download + downloaded event
+  const dl = await bridge.downloadUpdate();
+  assert.equal(dl.status, "downloaded");
+  assert.equal(dl.verified, true);
+
+  // 4. Offline error -> graceful offline-fallback, no throw
+  mockUpdater.failMode = true;
+  const offline = await bridge.checkForUpdates({ silent: true });
+  assert.equal(offline.status, "offline-fallback");
+  assert.equal(offline.silent, true);
+  assert.ok(statuses.some((s) => s.status === "available"));
+  assert.ok(statuses.some((s) => s.status === "offline-fallback"));
 });
 
 test("updater: semver comparison and GitHub Releases manifest normalization", () => {
@@ -236,11 +478,9 @@ test("updater E2E over local HTTP: unconfigured, available + SHA256 pass, downgr
   const feedUrl = `http://127.0.0.1:${server.address().port}/latest.json`;
 
   try {
-    // 1. Unconfigured
     const unconf = await checkForUpdates({ currentVersion: "0.1.0", feedUrl: "" });
     assert.equal(unconf.status, "unconfigured");
 
-    // 2. Available + verified download
     mode = "good";
     const avail = await checkForUpdates({ currentVersion: "0.1.0", feedUrl, platformKey: "linux-x64" });
     assert.equal(avail.status, "available");
@@ -252,13 +492,11 @@ test("updater E2E over local HTTP: unconfigured, available + SHA256 pass, downgr
     assert.equal(downloaded.sha256, goodSha);
     assert.equal(fs.existsSync(downloaded.filePath), true);
 
-    // 3. Downgrade blocked
     mode = "downgrade";
     const down = await checkForUpdates({ currentVersion: "0.1.0", feedUrl, platformKey: "linux-x64" });
     assert.equal(down.status, "up-to-date");
     assert.equal(down.downgradeBlocked, true);
 
-    // 4. Illegal URL blocked
     mode = "bad-url";
     await assert.rejects(
       () => checkForUpdates({ currentVersion: "0.1.0", feedUrl, platformKey: "linux-x64" }),
@@ -266,7 +504,6 @@ test("updater E2E over local HTTP: unconfigured, available + SHA256 pass, downgr
     );
     assert.throws(() => validateUpdateUrl("ftp://127.0.0.1/latest.json"), /安全协议白名单/);
 
-    // 5. SHA256 tamper -> rejected AND temp file deleted
     mode = "tampered";
     const tamperCheck = await checkForUpdates({ currentVersion: "0.1.0", feedUrl, platformKey: "linux-x64" });
     const tamperDir = path.join(dir, "tamper-test");
@@ -322,11 +559,143 @@ test("config-store: save rejects invalid updateFeedUrl without overwriting persi
     );
   }
 
-  // Persisted value on disk must remain unchanged
   assert.equal(store.load().updateFeedUrl, "https://intranet.local/latest.json");
 
-  // Clearing to empty string is allowed
   const cleared = store.save({ updateFeedUrl: "   " });
   assert.equal(cleared.updateFeedUrl, "");
   assert.equal(store.load().updateFeedUrl, "");
+  fs.rmSync(dir, { recursive: true, force: true });
+});
+
+test("assets: brand icons, favicon.ico, index.html link, and clean enterprise-defaults.json exist", () => {
+  const faviconPath = path.join(BOT_CLIENT_ROOT, "public", "favicon.ico");
+  const icoPath = path.join(DESKTOP_ROOT, "build", "icon.ico");
+  const pngPath = path.join(DESKTOP_ROOT, "build", "icon.png");
+  const indexHtmlPath = path.join(BOT_CLIENT_ROOT, "index.html");
+  const defaultsPath = path.join(DESKTOP_ROOT, "enterprise-defaults.json");
+
+  assert.equal(fs.existsSync(faviconPath), true, "public/favicon.ico must exist");
+  assert.equal(fs.existsSync(icoPath), true, "desktop/build/icon.ico must exist");
+  assert.equal(fs.existsSync(pngPath), true, "desktop/build/icon.png must exist");
+  assert.ok(fs.statSync(faviconPath).size > 500);
+  assert.ok(fs.statSync(icoPath).size > 5000);
+  assert.ok(fs.statSync(pngPath).size > 5000);
+
+  const html = fs.readFileSync(indexHtmlPath, "utf8");
+  assert.match(html, /rel="icon"[^>]*href="\/favicon\.ico"/);
+
+  const defaults = JSON.parse(fs.readFileSync(defaultsPath, "utf8"));
+  assert.equal(defaults.mode, "remote");
+  assert.equal(defaults.remoteUrl, "");
+  assert.equal(defaults.backendServiceUrl, "");
+  assert.equal(defaults.updateFeedUrl, "");
+});
+
+
+test("updater: deriveUpdateFeedUrl automatically derives <serverUrl>/desktop-updates/ and respects explicit override", () => {
+  assert.equal(
+    deriveUpdateFeedUrl({ mode: "remote", remoteUrl: "https://harness.example.internal" }),
+    "https://harness.example.internal/desktop-updates/",
+  );
+  assert.equal(
+    deriveUpdateFeedUrl({ mode: "remote", remoteUrl: "https://harness.example.internal/" }),
+    "https://harness.example.internal/desktop-updates/",
+  );
+  assert.equal(
+    deriveUpdateFeedUrl({ mode: "remote", remoteUrl: "http://10.0.1.5:52774/app/" }),
+    "http://10.0.1.5:52774/app/desktop-updates/",
+  );
+  assert.equal(
+    deriveUpdateFeedUrl({ mode: "embedded", backendServiceUrl: "http://10.0.1.5:52775" }),
+    "http://10.0.1.5:52775/desktop-updates/",
+  );
+  assert.equal(
+    deriveUpdateFeedUrl({ mode: "remote", remoteUrl: "https://harness.example.internal", updateFeedUrl: "https://cdn.example.internal/custom/" }),
+    "https://cdn.example.internal/custom/",
+  );
+  assert.equal(deriveUpdateFeedUrl({ mode: "remote", remoteUrl: "" }, ""), "");
+});
+
+test("updater: full E2E with real adapter desktop-releases server (auto-derived /desktop-updates/ -> check -> download -> SHA512 verify)", async () => {
+  const serverDir = mkTmpDir("harness-e2e-srv-");
+  const downloadDir = mkTmpDir("harness-e2e-dl-");
+  const manager = createDesktopReleaseManager({ updatesDir: serverDir });
+  const adminUser = { id: "u-admin", username: "admin", enterprise_roles: ["member", "admin"] };
+  const json = (res, status, payload) => {
+    res.writeHead(status, { "Content-Type": "application/json; charset=utf-8" });
+    res.end(JSON.stringify(payload));
+  };
+  const fail = (res, status, message) => json(res, status, { error: message, detail: message });
+
+  const server = http.createServer(async (req, res) => {
+    const url = new URL(req.url, `http://${req.headers.host || "127.0.0.1"}`);
+    const pathname = url.pathname;
+    const method = req.method || "GET";
+    try {
+      if (await manager.handlePublicRoute({ req, res, pathname, method, json, fail })) return;
+      if (await manager.handleAdminRoute({ req, res, url, pathname, method, user: adminUser, json, fail })) return;
+      fail(res, 404, "Not Found");
+    } catch (err) {
+      fail(res, err?.status || 500, err?.message || "err");
+    }
+  });
+
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const serverUrl = `http://127.0.0.1:${server.address().port}`;
+
+  try {
+    // 1. Before any release: auto-derived feed gracefully degrades without throwing
+    const derivedFeed = deriveUpdateFeedUrl({ mode: "remote", remoteUrl: serverUrl });
+    assert.equal(derivedFeed, `${serverUrl}/desktop-updates/`);
+
+    const beforeRelease = await checkForUpdates({
+      currentVersion: "0.1.0",
+      feedUrl: derivedFeed,
+      platformKey: "win32-x64",
+      silentOnNetworkError: true,
+    });
+    assert.equal(beforeRelease.status, "offline-fallback");
+    assert.equal(beforeRelease.silent, true);
+
+    // 2. Admin uploads v0.2.0 Windows PE (.exe) installer
+    const exeBytes = Buffer.concat([Buffer.from([0x4d, 0x5a, 0x90, 0x00]), crypto.randomBytes(8192)]);
+    const expectedSha512 = crypto.createHash("sha512").update(exeBytes).digest("base64");
+    const uploadRes = await fetch(`${serverUrl}/bot-plaza/desktop-releases`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/octet-stream",
+        "X-Release-Version": "0.2.0",
+        "X-Release-Filename": "Huada-Harness-Setup-0.2.0.exe",
+        "X-Release-Notes-Base64": Buffer.from("极简零配置自动更新测试版", "utf8").toString("base64"),
+      },
+      body: exeBytes,
+    });
+    assert.equal(uploadRes.status, 201);
+
+    // 3. Desktop client checks auto-derived /desktop-updates/ and discovers v0.2.0
+    const checkRes = await checkForUpdates({
+      currentVersion: "0.1.0",
+      feedUrl: derivedFeed,
+      platformKey: "win32-x64",
+      silentOnNetworkError: true,
+    });
+    assert.equal(checkRes.status, "available");
+    assert.equal(checkRes.latestVersion, "0.2.0");
+    assert.equal(checkRes.notes, "极简零配置自动更新测试版");
+    assert.equal(checkRes.artifact.sha512, expectedSha512);
+
+    // 4. Desktop client downloads .exe and verifies SHA512 100% match
+    const dlRes = await downloadAndVerifyUpdate({
+      artifact: checkRes.artifact,
+      destDir: downloadDir,
+    });
+    assert.equal(dlRes.verified, true);
+    assert.equal(dlRes.sha512, expectedSha512);
+    assert.equal(dlRes.bytes, exeBytes.length);
+    assert.deepEqual(fs.readFileSync(dlRes.filePath), exeBytes);
+  } finally {
+    await new Promise((resolve) => server.close(resolve));
+    fs.rmSync(serverDir, { recursive: true, force: true });
+    fs.rmSync(downloadDir, { recursive: true, force: true });
+  }
 });

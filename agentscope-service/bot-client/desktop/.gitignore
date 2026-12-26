@@ -2,7 +2,6 @@ node_modules/
 release/
 dist/
 out/
-build/
 .cache/
 *.AppImage
 *.deb
@@ -18,3 +17,7 @@ win-unpacked/
 mac/
 mac-arm64/
 latest*.yml
+SHA256SUMS.txt
+!build/
+!build/icon.ico
+!build/icon.png

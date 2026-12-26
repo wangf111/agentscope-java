@@ -21,6 +21,7 @@ const MIME_TYPES = {
 
 const API_PREFIXES = [
   "/bot-plaza",
+  "/desktop-updates",
   "/sessions",
   "/chat",
   "/agent",

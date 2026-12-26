@@ -118,6 +118,7 @@ import { handleBotPortalRoute } from "./bot-portal-routes.mjs";
 import { handleTokenUsageRoute } from "./token-usage-routes.mjs";
 import { handleModelConfigRoute } from "./model-config-routes.mjs";
 import { checkQuotaBeforeChat, handleQuotaAuditRoute } from "./quota-audit-routes.mjs";
+import { createDesktopReleaseManager } from "./desktop-releases.mjs";
 import { captureExplicitTurnMemories, handleBotMemoryRoute, injectMemoryContextForTurn } from "./bot-memory-routes.mjs";
 import { DispatchQueueWorker } from "./dispatch-queue.mjs";
 import { BotCommOrchestrator } from "./bot-comm.mjs";
@@ -126,6 +127,7 @@ import { handleBotCommMcpRequest } from "./bot-comm-mcp.mjs";
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(__dirname, "..");
 const DATA_DIR = process.env.BOT_DATA_DIR || path.join(ROOT, "data");
+const desktopReleases = createDesktopReleaseManager({ dataDir: DATA_DIR });
 const PORT = Number(process.env.BOT_ADAPTER_PORT || 52775);
 const ADMIN_USER = process.env.JAVA_ADMIN_USERNAME || "admin";
 const ADMIN_PASSWORD = process.env.JAVA_ADMIN_PASSWORD || "admin";
@@ -647,6 +649,10 @@ async function handle(req, res) {
     return;
   }
 
+  if (await desktopReleases.handlePublicRoute({ req, res, pathname, method, json, fail })) {
+    return;
+  }
+
   if (method === "POST" && pathname === "/mcp/bot-comm") {
     if (!orchestrator) return fail(res, 503, "Bot 通信底座未启用 PostgreSQL 模式");
     await handleBotCommMcpRequest(req, res, {
@@ -983,6 +989,9 @@ async function handle(req, res) {
     return;
   }
   if (await handleQuotaAuditRoute({ req, res, url, pathname, method, user, plazaDb, json, fail, readJson })) {
+    return;
+  }
+  if (await desktopReleases.handleAdminRoute({ req, res, url, pathname, method, user, json, fail })) {
     return;
   }
 
