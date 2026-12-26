@@ -103,6 +103,7 @@ import {
 import { randomUUID } from "node:crypto";
 import { PlazaDbClient } from "./plaza-db.mjs";
 import { handleBotPortalRoute } from "./bot-portal-routes.mjs";
+import { captureExplicitTurnMemories, handleBotMemoryRoute, injectMemoryContextForTurn } from "./bot-memory-routes.mjs";
 import { DispatchQueueWorker } from "./dispatch-queue.mjs";
 import { BotCommOrchestrator } from "./bot-comm.mjs";
 import { handleBotCommMcpRequest } from "./bot-comm-mcp.mjs";
@@ -391,10 +392,16 @@ async function getUserBotPref(userId, agentId) {
 
 async function withPreference(user, agentId, text) {
   const pref = await getUserBotPref(user.id, agentId);
-  const prefText = Array.isArray(pref?.preferences) ? pref.preferences.filter(Boolean).join("；") : preferenceOf(user.id, agentId);
+  const prefList = Array.isArray(pref?.preferences)
+    ? pref.preferences
+    : Array.isArray(pref?.preferences?.items)
+      ? pref.preferences.items
+      : null;
+  const prefText = prefList ? prefList.filter(Boolean).join("；") : preferenceOf(user.id, agentId);
   const rules = pref?.rules || "";
   const extras = [rules ? `沟通规则：${rules}` : "", prefText ? `用户偏好：${prefText}` : ""].filter(Boolean);
-  return extras.length ? `${extras.join("\n")}\n\n${text}` : text;
+  const withPref = extras.length ? `${extras.join("\n")}\n\n${text}` : text;
+  return injectMemoryContextForTurn({ plazaDb, user, agentId, text: withPref });
 }
 
 async function waitForReply(token, sessionId, afterSeq, timeoutMs = 120000) {
@@ -773,6 +780,9 @@ async function handle(req, res) {
   }
 
   if (await handleBotPortalRoute({ req, res, url, pathname, method, user, plazaDb, json, fail, readJson, requireRole, assertVisibleBot })) {
+    return;
+  }
+  if (await handleBotMemoryRoute({ req, res, url, pathname, method, user, plazaDb, json, fail, readJson, assertVisibleBot })) {
     return;
   }
 
@@ -1578,7 +1588,7 @@ async function handle(req, res) {
     store.touchInbox(user.id, "bot", body.agent_id, await agentName(user, body.agent_id), text, 0);
     json(res, 200, { ok: true });
     void waitForReply(user.token, session.sessionId, afterSeq)
-      .then((reply) => rememberTurn(workspaceDir(user.id, body.agent_id), { userText: text, assistantText: reply }))
+      .then((reply) => captureExplicitTurnMemories({ plazaDb, user, agentId: body.agent_id, userText: text, assistantText: reply }))
       .catch(() => undefined);
     return;
   }

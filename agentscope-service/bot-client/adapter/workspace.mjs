@@ -44,9 +44,6 @@ export function workspaceRoot(baseDir, userIdOrAgentId, maybeAgentId) {
 export function prepareWorkspace(root) {
   fs.mkdirSync(path.join(root, "inbox"), { recursive: true });
   fs.mkdirSync(path.join(root, "outbox"), { recursive: true });
-  fs.mkdirSync(path.join(root, "Memory"), { recursive: true });
-  const index = path.join(root, "Memory", "MEMORY.md");
-  if (!fs.existsSync(index)) fs.writeFileSync(index, "", "utf8");
 }
 
 export function safeFilename(name) {
@@ -111,49 +108,14 @@ export function skillPackForBot(name, summary = "") {
   return keys.map((key) => SKILL_PACKS[key].name);
 }
 
-export function readMemory(root) {
-  prepareWorkspace(root);
-  const memoryDir = path.join(root, "Memory");
-  const files = [];
-  for (const name of fs.readdirSync(memoryDir).sort()) {
-    if (!name.endsWith(".md")) continue;
-    files.push({
-      name,
-      content: fs.readFileSync(path.join(memoryDir, name), "utf8").slice(0, 4000),
-    });
-  }
-  const indexPath = path.join(memoryDir, "MEMORY.md");
-  return {
-    enabled: true,
-    index: fs.existsSync(indexPath) ? fs.readFileSync(indexPath, "utf8").slice(0, 4000) : "",
-    files,
-  };
+export function readMemory(_root) {
+  // Legacy disk Memory/ files are deprecated and disabled; native memory_stores are used instead.
+  return { index: "", files: [] };
 }
 
-function refreshMemoryIndex(root) {
-  const memoryDir = path.join(root, "Memory");
-  const pointers = fs
-    .readdirSync(memoryDir)
-    .filter((name) => name.endsWith(".md") && name !== "MEMORY.md")
-    .sort()
-    .map((name) => `- [${name.replace(/\.md$/, "")}](${name}) — 对话后自动沉淀`);
-  fs.writeFileSync(path.join(memoryDir, "MEMORY.md"), pointers.length ? `${pointers.join("\n")}\n` : "", "utf8");
-}
-
-export function rememberTurn(root, { userText = "", assistantText = "" } = {}) {
-  prepareWorkspace(root);
-  const note = [
-    `## ${new Date().toISOString()}`,
-    userText ? `用户：${String(userText).trim()}` : "",
-    assistantText ? `助手：${String(assistantText).trim()}` : "",
-    "",
-  ]
-    .filter(Boolean)
-    .join("\n");
-  if (!note.trim()) return readMemory(root);
-  fs.appendFileSync(path.join(root, "Memory", "conversation.md"), `${note}\n`, "utf8");
-  refreshMemoryIndex(root);
-  return readMemory(root);
+export function rememberTurn(_root, _turn = {}) {
+  // Zero disk memory writes: do not create or append Memory/conversation.md or Memory/MEMORY.md.
+  return { index: "", files: [] };
 }
 
 function walk(dir, visit) {

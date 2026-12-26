@@ -148,4 +148,42 @@ export class PlazaDbClient {
   patchPortalListing(listingId, patch) {
     return this.request("PATCH", `/bot-listings/${encodeURIComponent(listingId)}`, patch);
   }
+
+  // Native Memory (cp.memory_stores / cp.memories / cp.memory_versions)
+  getMemory(userId, agentId) {
+    return this.request("GET", `/memory/${encodeURIComponent(userId)}/${encodeURIComponent(agentId)}`);
+  }
+  toggleMemory(userId, agentId, enabled) {
+    return this.request("PUT", `/memory/${encodeURIComponent(userId)}/${encodeURIComponent(agentId)}/toggle`, { enabled: Boolean(enabled) });
+  }
+  putMemoryItem(userId, agentId, { path: memPath, content }) {
+    return this.request("PUT", `/memory/${encodeURIComponent(userId)}/${encodeURIComponent(agentId)}/items`, { path: memPath, content });
+  }
+  deleteMemoryItem(userId, agentId, memPath) {
+    return this.request("DELETE", `/memory/${encodeURIComponent(userId)}/${encodeURIComponent(agentId)}/items?path=${encodeURIComponent(memPath)}`);
+  }
+  listMemoryVersions(userId, agentId, memPath) {
+    return this.request("GET", `/memory/${encodeURIComponent(userId)}/${encodeURIComponent(agentId)}/versions?path=${encodeURIComponent(memPath)}`);
+  }
+  rollbackMemoryItem(userId, agentId, { path: memPath, version }) {
+    return this.request("POST", `/memory/${encodeURIComponent(userId)}/${encodeURIComponent(agentId)}/rollback`, { path: memPath, version: Number(version) });
+  }
+
+  // Public Bot Controllable Evolution & Native cp.agent_versions Rollback
+  listEvolutionProposals(agentId, { status = "" } = {}) {
+    const suffix = status ? `?status=${encodeURIComponent(status)}` : "";
+    return this.request("GET", `/evolution/${encodeURIComponent(agentId)}/proposals${suffix}`);
+  }
+  createEvolutionProposal(agentId, payload) {
+    return this.request("POST", `/evolution/${encodeURIComponent(agentId)}/proposals`, payload);
+  }
+  reviewEvolutionProposal(proposalId, payload) {
+    return this.request("POST", `/evolution/proposals/${encodeURIComponent(proposalId)}/review`, payload);
+  }
+  listEvolutionVersions(agentId) {
+    return this.request("GET", `/evolution/${encodeURIComponent(agentId)}/versions`);
+  }
+  rollbackEvolutionVersion(agentId, payload) {
+    return this.request("POST", `/evolution/${encodeURIComponent(agentId)}/rollback`, payload);
+  }
 }

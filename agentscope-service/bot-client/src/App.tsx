@@ -1,3 +1,4 @@
+import { BotMemoryEvolutionPanel } from "./BotMemoryEvolutionPanel";
 import { DingTalkProgressFields, type DingTalkProgressValue, normalizeProgressValue, progressModeLabel } from "./components/DingTalkProgressFields";
 import { ConnectorMarketplaceView } from "./ConnectorMarketplaceView";
 import { BotPlazaPortalView } from "./BotPlazaPortalView";
@@ -1778,20 +1779,20 @@ function Detail({
                 保存规则
               </button>
             </div>
-            <div className="block">
-              <h3>长期记忆</h3>
-              <div className="muted">
-                {detail?.memory?.index || "这个 Bot 还没有写下长期记忆。对话后会自动沉淀到资料库。"}
+            {view.kind === "bot" ? (
+              <div className="block">
+                <BotMemoryEvolutionPanel
+                  agentId={view.agentId}
+                  botName={detail?.name || title}
+                  isAdmin={Boolean((home?.user?.roles || []).some((role: string) => ["admin", "owner"].includes(role)))}
+                  onBotUpdated={async () => {
+                    if (view.kind !== "bot") return;
+                    setDetail(await api.bot(view.agentId));
+                    await onRefresh();
+                  }}
+                />
               </div>
-              {(detail?.memory?.files || [])
-                .filter((file: any) => file.name !== "MEMORY.md")
-                .map((file: any) => (
-                  <div key={file.name} className="muted" style={{ marginTop: 8 }}>
-                    <strong>{file.name}</strong>
-                    <div>{file.content}</div>
-                  </div>
-                ))}
-            </div>
+            ) : null}
           </>
         ) : null}
         {tab === "成员" ? (

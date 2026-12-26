@@ -388,4 +388,46 @@ export const api = {
       method: "POST",
       body: JSON.stringify(body),
     }),
+  botMemory: (agentId: string) =>
+    request<any>(`/bot-plaza/bots/${encodeURIComponent(agentId)}/memory`),
+  toggleBotMemory: (agentId: string, enabled: boolean) =>
+    request<any>(`/bot-plaza/bots/${encodeURIComponent(agentId)}/memory/toggle`, {
+      method: "PUT",
+      body: JSON.stringify({ enabled }),
+    }),
+  putBotMemoryItem: (agentId: string, path: string, content: string) =>
+    request<any>(`/bot-plaza/bots/${encodeURIComponent(agentId)}/memory/items`, {
+      method: "PUT",
+      body: JSON.stringify({ path, content }),
+    }),
+  deleteBotMemoryItem: (agentId: string, path: string) =>
+    request<any>(`/bot-plaza/bots/${encodeURIComponent(agentId)}/memory/items?path=${encodeURIComponent(path)}`, {
+      method: "DELETE",
+    }),
+  botMemoryVersions: (agentId: string, path: string) =>
+    request<any>(`/bot-plaza/bots/${encodeURIComponent(agentId)}/memory/versions?path=${encodeURIComponent(path)}`),
+  rollbackBotMemoryItem: (agentId: string, path: string, version: number) =>
+    request<any>(`/bot-plaza/bots/${encodeURIComponent(agentId)}/memory/rollback`, {
+      method: "POST",
+      body: JSON.stringify({ path, version }),
+    }),
+  botEvolutionProposals: (agentId: string, status = "") =>
+    request<any>(`/bot-plaza/bots/${encodeURIComponent(agentId)}/evolution/proposals${status ? `?status=${encodeURIComponent(status)}` : ""}`),
+  createBotEvolutionProposal: (agentId: string, body: Record<string, unknown>) =>
+    request<any>(`/bot-plaza/bots/${encodeURIComponent(agentId)}/evolution/proposals`, {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
+  reviewBotEvolutionProposal: (agentId: string, proposalId: string, body: Record<string, unknown>) =>
+    request<any>(`/bot-plaza/bots/${encodeURIComponent(agentId)}/evolution/proposals/${encodeURIComponent(proposalId)}/review`, {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
+  botEvolutionVersions: (agentId: string) =>
+    request<any>(`/bot-plaza/bots/${encodeURIComponent(agentId)}/evolution/versions`),
+  rollbackBotEvolutionVersion: (agentId: string, target_version: number, reason = "") =>
+    request<any>(`/bot-plaza/bots/${encodeURIComponent(agentId)}/evolution/rollback`, {
+      method: "POST",
+      body: JSON.stringify({ target_version, reason }),
+    }),
 };
