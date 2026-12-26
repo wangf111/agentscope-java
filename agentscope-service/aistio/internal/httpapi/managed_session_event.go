@@ -172,6 +172,8 @@ func managedReportToSessionEvent(report *managedSessionEventReport) *store.Sessi
 	event.ToolOutput = firstPayloadString(payload, "output")
 	if input, ok := payload["input"]; ok && input != nil {
 		event.ToolInput, _ = json.Marshal(input)
+	} else if preview, ok := payload["inputPreview"]; ok && preview != nil {
+		event.ToolInput, _ = json.Marshal(preview)
 	}
 	metadata := map[string]any{
 		"managedEventId": report.ID, "managedSeq": report.Seq,
@@ -184,7 +186,7 @@ func managedReportToSessionEvent(report *managedSessionEventReport) *store.Sessi
 			metadata[key] = value
 		}
 	}
-	for _, key := range []string{"approvalId", "decisionVersion", "source", "status", "state", "endpointInvocationId", "endpointTurnId", "truncated", "originalSize", "usage", "error"} {
+	for _, key := range []string{"kind", "allow", "denyMessage", "reason", "approvalId", "decisionVersion", "source", "status", "state", "endpointInvocationId", "endpointTurnId", "truncated", "originalSize", "usage", "error"} {
 		if value, ok := payload[key]; ok && value != nil {
 			metadata[key] = value
 		}

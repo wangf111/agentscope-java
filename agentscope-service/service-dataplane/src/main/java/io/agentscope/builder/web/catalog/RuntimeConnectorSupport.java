@@ -4,6 +4,7 @@
  */
 package io.agentscope.builder.web.catalog;
 
+import io.agentscope.builder.control.ControlPlaneClient;
 import io.agentscope.builder.control.SessionResolveResult;
 import io.agentscope.builder.web.catalog.spec.AgentSpecCodec;
 import io.agentscope.builder.web.catalog.spec.AgentSpecTypes;
@@ -11,25 +12,38 @@ import io.agentscope.builder.web.catalog.spec.AgentSpecTypes.AgentToolset;
 import io.agentscope.builder.web.catalog.spec.AgentSpecTypes.McpServerSpec;
 import io.agentscope.builder.web.catalog.spec.AgentSpecTypes.PermissionPolicy;
 import io.agentscope.builder.web.catalog.spec.AgentSpecTypes.ToolDefaultConfig;
+import io.agentscope.builder.web.managed.AgentVersionSnapshot;
 import io.agentscope.builder.web.managed.ManagedSessionDto;
 import io.agentscope.harness.agent.tools.ToolsConfig;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
-import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.stereotype.Component;
 
 /**
- * Isolated helper for merging live connector-marketplace MCP servers into a session's {@link
- * ToolsConfig} without invasive edits to upstream {@link HarnessAgentBuildService}.
+ * Isolated helper for merging live connector-marketplace MCP servers and their effective permission
+ * policies into a session without invasive edits to upstream {@link HarnessAgentBuildService} or
+ * {@code SessionTurnRunner}.
  */
-final class RuntimeConnectorSupport {
+@Component
+public class RuntimeConnectorSupport {
 
-    private RuntimeConnectorSupport() {}
+    private final ControlPlaneClient controlPlaneClient;
 
-    static String resolveConnectorOwnerId(
+    @Autowired
+    public RuntimeConnectorSupport(
+            @Autowired(required = false) ControlPlaneClient controlPlaneClient) {
+        this.controlPlaneClient = controlPlaneClient;
+    }
+
+    public static String resolveConnectorOwnerId(
             ManagedSessionDto session, SessionResolveResult resolved) {
-        if (session.agentOwnerId() != null && !session.agentOwnerId().isBlank()) {
+        if (session != null
+                && session.agentOwnerId() != null
+                && !session.agentOwnerId().isBlank()) {
             return session.agentOwnerId();
         }
         if (resolved != null
@@ -38,17 +52,125 @@ final class RuntimeConnectorSupport {
                 && !owner.isBlank()) {
             return owner;
         }
-        return session.ownerId();
+        return session != null ? session.ownerId() : null;
+    }
+
+    public static String normalizePermissionPolicy(String raw) {
+        if (raw == null || raw.isBlank()) {
+            return null;
+        }
+        String normalized = raw.trim().toLowerCase(Locale.ROOT);
+        if (AgentSpecTypes.POLICY_ALWAYS_ALLOW.equals(normalized)
+                || AgentSpecTypes.POLICY_ALWAYS_ASK.equals(normalized)
+                || AgentSpecTypes.POLICY_DENY.equals(normalized)) {
+            return normalized;
+        }
+        return null;
+    }
+
+    /**
+     * Fetches the live enabled connector bindings for the resolved session's agent and merges their
+     * effective {@code mcp_toolset} permission policies into {@code snapshot.tools()}. Disabled or
+     * unbound connectors are excluded so disabling takes effect immediately.
+     */
+    public AgentVersionSnapshot mergeEnabledConnectorPolicies(
+            SessionResolveResult resolved, AgentVersionSnapshot snapshot) {
+        if (snapshot == null
+                || resolved == null
+                || resolved.session() == null
+                || controlPlaneClient == null) {
+            return snapshot;
+        }
+        String agentId = resolved.session().agentId();
+        String ownerId = resolveConnectorOwnerId(resolved.session(), resolved);
+        if (agentId == null || agentId.isBlank() || ownerId == null || ownerId.isBlank()) {
+            return snapshot;
+        }
+        ControlPlaneClient.AgentConnectorsRuntimeResult runtime =
+                controlPlaneClient.fetchAgentConnectorsRuntime(ownerId, agentId);
+        List<McpServerSpec> enabledServers = runtime != null ? runtime.safeServers() : List.of();
+        if (enabledServers.isEmpty()) {
+            return snapshot;
+        }
+        List<AgentToolset> mergedTools =
+                mergeConnectorToolPolicies(
+                        snapshot.tools(),
+                        enabledServers,
+                        runtime != null ? runtime.safePermissionPolicies() : Map.of());
+        return withTools(snapshot, mergedTools);
+    }
+
+    /**
+     * Merges effective {@code mcp_toolset} permission policies for enabled runtime connectors into
+     * {@code baseTools} without altering non-matching toolsets.
+     */
+    public static List<AgentToolset> mergeConnectorToolPolicies(
+            List<AgentToolset> baseTools,
+            List<McpServerSpec> runtimeConnectors,
+            Map<String, String> permissionPolicies) {
+        List<AgentToolset> mergedTools =
+                baseTools != null ? new ArrayList<>(baseTools) : new ArrayList<>();
+        if (runtimeConnectors == null || runtimeConnectors.isEmpty()) {
+            return mergedTools;
+        }
+        Map<String, Integer> mcpIndexByName = new LinkedHashMap<>();
+        for (int i = 0; i < mergedTools.size(); i++) {
+            AgentToolset ts = mergedTools.get(i);
+            if (ts != null
+                    && AgentSpecTypes.TOOLSET_MCP.equals(ts.type())
+                    && ts.mcpServerName() != null
+                    && !ts.mcpServerName().isBlank()) {
+                mcpIndexByName.put(ts.mcpServerName(), i);
+            }
+        }
+        for (McpServerSpec rc : runtimeConnectors) {
+            if (rc == null || rc.name() == null || rc.name().isBlank()) {
+                continue;
+            }
+            String explicit =
+                    permissionPolicies != null
+                            ? normalizePermissionPolicy(permissionPolicies.get(rc.name()))
+                            : null;
+            String effectivePolicy =
+                    explicit != null ? explicit : AgentSpecTypes.POLICY_ALWAYS_ALLOW;
+            ToolDefaultConfig defaultConfig =
+                    new ToolDefaultConfig(Boolean.TRUE, PermissionPolicy.of(effectivePolicy));
+            Integer existingIdx = mcpIndexByName.get(rc.name());
+            if (existingIdx != null) {
+                AgentToolset existing = mergedTools.get(existingIdx);
+                mergedTools.set(
+                        existingIdx,
+                        new AgentToolset(
+                                AgentSpecTypes.TOOLSET_MCP,
+                                defaultConfig,
+                                existing.configs(),
+                                rc.name()));
+            } else {
+                mcpIndexByName.put(rc.name(), mergedTools.size());
+                mergedTools.add(
+                        new AgentToolset(
+                                AgentSpecTypes.TOOLSET_MCP, defaultConfig, null, rc.name()));
+            }
+        }
+        return mergedTools;
     }
 
     /**
      * Merges live enabled connector-marketplace MCP servers into the agent's {@link ToolsConfig}
      * with {@code required = false} while preserving all existing manual {@code mcpServers}.
      */
-    static ToolsConfig mergeRuntimeConnectors(
+    public static ToolsConfig mergeRuntimeConnectors(
             List<AgentToolset> baseTools,
             List<McpServerSpec> baseServers,
             List<McpServerSpec> runtimeConnectors) {
+        return mergeRuntimeConnectors(baseTools, baseServers, runtimeConnectors, Map.of());
+    }
+
+    public static ToolsConfig mergeRuntimeConnectors(
+            List<AgentToolset> baseTools,
+            List<McpServerSpec> baseServers,
+            List<McpServerSpec> runtimeConnectors,
+            Map<String, String> permissionPolicies) {
         List<McpServerSpec> mergedServers = new ArrayList<>();
         Map<String, Integer> indexByName = new LinkedHashMap<>();
         if (baseServers != null) {
@@ -56,16 +178,6 @@ final class RuntimeConnectorSupport {
                 if (s == null || s.name() == null || s.name().isBlank()) continue;
                 indexByName.put(s.name(), mergedServers.size());
                 mergedServers.add(s);
-            }
-        }
-        List<AgentToolset> mergedTools =
-                baseTools != null ? new ArrayList<>(baseTools) : new ArrayList<>();
-        LinkedHashSet<String> declaredMcpToolsets = new LinkedHashSet<>();
-        for (AgentToolset ts : mergedTools) {
-            if (ts != null
-                    && AgentSpecTypes.TOOLSET_MCP.equals(ts.type())
-                    && ts.mcpServerName() != null) {
-                declaredMcpToolsets.add(ts.mcpServerName());
             }
         }
         if (runtimeConnectors != null) {
@@ -94,20 +206,31 @@ final class RuntimeConnectorSupport {
                     indexByName.put(rc.name(), mergedServers.size());
                     mergedServers.add(optionalSpec);
                 }
-                if (!declaredMcpToolsets.contains(rc.name())) {
-                    mergedTools.add(
-                            new AgentToolset(
-                                    AgentSpecTypes.TOOLSET_MCP,
-                                    new ToolDefaultConfig(
-                                            Boolean.TRUE,
-                                            PermissionPolicy.of(
-                                                    AgentSpecTypes.POLICY_ALWAYS_ALLOW)),
-                                    null,
-                                    rc.name()));
-                    declaredMcpToolsets.add(rc.name());
-                }
             }
         }
+        List<AgentToolset> mergedTools =
+                mergeConnectorToolPolicies(baseTools, runtimeConnectors, permissionPolicies);
         return AgentSpecCodec.toToolsConfig(mergedTools, mergedServers);
+    }
+
+    private static AgentVersionSnapshot withTools(
+            AgentVersionSnapshot s, List<AgentToolset> tools) {
+        return new AgentVersionSnapshot(
+                s.name(),
+                s.description(),
+                s.system(),
+                s.model(),
+                s.maxIters(),
+                tools,
+                s.mcpServers(),
+                s.skills(),
+                s.multiagent(),
+                s.identityName(),
+                s.identityEmoji(),
+                s.groupChatMentionPatterns(),
+                s.groupChatRequireMention(),
+                s.skillRepositories(),
+                s.sandboxMode(),
+                s.sandboxScope());
     }
 }

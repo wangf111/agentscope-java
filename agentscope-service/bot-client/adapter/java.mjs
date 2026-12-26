@@ -200,6 +200,33 @@ export async function interruptRuntimeSession(runtimeSessionId, ownerId) {
   return text ? JSON.parse(text) : { ok: true };
 }
 
+
+export async function submitToolConfirmation(runtimeSessionId, ownerId, { toolUseId, allow, denyMessage } = {}) {
+  const payload = {
+    tool_use_id: toolUseId,
+    allow: Boolean(allow),
+  };
+  if (denyMessage) {
+    payload.denyMessage = denyMessage;
+  }
+  const response = await fetch(`${JAVA_DATA_BASE}/api/sessions/${encodeURIComponent(runtimeSessionId)}/events`, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      "X-Builder-Internal-Token": INTERNAL_TOKEN,
+      "X-Builder-Internal-User": ownerId,
+    },
+    body: JSON.stringify({ events: [{ type: "user.tool_confirmation", payload }] }),
+  });
+  const text = await response.text();
+  if (!response.ok) {
+    const error = new Error(text || `HTTP ${response.status}`);
+    error.status = response.status;
+    throw error;
+  }
+  return text ? JSON.parse(text) : { ok: true };
+}
+
 export async function openEventStream(token, sessionId, after = 0) {
   const query = after > 0 ? `?after=${after}` : "";
   return javaFetch(`/api/v1/sessions/${encodeURIComponent(sessionId)}/events/stream${query}`, {

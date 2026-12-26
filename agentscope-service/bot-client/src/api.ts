@@ -191,6 +191,18 @@ export const api = {
     }),
   messages: (sessionId: string, agentId: string) =>
     request<any>(`/sessions/${sessionId}/messages?agent_id=${agentId}`),
+  confirmTool: (
+    agentId: string,
+    sessionId: string,
+    body: { tool_use_id: string; allow: boolean; denyMessage?: string },
+  ) =>
+    request<any>(
+      `/bot-plaza/chats/${encodeURIComponent(agentId)}/tool-confirmation${sessionId ? `?session_id=${encodeURIComponent(sessionId)}` : ""}`,
+      {
+        method: "POST",
+        body: JSON.stringify(body),
+      },
+    ),
   interrupt: (sessionId: string, agentId: string) =>
     request<any>(
       `/sessions/${sessionId}/interrupt?agent_id=${encodeURIComponent(agentId)}`,
