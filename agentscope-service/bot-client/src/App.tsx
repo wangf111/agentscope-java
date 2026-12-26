@@ -121,6 +121,14 @@ export default function App() {
   const [home, setHome] = useState<any>(null);
   const [view, setView] = useState<View>({ kind: "plaza" });
   const [error, setError] = useState("");
+  const prevViewRef = useRef<View>(view);
+
+  useEffect(() => {
+    if (prevViewRef.current !== view) {
+      prevViewRef.current = view;
+      setError("");
+    }
+  }, [view]);
   const [needCredential, setNeedCredential] = useState(false);
   const [navOpen, setNavOpen] = useState(false);
   const [detailOpen, setDetailOpen] = useState(false);

@@ -103,6 +103,7 @@ import {
 } from "./sso.mjs";
 import { randomUUID } from "node:crypto";
 import { PlazaDbClient } from "./plaza-db.mjs";
+import { sanitizeConnectorTemplateResponse, sanitizeConnectorSubmissionResponse } from "./connector-sanitize.mjs";
 import {
   canManageBots,
   canReviewPortal,
@@ -2003,7 +2004,7 @@ async function handle(req, res) {
       const includeUnpublished = wantUnpublished && (canManageBots(user) || canReviewPortal(user));
       const upstreamToken = includeUnpublished && !user.is_platform_admin ? await getAistioAdminToken() : user.token;
       const items = await listConnectorTemplates(upstreamToken, { includeUnpublished });
-      json(res, 200, { items });
+      json(res, 200, { items: items.map(sanitizeConnectorTemplateResponse) });
       return;
     }
     if (method === "POST" && !templateId) {
@@ -2011,7 +2012,7 @@ async function handle(req, res) {
       const body = await readJson(req);
       const upstreamToken = user.is_platform_admin ? user.token : await getAistioAdminToken();
       const created = await createConnectorTemplate(upstreamToken, body, { realActorUserId: user.id });
-      json(res, 201, created);
+      json(res, 201, sanitizeConnectorTemplateResponse(created));
       return;
     }
     if (method === "PUT" && templateId) {
@@ -2019,7 +2020,7 @@ async function handle(req, res) {
       const body = await readJson(req);
       const upstreamToken = user.is_platform_admin ? user.token : await getAistioAdminToken();
       const updated = await updateConnectorTemplate(upstreamToken, templateId, body, { realActorUserId: user.id });
-      json(res, 200, updated);
+      json(res, 200, sanitizeConnectorTemplateResponse(updated));
       return;
     }
     if (method === "DELETE" && templateId) {
@@ -2051,7 +2052,7 @@ async function handle(req, res) {
 
   if (pathname === "/bot-plaza/connectors/submissions/mine" && method === "GET") {
     const items = await listMyConnectorSubmissions(user.token);
-    json(res, 200, { items });
+    json(res, 200, { items: items.map(sanitizeConnectorSubmissionResponse) });
     return;
   }
 
@@ -2063,14 +2064,17 @@ async function handle(req, res) {
       const status = url.searchParams.get("status") || "pending";
       const upstreamToken = user.is_platform_admin ? user.token : await getAistioAdminToken();
       const data = await listConnectorSubmissions(upstreamToken, status);
-      json(res, 200, data);
+      json(res, 200, {
+        ...data,
+        items: Array.isArray(data?.items) ? data.items.map(sanitizeConnectorSubmissionResponse) : [],
+      });
       return;
     }
     if (method === "POST" && !submissionId) {
       requireEnterpriseRole(user, "bot_admin", "admin");
       const body = await readJson(req);
       const created = await createConnectorSubmission(user.token, body);
-      json(res, 201, created);
+      json(res, 201, sanitizeConnectorSubmissionResponse(created));
       return;
     }
     if (method === "PUT" && submissionId) {
@@ -2078,7 +2082,7 @@ async function handle(req, res) {
       const body = await readJson(req);
       const upstreamToken = user.is_platform_admin ? user.token : await getAistioAdminToken();
       const updated = await updateConnectorSubmission(upstreamToken, submissionId, body, { realActorUserId: user.id });
-      json(res, 200, updated);
+      json(res, 200, sanitizeConnectorSubmissionResponse(updated));
       return;
     }
     return fail(res, 405, "不支持的连接器提交审批操作");

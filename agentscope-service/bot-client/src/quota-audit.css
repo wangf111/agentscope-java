@@ -506,6 +506,11 @@
   word-break: break-all;
 }
 
+.qa-audit-time {
+  white-space: nowrap;
+  word-break: keep-all;
+}
+
 .qa-cell-summary {
   max-width: 280px;
   font-size: 12px;

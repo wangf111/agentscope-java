@@ -875,7 +875,7 @@ export function QuotaAuditView({
               <table className="qa-table">
                 <thead>
                   <tr>
-                    <th>时间（UTC+8）</th>
+                    <th className="qa-audit-time">时间（UTC+8）</th>
                     <th>操作者</th>
                     <th>动作</th>
                     <th>目标</th>
@@ -889,7 +889,7 @@ export function QuotaAuditView({
                     const st = auditStatusMeta(item.status);
                     return (
                       <tr key={item.id}>
-                        <td className="qa-cell-mono">{formatAuditTimestamp(item.createdAt)}</td>
+                        <td className="qa-cell-mono qa-audit-time">{formatAuditTimestamp(item.createdAt)}</td>
                         <td>
                           <div>
                             {item.actorName || item.actorUserId || "-"}

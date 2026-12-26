@@ -5,21 +5,31 @@ const INTERNAL_TOKEN = process.env.BUILDER_INTERNAL_TOKEN || "compose-local-inte
 const TENANT = process.env.JAVA_TENANT || "default";
 const NAMESPACE = process.env.JAVA_NAMESPACE || "default";
 
+export function resolveControlBase() {
+  return (
+    process.env.PLAZA_CONTROL_BASE ||
+    process.env.JAVA_CONTROL_BASE ||
+    process.env.JAVA_BASE ||
+    JAVA_BASE
+  ).replace(/\/+$/, "");
+}
+
 function realActorHeaders(realActorUserId) {
   const actor = String(realActorUserId || "").trim();
   if (!actor) return {};
   const headers = { "X-Builder-Real-Actor": actor };
-  if (INTERNAL_TOKEN) {
-    headers["X-Builder-Internal-Token"] = INTERNAL_TOKEN;
+  const internalToken = process.env.BUILDER_INTERNAL_TOKEN || INTERNAL_TOKEN;
+  if (internalToken) {
+    headers["X-Builder-Internal-Token"] = internalToken;
   }
   return headers;
 }
 
 export function javaConfig() {
-  return { JAVA_BASE, TENANT, NAMESPACE };
+  return { JAVA_BASE: process.env.JAVA_BASE || JAVA_BASE, CONTROL_BASE: resolveControlBase(), TENANT, NAMESPACE };
 }
 
-export async function javaFetch(pathname, { method = "GET", token, body, headers = {}, raw = false, scope = true } = {}) {
+export async function javaFetch(pathname, { method = "GET", token, body, headers = {}, raw = false, scope = true, baseUrl = "" } = {}) {
   const requestHeaders = { ...headers };
   if (token) requestHeaders.Authorization = `Bearer ${token}`;
   if (scope) {
@@ -31,7 +41,8 @@ export async function javaFetch(pathname, { method = "GET", token, body, headers
     requestHeaders["Content-Type"] = requestHeaders["Content-Type"] || "application/json";
     payload = JSON.stringify(body);
   }
-  const response = await fetch(`${JAVA_BASE}${pathname}`, {
+  const targetBase = (baseUrl || process.env.JAVA_BASE || JAVA_BASE).replace(/\/+$/, "");
+  const response = await fetch(`${targetBase}${pathname}`, {
     method,
     headers: requestHeaders,
     body: payload,
@@ -382,30 +393,41 @@ export async function setChannelDefaultAgent(token, agentId, channelId) {
   );
 }
 
-export async function listConnectorTemplates(token, { includeUnpublished = false } = {}) {
+export async function listConnectorTemplates(token, { includeUnpublished = false, baseUrl = "" } = {}) {
   const qs = includeUnpublished ? "?includeUnpublished=true" : "";
-  const data = await javaFetch(`/api/connectors/templates${qs}`, { token });
+  const data = await javaFetch(`/api/connectors/templates${qs}`, {
+    token,
+    baseUrl: baseUrl || resolveControlBase(),
+  });
   return Array.isArray(data?.items) ? data.items : Array.isArray(data) ? data : [];
 }
 
-export async function createConnectorTemplate(token, body, { realActorUserId = "" } = {}) {
-  return javaFetch("/api/connectors/templates", { method: "POST", token, body, headers: realActorHeaders(realActorUserId) });
+export async function createConnectorTemplate(token, body, { realActorUserId = "", baseUrl = "" } = {}) {
+  return javaFetch("/api/connectors/templates", {
+    method: "POST",
+    token,
+    body,
+    headers: realActorHeaders(realActorUserId),
+    baseUrl: baseUrl || resolveControlBase(),
+  });
 }
 
-export async function updateConnectorTemplate(token, templateId, body, { realActorUserId = "" } = {}) {
+export async function updateConnectorTemplate(token, templateId, body, { realActorUserId = "", baseUrl = "" } = {}) {
   return javaFetch(`/api/connectors/templates/${encodeURIComponent(templateId)}`, {
     method: "PUT",
     token,
     body,
     headers: realActorHeaders(realActorUserId),
+    baseUrl: baseUrl || resolveControlBase(),
   });
 }
 
-export async function deleteConnectorTemplate(token, templateId, { realActorUserId = "" } = {}) {
+export async function deleteConnectorTemplate(token, templateId, { realActorUserId = "", baseUrl = "" } = {}) {
   return javaFetch(`/api/connectors/templates/${encodeURIComponent(templateId)}`, {
     method: "DELETE",
     token,
     headers: realActorHeaders(realActorUserId),
+    baseUrl: baseUrl || resolveControlBase(),
   });
 }
 
@@ -447,39 +469,45 @@ export async function listMyConnectorSubmissions(token) {
   return Array.isArray(data?.items) ? data.items : [];
 }
 
-export async function updateConnectorSubmission(token, submissionId, body, { realActorUserId = "" } = {}) {
+export async function updateConnectorSubmission(token, submissionId, body, { realActorUserId = "", baseUrl = "" } = {}) {
   return javaFetch(`/api/connectors/submissions/${encodeURIComponent(submissionId)}`, {
     method: "PUT",
     token,
     body,
     headers: realActorHeaders(realActorUserId),
+    baseUrl: baseUrl || resolveControlBase(),
   });
 }
 
-export async function listConnectorSubmissions(token, status = "pending") {
+export async function listConnectorSubmissions(token, status = "pending", { baseUrl = "" } = {}) {
   const qs = status ? `?status=${encodeURIComponent(status)}` : "";
-  const data = await javaFetch(`/api/connectors/submissions${qs}`, { token });
+  const data = await javaFetch(`/api/connectors/submissions${qs}`, {
+    token,
+    baseUrl: baseUrl || resolveControlBase(),
+  });
   return {
     items: Array.isArray(data?.items) ? data.items : [],
     pendingCount: typeof data?.pendingCount === "number" ? data.pendingCount : 0,
   };
 }
 
-export async function approveConnectorSubmission(token, submissionId, body = {}, { realActorUserId = "" } = {}) {
+export async function approveConnectorSubmission(token, submissionId, body = {}, { realActorUserId = "", baseUrl = "" } = {}) {
   return javaFetch(`/api/connectors/submissions/${encodeURIComponent(submissionId)}/approve`, {
     method: "POST",
     token,
     body,
     headers: realActorHeaders(realActorUserId),
+    baseUrl: baseUrl || resolveControlBase(),
   });
 }
 
-export async function rejectConnectorSubmission(token, submissionId, body, { realActorUserId = "" } = {}) {
+export async function rejectConnectorSubmission(token, submissionId, body, { realActorUserId = "", baseUrl = "" } = {}) {
   return javaFetch(`/api/connectors/submissions/${encodeURIComponent(submissionId)}/reject`, {
     method: "POST",
     token,
     body,
     headers: realActorHeaders(realActorUserId),
+    baseUrl: baseUrl || resolveControlBase(),
   });
 }
 

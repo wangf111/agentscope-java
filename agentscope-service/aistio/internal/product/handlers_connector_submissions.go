@@ -70,14 +70,8 @@ type connectorSubmissionRow struct {
 }
 
 func (r connectorSubmissionRow) toJSON() gin.H {
-	headers := r.Manifest.HeadersTemplate
-	if headers == nil {
-		headers = map[string]string{}
-	}
-	query := r.Manifest.QueryParamsTemplate
-	if query == nil {
-		query = map[string]string{}
-	}
+	headers := maskConnectorHeadersTemplate(r.Manifest.HeadersTemplate)
+	query := maskConnectorHeadersTemplate(r.Manifest.QueryParamsTemplate)
 	schema := r.Manifest.ParamsSchema
 	if schema == nil {
 		schema = []ConnectorParamSchema{}
