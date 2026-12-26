@@ -399,7 +399,10 @@ public class HarnessAgentBuildService {
         List<McpServerSpec> mcpServers = snapshot.mcpServers();
         List<SkillRef> skillRefs = snapshot.skills();
         List<McpServerSpec> runtimeConnectorServers =
-                connectorsRuntime != null ? connectorsRuntime.safeServers() : List.of();
+                RuntimeConnectorSupport.appendBuiltinBotCommMcp(
+                        connectorsRuntime != null ? connectorsRuntime.safeServers() : List.of(),
+                        session,
+                        agentId);
         ToolsConfig toolsConfig =
                 RuntimeConnectorSupport.mergeRuntimeConnectors(
                         tools, mcpServers, runtimeConnectorServers);

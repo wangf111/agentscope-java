@@ -210,6 +210,7 @@ export default function App() {
             home={home}
             onError={setError}
             onRefresh={() => refresh()}
+            onOpenBot={(targetId) => setView({ kind: "bot", agentId: targetId })}
           />
         ) : null}
         {view.kind === "group" ? <GroupChat groupId={view.groupId} home={home} /> : null}
@@ -481,16 +482,40 @@ function Plaza({
   );
 }
 
+function handoffStatusMeta(item: any): { label: string; tone: string } {
+  const st = String(item?.status || (item?.reply || item?.reply_content ? "replied" : "pending"));
+  if (st === "replied") return { label: "已回复", tone: "done" };
+  if (st === "running") return { label: "处理中", tone: "running" };
+  if (st === "silent_unread") return { label: "已静默留存（待对方下次处理时读取）", tone: "silent" };
+  if (st === "read") return { label: "对方已读取", tone: "done" };
+  if (st === "failed") return { label: "失败", tone: "failed" };
+  return { label: "待处理", tone: "pending" };
+}
+
+function renderWithMentions(content: string) {
+  const text = String(content || "");
+  const parts = text.split(/(@[\w\u4e00-\u9fa5._-]+)/g);
+  return parts.map((part, idx) =>
+    part.startsWith("@") && part.length > 1 ? (
+      <span className="mention-tag" key={idx}>{part}</span>
+    ) : (
+      <span key={idx}>{part}</span>
+    ),
+  );
+}
+
 function BotChat({
   agentId,
   home,
   onError,
   onRefresh,
+  onOpenBot,
 }: {
   agentId: string;
   home: any;
   onError: (value: string) => void;
   onRefresh: () => Promise<void>;
+  onOpenBot?: (agentId: string) => void;
 }) {
   const [detail, setDetail] = useState<any>(null);
   const [messages, setMessages] = useState<any[]>([]);
@@ -727,16 +752,29 @@ function BotChat({
             const outgoing = item.from_bot_id === agentId;
             const otherId = outgoing ? item.to_bot_id : item.from_bot_id;
             const other = home?.bots?.find((bot: any) => bot.agent_id === otherId);
+            const meta = handoffStatusMeta(item);
+            const replyText = item.reply_content || item.reply || "";
+            const summaryText = item.summary || item.task || "";
             return (
-              <div className="handoff" key={item.id}>
-                <div className="handoff-title">
-                  {outgoing ? "已发消息给" : "收到来自"}
-                  <Avatar name={other?.name || otherId} url={other?.avatar_url} />
-                  <strong>{other?.name || otherId}</strong>
+              <button
+                type="button"
+                className="handoff handoff-card"
+                key={item.id || item.ask_id}
+                onClick={() => onOpenBot && otherId && onOpenBot(otherId)}
+              >
+                <div className="handoff-head">
+                  <div className="handoff-title">
+                    {outgoing ? "已发消息给" : "收到来自"}
+                    <Avatar name={other?.name || otherId} url={other?.avatar_url} />
+                    <strong>{other?.name || otherId}</strong>
+                  </div>
+                  <span className={`handoff-badge tone-${meta.tone}`}>{meta.label}</span>
                 </div>
-                <div className="muted">{item.task}</div>
-                {item.reply ? <div className="handoff-reply">{outgoing ? "对方回复：" : "已回复："}{item.reply}</div> : <div className="muted">对方处理中…</div>}
-              </div>
+                <div className="handoff-summary">{summaryText}</div>
+                {replyText ? (
+                  <div className="handoff-reply">{outgoing ? "对方回复：" : "已回复："}{replyText}</div>
+                ) : null}
+              </button>
             );
           })}
         {running || liveThinking || liveText ? (
@@ -807,6 +845,13 @@ function BotChat({
 
 function GroupChat({ groupId, home }: { groupId: string; home: any }) {
   const [data, setData] = useState<any>(null);
+  const [runningBots, setRunningBots] = useState<Array<{ bot_id: string; name: string }>>([]);
+  const [roundState, setRoundState] = useState<{ round_hops: number; max_hops: number; halted: boolean }>({
+    round_hops: 0,
+    max_hops: 6,
+    halted: false,
+  });
+  const [stopping, setStopping] = useState(false);
   const [text, setText] = useState("");
   const [error, setError] = useState("");
   const stick = useStickToBottom(
@@ -815,7 +860,14 @@ function GroupChat({ groupId, home }: { groupId: string; home: any }) {
   );
 
   async function load() {
-    setData(await api.group(groupId));
+    const next = await api.group(groupId);
+    setData(next);
+    setRunningBots(next?.running_bots || []);
+    setRoundState({
+      round_hops: Number(next?.group?.round_hops || 0),
+      max_hops: Number(next?.group?.max_hops || 6),
+      halted: Boolean(next?.group?.halted),
+    });
   }
 
   const bots = (data?.members || []).filter((member: any) => member.member_type === "bot");
@@ -833,33 +885,137 @@ function GroupChat({ groupId, home }: { groupId: string; home: any }) {
   useEffect(() => {
     api.readInbox("group", groupId).catch(() => undefined);
     load().catch((err) => setError(String(err)));
-    const timer = setInterval(() => load().catch(() => undefined), 3000);
-    return () => clearInterval(timer);
+
+    let es: EventSource | null = null;
+    try {
+      es = new EventSource(api.groupStreamUrl(groupId));
+      es.addEventListener("message", (evt: MessageEvent) => {
+        try {
+          const msg = JSON.parse(evt.data);
+          setData((prev: any) => {
+            if (!prev) return prev;
+            const exists = (prev.messages || []).some((m: any) => m.id === msg.id);
+            if (exists) return prev;
+            return { ...prev, messages: [...(prev.messages || []), msg] };
+          });
+        } catch {
+          // ignore malformed event
+        }
+      });
+      es.addEventListener("status", (evt: MessageEvent) => {
+        try {
+          const payload = JSON.parse(evt.data);
+          setRunningBots(payload.running_bots || []);
+        } catch {
+          // ignore
+        }
+      });
+      es.addEventListener("round", (evt: MessageEvent) => {
+        try {
+          const payload = JSON.parse(evt.data);
+          setRoundState({
+            round_hops: Number(payload.round_hops || 0),
+            max_hops: Number(payload.max_hops || 6),
+            halted: Boolean(payload.halted),
+          });
+        } catch {
+          // ignore
+        }
+      });
+    } catch {
+      // Fallback if EventSource unavailable
+    }
+
+    return () => {
+      es?.close();
+    };
   }, [groupId]);
+
+  async function handleSend() {
+    if (!text.trim()) return;
+    setError("");
+    try {
+      const next = await api.sendGroup(groupId, text.trim(), mentionIds(text));
+      setText("");
+      setMentionOpen(false);
+      setData(next);
+      setRoundState({
+        round_hops: Number(next?.group?.round_hops || 0),
+        max_hops: Number(next?.group?.max_hops || 6),
+        halted: Boolean(next?.group?.halted),
+      });
+      stick.stickNow();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "发送失败");
+    }
+  }
+
+  async function handleStopAll() {
+    setStopping(true);
+    setError("");
+    try {
+      await api.stopGroup(groupId);
+      setRunningBots([]);
+      setRoundState((prev) => ({ ...prev, halted: true }));
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "停止失败");
+    } finally {
+      setStopping(false);
+    }
+  }
 
   return (
     <>
       <div className="chat-top group-chat-top">
-        <GroupAvatar faces={groupFaces({ members: data?.members }, home?.bots || [])} />
-        <strong>{data?.group?.name || "工作群"}</strong>
+        <div className="group-top-title">
+          <GroupAvatar faces={groupFaces({ members: data?.members }, home?.bots || [])} />
+          <strong>{data?.group?.name || "工作群"}</strong>
+          <span className={`group-round-badge${roundState.halted ? " halted" : ""}`}>
+            {roundState.halted ? "已停止" : `接力 ${roundState.round_hops}/${roundState.max_hops}`}
+          </span>
+        </div>
+        <div className="group-top-actions">
+          {runningBots.length > 0 ? (
+            <div className="group-status-bar">
+              <span className="status-dot" />
+              <span>{runningBots.map((b) => b.name).join("、")} 正在思考…</span>
+            </div>
+          ) : null}
+          <button
+            type="button"
+            className="group-stop-btn"
+            disabled={stopping}
+            onClick={handleStopAll}
+          >
+            {stopping ? "停止中…" : "停止全部"}
+          </button>
+        </div>
       </div>
-      {error ? <div className="error" style={{ padding: "0 28px" }}>{error}</div> : null}
+      {error ? <div className="error error-padded">{error}</div> : null}
       <div className="messages" ref={stick.ref} onScroll={stick.onScroll}>
         <div className="messages-inner" ref={stick.innerRef}>
-        {(data?.messages || []).length ? (data?.messages || []).map((msg: any) => (
-          <div className={`row${msg.sender_type === "user" ? " me" : ""}`} key={msg.id}>
-            {msg.sender_type !== "user" ? (
-              <Avatar
-                name={msg.sender_name}
-                url={home?.bots?.find((bot: any) => bot.agent_id === msg.sender_id)?.avatar_url}
-              />
-            ) : null}
-            <div>
-              {msg.sender_type !== "user" ? <div className="sender-name">{msg.sender_name}</div> : null}
-              <div className={`bubble ${msg.sender_type === "user" ? "me" : "bot"}`}>{msg.content}</div>
+        {(data?.messages || []).length ? (data?.messages || []).map((msg: any) =>
+          msg.sender_type === "system" ? (
+            <div className="system-notice-row" key={msg.id}>
+              <span className="system-notice-pill">{msg.content}</span>
             </div>
-          </div>
-        )) : <div className="empty">工作群还没有消息，发一条试试。输入 @ 可以点名 Bot。</div>}
+          ) : (
+            <div className={`row${msg.sender_type === "user" ? " me" : ""}`} key={msg.id}>
+              {msg.sender_type !== "user" ? (
+                <Avatar
+                  name={msg.sender_name}
+                  url={home?.bots?.find((bot: any) => bot.agent_id === msg.sender_id)?.avatar_url}
+                />
+              ) : null}
+              <div>
+                {msg.sender_type !== "user" ? <div className="sender-name">{msg.sender_name}</div> : null}
+                <div className={`bubble ${msg.sender_type === "user" ? "me" : "bot"}`}>
+                  {renderWithMentions(msg.content)}
+                </div>
+              </div>
+            </div>
+          ),
+        ) : <div className="empty">工作群还没有消息，发一条试试。输入 @ 可以点名 Bot。</div>}
         </div>
       </div>
       <div className="composer">
@@ -888,36 +1044,11 @@ function GroupChat({ groupId, home }: { groupId: string; home: any }) {
             setText(e.target.value);
             setMentionOpen(e.target.value.endsWith("@"));
           }}
-          onKeyDown={async (e) => {
-            if (e.key !== "Enter" || !text.trim()) return;
-            try {
-              await api.sendGroup(groupId, text.trim(), mentionIds(text));
-              setText("");
-              setMentionOpen(false);
-              stick.stickNow();
-              await load();
-              stick.stickNow();
-            } catch (err) {
-              setError(err instanceof Error ? err.message : "发送失败");
-            }
+          onKeyDown={(e) => {
+            if (e.key === "Enter") void handleSend();
           }}
         />
-        <button
-          className="send"
-          onClick={async () => {
-            if (!text.trim()) return;
-            try {
-              await api.sendGroup(groupId, text.trim(), mentionIds(text));
-              setText("");
-              setMentionOpen(false);
-              stick.stickNow();
-              await load();
-              stick.stickNow();
-            } catch (err) {
-              setError(err instanceof Error ? err.message : "发送失败");
-            }
-          }}
-        >➤</button>
+        <button type="button" className="send" onClick={() => void handleSend()}>➤</button>
       </div>
     </>
   );

@@ -7,7 +7,7 @@
     "adapter": "node adapter/server.mjs",
     "dev": "vite --port 52774 --host localhost",
     "build": "tsc -b && vite build",
-    "test": "node --test adapter/events.test.mjs adapter/workspace.test.mjs adapter/sessions.test.mjs adapter/sso.test.mjs adapter/plaza-config.test.mjs && node --experimental-strip-types --test menuPosition.test.ts groupAvatar.test.ts sidebarList.test.ts stickToBottom.test.ts ssoBoot.test.ts",
+    "test": "node --test adapter/events.test.mjs adapter/workspace.test.mjs adapter/sessions.test.mjs adapter/sso.test.mjs adapter/plaza-config.test.mjs adapter/bot-comm.test.mjs && node --experimental-strip-types --test menuPosition.test.ts groupAvatar.test.ts sidebarList.test.ts stickToBottom.test.ts ssoBoot.test.ts",
     "preview": "vite preview --port 52774"
   },
   "dependencies": {

@@ -166,6 +166,12 @@ export const api = {
       method: "POST",
       body: JSON.stringify({ member_bot_ids }),
     }),
+  stopGroup: (id: string) =>
+    request<any>(`/bot-plaza/groups/${id}/stop`, { method: "POST" }),
+  groupStreamUrl: (id: string) =>
+    `/bot-plaza/groups/${encodeURIComponent(id)}/stream?token=${encodeURIComponent(getToken())}`,
+  handoffs: (agentId = "") =>
+    request<any>(`/bot-plaza/handoffs${agentId ? `?agent_id=${encodeURIComponent(agentId)}` : ""}`),
   sendGroup: (id: string, content: string, mention_bot_ids: string[] = []) =>
     request<any>(`/bot-plaza/groups/${id}/messages`, {
       method: "POST",

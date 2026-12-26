@@ -317,6 +317,9 @@ func migrate(ctx context.Context, db *DB) error {
 	if _, err := db.Pool.Exec(ctx, connectorSubmissionsMigrationSQL); err != nil {
 		return fmt.Errorf("migrate connector submissions: %w", err)
 	}
+	if _, err := db.Pool.Exec(ctx, plazaMigrationSQL); err != nil {
+		return fmt.Errorf("migrate plaza: %w", err)
+	}
 	if err := seedBuiltinConnectorTemplates(ctx, db); err != nil {
 		return fmt.Errorf("seed connector templates: %w", err)
 	}

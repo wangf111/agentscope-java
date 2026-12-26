@@ -52,8 +52,9 @@ function emptyState() {
 }
 
 export class PlazaStore {
-  constructor(filePath) {
+  constructor(filePath, options = {}) {
     this.filePath = filePath;
+    this.persistToDisk = options.persistToDisk !== false;
     fs.mkdirSync(path.dirname(filePath), { recursive: true });
     this.state = emptyState();
     if (fs.existsSync(filePath)) {
@@ -61,10 +62,15 @@ export class PlazaStore {
     }
     if (!this.state.templates?.length) this.state.templates = emptyState().templates;
     if (!this.state.ssoAccounts) this.state.ssoAccounts = {};
-    this.save();
+    if (this.persistToDisk) this.save();
+  }
+
+  disableDiskPersistence() {
+    this.persistToDisk = false;
   }
 
   save() {
+    if (!this.persistToDisk) return;
     fs.writeFileSync(this.filePath, JSON.stringify(this.state, null, 2), "utf8");
   }
 

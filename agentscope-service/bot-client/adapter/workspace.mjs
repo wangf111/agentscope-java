@@ -26,8 +26,19 @@ const SKILL_PACKS = {
   },
 };
 
-export function workspaceRoot(baseDir, agentId) {
-  return path.join(baseDir, agentId);
+export function safeSegment(value, fallback = "default") {
+  const cleaned = String(value || "")
+    .trim()
+    .replace(/\.\./g, "_").replace(/[^a-zA-Z0-9._-]/g, "_");
+  if (!cleaned || cleaned === "." || cleaned === "..") return fallback;
+  return cleaned;
+}
+
+export function workspaceRoot(baseDir, userIdOrAgentId, maybeAgentId) {
+  if (maybeAgentId !== undefined) {
+    return path.join(baseDir, safeSegment(userIdOrAgentId, "user"), safeSegment(maybeAgentId, "bot"));
+  }
+  return path.join(baseDir, safeSegment(userIdOrAgentId, "bot"));
 }
 
 export function prepareWorkspace(root) {

@@ -101,6 +101,10 @@ import {
   loadUmsConfig,
 } from "./sso.mjs";
 import { randomUUID } from "node:crypto";
+import { PlazaDbClient } from "./plaza-db.mjs";
+import { DispatchQueueWorker } from "./dispatch-queue.mjs";
+import { BotCommOrchestrator } from "./bot-comm.mjs";
+import { handleBotCommMcpRequest } from "./bot-comm-mcp.mjs";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(__dirname, "..");
@@ -109,8 +113,13 @@ const PORT = Number(process.env.BOT_ADAPTER_PORT || 52775);
 const ADMIN_USER = process.env.JAVA_ADMIN_USERNAME || "admin";
 const ADMIN_PASSWORD = process.env.JAVA_ADMIN_PASSWORD || "admin";
 
-const store = new PlazaStore(path.join(DATA_DIR, "plaza.json"));
+const USE_PG_PLAZA = Boolean(process.env.BUILDER_INTERNAL_TOKEN || process.env.PLAZA_USE_PG === "1");
+const PLAZA_JSON_PATH = path.join(DATA_DIR, "plaza.json");
+const store = new PlazaStore(PLAZA_JSON_PATH, { persistToDisk: !USE_PG_PLAZA });
+const plazaDb = USE_PG_PLAZA ? new PlazaDbClient() : null;
+const BOT_COMM_MCP_SECRET = process.env.PLAZA_BOT_COMM_MCP_SECRET || process.env.BUILDER_INTERNAL_TOKEN || "";
 const tokens = new Map();
+const usersById = new Map();
 const ssoSession = createSsoSession();
 
 function plazaRoles(javaRoles = []) {
@@ -183,7 +192,16 @@ function parseMultipart(buffer, contentType) {
 
 function bearer(req) {
   const header = req.headers.authorization || "";
-  return header.toLowerCase().startsWith("bearer ") ? header.slice(7).trim() : "";
+  if (header.toLowerCase().startsWith("bearer ")) return header.slice(7).trim();
+  if (req.url && req.url.includes("token=")) {
+    try {
+      const u = new URL(req.url, "http://localhost");
+      return (u.searchParams.get("token") || "").trim();
+    } catch {
+      return "";
+    }
+  }
+  return "";
 }
 
 async function currentUser(req) {
@@ -206,7 +224,9 @@ async function currentUser(req) {
     display_name: existing?.display_name || session.username,
     roles: plazaRoles(session.roles),
   });
-  return { ...user, token };
+  const hydrated = { ...user, token };
+  usersById.set(hydrated.id, hydrated);
+  return hydrated;
 }
 
 function requireRole(user, ...roles) {
@@ -217,8 +237,8 @@ function requireRole(user, ...roles) {
   }
 }
 
-function workspaceDir(agentId) {
-  const root = workspaceRoot(path.join(DATA_DIR, "workspaces"), agentId);
+function workspaceDir(userId, agentId) {
+  const root = workspaceRoot(path.join(DATA_DIR, "workspaces"), userId, agentId);
   prepareWorkspace(root);
   return root;
 }
@@ -350,10 +370,29 @@ function preferenceOf(userId, agentId) {
   return store.state.preferences.find((item) => item.user_id === userId && item.agent_id === agentId)?.content || "";
 }
 
-function withPreference(user, agentId, text) {
-  const preference = preferenceOf(user.id, agentId);
-  const rules = store.profile(agentId).rules;
-  const extras = [rules ? `沟通规则：${rules}` : "", preference ? `用户偏好：${preference}` : ""].filter(Boolean);
+async function getUserBotPref(userId, agentId) {
+  if (plazaDb) {
+    try {
+      return await plazaDb.getUserPref(userId, agentId);
+    } catch {
+      // fallback
+    }
+  }
+  return {
+    user_id: userId,
+    agent_id: agentId,
+    rules: "",
+    subscribed: false,
+    preferences: store.state.preferences.filter((p) => p.user_id === userId && p.agent_id === agentId).map((p) => p.content),
+    scoped_sessions: {},
+  };
+}
+
+async function withPreference(user, agentId, text) {
+  const pref = await getUserBotPref(user.id, agentId);
+  const prefText = Array.isArray(pref?.preferences) ? pref.preferences.filter(Boolean).join("；") : preferenceOf(user.id, agentId);
+  const rules = pref?.rules || "";
+  const extras = [rules ? `沟通规则：${rules}` : "", prefText ? `用户偏好：${prefText}` : ""].filter(Boolean);
   return extras.length ? `${extras.join("\n")}\n\n${text}` : text;
 }
 
@@ -376,8 +415,46 @@ async function runBotTurn(user, agentId, text, scope = "") {
     : await ensureChat(user, agentId, agentId);
   const before = await listEvents(user.token, session.sessionId);
   const afterSeq = before.length ? Number(before[before.length - 1].seq || 0) : 0;
-  await sendTurn(user.token, session.chatId, withPreference(user, agentId, text));
+  const formatted = await withPreference(user, agentId, text);
+  await sendTurn(user.token, session.chatId, formatted);
   return waitForReply(user.token, session.sessionId, afterSeq);
+}
+
+async function abortScopedChat(user, agentId, scope) {
+  const session = store.getSession(user.id, agentId, scope);
+  if (!session?.sessionId) return;
+  try {
+    await abortSession(user.token, session.sessionId);
+  } catch {
+    const rt = session.runtimeSessionId || (await runtimeSessionIdOf(user, session.sessionId).catch(() => ""));
+    if (rt) await interruptRuntimeSession(user.token, rt).catch(() => undefined);
+  }
+}
+
+const dispatchWorker = plazaDb ? new DispatchQueueWorker(plazaDb) : null;
+const orchestrator = plazaDb
+  ? new BotCommOrchestrator({
+      db: plazaDb,
+      worker: dispatchWorker,
+      listVisibleAgents: (u) => visibleAgents(u),
+      runBotTurnScoped: (u, botId, prompt, scope) => runBotTurn(u, botId, prompt, scope),
+      abortScopedChat: (u, botId, scope) => abortScopedChat(u, botId, scope),
+      resolveUserForQueue: async (uid) => usersById.get(uid) || null,
+    })
+  : null;
+
+async function assertVisibleBot(user, botId) {
+  if (orchestrator) {
+    return orchestrator.assertBotVisible(user, botId);
+  }
+  const agents = await visibleAgents(user);
+  const found = agents.find((a) => a.id === botId);
+  if (!found) {
+    const err = new Error(`Bot 不可见或无访问权限：${botId}`);
+    err.status = 403;
+    throw err;
+  }
+  return found;
 }
 
 async function runtimeSessionIdOf(user, sessionId) {
@@ -444,7 +521,18 @@ async function handle(req, res) {
   const method = req.method || "GET";
 
   if (method === "GET" && pathname === "/health") {
-    json(res, 200, { ok: true, java: process.env.JAVA_BASE || "http://localhost:28080" });
+    json(res, 200, { ok: true, pg_plaza: Boolean(plazaDb), java: process.env.JAVA_BASE || "http://localhost:28080" });
+    return;
+  }
+
+  if (method === "POST" && pathname === "/mcp/bot-comm") {
+    if (!orchestrator) return fail(res, 503, "Bot 通信底座未启用 PostgreSQL 模式");
+    await handleBotCommMcpRequest(req, res, {
+      orchestrator,
+      secret: BOT_COMM_MCP_SECRET,
+      resolveUserById: async (uid) => usersById.get(uid) || null,
+      readJson,
+    });
     return;
   }
 
@@ -589,17 +677,13 @@ async function handle(req, res) {
         ),
       );
     }
-    const groupIds = new Set(
-      store.state.groupMembers
-        .filter((item) => item.member_type === "user" && item.member_id === user.id)
-        .map((item) => item.group_id),
-    );
-    const groups = store.state.groups
-      .filter((item) => groupIds.has(item.id))
-      .sort((a, b) => String(b.created_at).localeCompare(String(a.created_at)))
-      .map((group) => ({
+    let groups = [];
+    if (plazaDb) {
+      const pgGroups = await plazaDb.listGroups(user.id);
+      const pgMembers = pgGroups.members || [];
+      groups = (pgGroups.groups || []).map((group) => ({
         ...group,
-        members: store.state.groupMembers
+        members: pgMembers
           .filter((item) => item.group_id === group.id && item.member_type === "bot")
           .map((item) => {
             const bot = bots.find((entry) => entry.agent_id === item.member_id);
@@ -611,6 +695,30 @@ async function handle(req, res) {
             };
           }),
       }));
+    } else {
+      const groupIds = new Set(
+        store.state.groupMembers
+          .filter((item) => item.member_type === "user" && item.member_id === user.id)
+          .map((item) => item.group_id),
+      );
+      groups = store.state.groups
+        .filter((item) => groupIds.has(item.id))
+        .sort((a, b) => String(b.created_at).localeCompare(String(a.created_at)))
+        .map((group) => ({
+          ...group,
+          members: store.state.groupMembers
+            .filter((item) => item.group_id === group.id && item.member_type === "bot")
+            .map((item) => {
+              const bot = bots.find((entry) => entry.agent_id === item.member_id);
+              return {
+                member_type: "bot",
+                member_id: item.member_id,
+                display_name: bot?.name || item.display_name || "",
+                avatar_url: bot?.avatar_url || "",
+              };
+            }),
+        }));
+    }
     const folders = store.state.folders
       .filter((item) => item.user_id === user.id)
       .sort((a, b) => (a.sort_order || 0) - (b.sort_order || 0))
@@ -819,34 +927,39 @@ async function handle(req, res) {
   if (botMatch) {
     const agentId = botMatch[1];
     const rest = botMatch[2] || "";
+    const visibleBot = await assertVisibleBot(user, agentId);
     if (method === "GET" && !rest) {
-      const agents = await visibleAgents(user);
       const listing = store.state.listings.find((item) => item.agent_id === agentId && item.status === "published");
-      const subscribed = listing && store.state.subscriptions.some((item) => item.user_id === user.id && item.listing_id === listing.id);
-      if (!agents.some((item) => item.id === agentId) && !subscribed) return fail(res, 404, "Bot 不可见");
       let detail;
       try {
         detail = await getAgent(user.token, agentId);
       } catch {
-        detail = { catalog: { displayName: listing?.name || agentId }, definition: { system: listing?.summary || "" } };
+        detail = { catalog: { displayName: visibleBot?.name || listing?.name || agentId }, definition: { system: listing?.summary || "" } };
       }
-      const profile = store.profile(agentId);
+      const userPref = await getUserBotPref(user.id, agentId);
+      const profile = { ...store.profile(agentId), rules: userPref?.rules || "" };
       const session = await ensureChat(user, agentId, detail.catalog?.displayName || listing?.name || agentId);
       const runtimeSessionId = session.runtimeSessionId || (await runtimeSessionIdOf(user, session.sessionId));
-      const root = workspaceDir(agentId);
+      const root = workspaceDir(user.id, agentId);
+      const handoffs = plazaDb
+        ? (await plazaDb.listHandoffs(user.id, agentId)).items || []
+        : store.state.handoffs.filter(
+            (item) => item.user_id === user.id && (item.from_bot_id === agentId || item.to_bot_id === agentId),
+          );
+      const prefText = Array.isArray(userPref?.preferences)
+        ? userPref.preferences.filter(Boolean).join("；")
+        : preferenceOf(user.id, agentId);
       json(res, 200, {
         agent_id: agentId,
-        owner_id: listing?.owner_id || user.id,
-        name: detail.catalog?.displayName || detail.definition?.name || listing?.name || agentId,
+        owner_id: visibleBot?.ownerId || listing?.owner_id || user.id,
+        name: detail.catalog?.displayName || detail.definition?.name || visibleBot?.name || listing?.name || agentId,
         system_prompt: detail.definition?.system || "",
         session_id: session.sessionId,
         runtime_session_id: runtimeSessionId,
         profile,
-        preference: preferenceOf(user.id, agentId),
+        preference: prefText,
         memory: readMemory(root),
-        handoffs: store.state.handoffs.filter(
-          (item) => item.user_id === user.id && (item.from_bot_id === agentId || item.to_bot_id === agentId),
-        ),
+        handoffs,
         artifacts: listArtifacts(root),
         skills: skillPackForBot(detail.catalog?.displayName || "", profile.summary || ""),
       });
@@ -867,7 +980,18 @@ async function handle(req, res) {
           item.title = name;
         }
       }
-      const profile = store.upsertProfile(agentId, user.id, body);
+      let userRules = "";
+      if (body.rules != null) {
+        userRules = String(body.rules);
+        if (plazaDb) {
+          await plazaDb.putUserPref(user.id, agentId, { rules: userRules });
+        }
+      } else {
+        userRules = (await getUserBotPref(user.id, agentId))?.rules || "";
+      }
+      const profilePatch = { ...body };
+      delete profilePatch.rules;
+      const profile = { ...store.upsertProfile(agentId, user.id, profilePatch), rules: userRules };
       store.save();
       json(res, 200, { ...profile, name, agent_id: agentId });
       return;
@@ -899,15 +1023,15 @@ async function handle(req, res) {
     if (method === "POST" && rest === "files") {
       const raw = await readBody(req);
       const file = parseMultipart(raw, req.headers["content-type"]);
-      json(res, 200, saveUpload(workspaceDir(agentId), file.filename, file.data));
+      json(res, 200, saveUpload(workspaceDir(user.id, agentId), file.filename, file.data));
       return;
     }
     if (method === "GET" && rest === "artifacts") {
-      json(res, 200, { items: listArtifacts(workspaceDir(agentId)) });
+      json(res, 200, { items: listArtifacts(workspaceDir(user.id, agentId)) });
       return;
     }
     if (method === "GET" && rest === "artifacts/content") {
-      const target = safeArtifactPath(workspaceDir(agentId), url.searchParams.get("path") || "");
+      const target = safeArtifactPath(workspaceDir(user.id, agentId), url.searchParams.get("path") || "");
       if (!fs.existsSync(target) || !fs.statSync(target).isFile()) return fail(res, 404, "产物不存在");
       const ext = path.extname(target).toLowerCase();
       const media = [".md", ".txt", ".csv", ".json", ".log"].includes(ext) ? "text/plain; charset=utf-8" : "application/octet-stream";
@@ -923,7 +1047,10 @@ async function handle(req, res) {
       store.state.preferences = store.state.preferences.filter((item) => !(item.user_id === user.id && item.agent_id === agentId));
       store.state.preferences.push({ user_id: user.id, agent_id: agentId, content: merged, updated_at: now() });
       store.save();
-      rememberTurn(workspaceDir(agentId), { userText: `偏好：${merged}`, assistantText: "已记下用户偏好。" });
+      if (plazaDb) {
+        await plazaDb.putUserPref(user.id, agentId, { preferences: merged ? [merged] : [] }).catch(() => undefined);
+      }
+      rememberTurn(workspaceDir(user.id, agentId), { userText: `偏好：${merged}`, assistantText: "已记下用户偏好。" });
       json(res, 200, { content: merged });
       return;
     }
@@ -998,7 +1125,73 @@ async function handle(req, res) {
     return;
   }
 
+  // --- Bot-to-Bot 1:1 HTTP helpers ---
+  if (method === "POST" && pathname === "/bot-plaza/bot-send") {
+    if (!orchestrator) return fail(res, 503, "Bot 通信底座未启用 PostgreSQL 模式");
+    const body = await readJson(req);
+    const fromBotId = String(body.from_bot_id || "");
+    await assertVisibleBot(user, fromBotId);
+    const result = await orchestrator.botSend({
+      user,
+      fromBotId,
+      toBotId: String(body.to_bot_id || ""),
+      message: String(body.message || ""),
+      priority: body.priority === undefined ? true : Boolean(body.priority),
+      replyingTo: String(body.replying_to || ""),
+    });
+    json(res, 200, result);
+    return;
+  }
+
+  if (method === "GET" && pathname === "/bot-plaza/handoffs") {
+    const agentId = url.searchParams.get("agent_id") || "";
+    const items = plazaDb
+      ? (await plazaDb.listHandoffs(user.id, agentId)).items || []
+      : store.state.handoffs.filter(
+          (item) => item.user_id === user.id && (!agentId || item.from_bot_id === agentId || item.to_bot_id === agentId),
+        );
+    json(res, 200, { items });
+    return;
+  }
+
   async function groupDetail(groupId) {
+    if (plazaDb) {
+      const data = await plazaDb.getGroup(groupId);
+      const isMember = (data.members || []).some(
+        (item) => item.member_type === "user" && item.member_id === user.id,
+      );
+      if (!isMember) {
+        const error = new Error("不在该群中");
+        error.status = 403;
+        throw error;
+      }
+      const members = [];
+      for (const item of data.members || []) {
+        members.push({
+          ...item,
+          display_name:
+            item.member_type === "bot"
+              ? await orchestrator.resolveBotName(user, item.member_id, item.display_name)
+              : item.display_name,
+        });
+      }
+      const messages = [];
+      for (const item of data.messages || []) {
+        messages.push({
+          ...item,
+          sender_name:
+            item.sender_type === "bot"
+              ? await orchestrator.resolveBotName(user, item.sender_id, item.sender_name)
+              : item.sender_name,
+        });
+      }
+      return {
+        group: data.group,
+        members,
+        messages,
+        running_bots: orchestrator.groupHub.getRunningBots(groupId),
+      };
+    }
     const member = store.state.groupMembers.find(
       (item) => item.group_id === groupId && item.member_type === "user" && item.member_id === user.id,
     );
@@ -1023,25 +1216,49 @@ async function handle(req, res) {
         sender_name: item.sender_type === "bot" ? await agentName(user, item.sender_id, item.sender_name) : item.sender_name,
       });
     }
-    return { group, members, messages };
+    return { group, members, messages, running_bots: [] };
   }
 
   if (method === "POST" && pathname === "/bot-plaza/groups") {
     const body = await readJson(req);
+    const memberBotIds = Array.isArray(body.member_bot_ids) ? body.member_bot_ids : [];
+    const resolvedMembers = [];
+    for (const botId of memberBotIds) {
+      const bot = await assertVisibleBot(user, botId);
+      resolvedMembers.push({ member_type: "bot", member_id: botId, display_name: bot.name || botId });
+    }
+    const coordinatorBotId = body.coordinator_bot_id || body.default_bot_id || memberBotIds[0] || "";
+    if (coordinatorBotId) await assertVisibleBot(user, coordinatorBotId);
+
+    if (plazaDb) {
+      const created = await plazaDb.createGroup({
+        tenant_id: user.tenant_id || "tenant-default",
+        owner_id: user.id,
+        owner_name: user.display_name || user.username || user.id,
+        name: String(body.name || "").trim() || "工作群",
+        coordinator_bot_id: coordinatorBotId,
+        max_hops: Number(body.max_hops || 6),
+        members: resolvedMembers,
+      });
+      json(res, 200, await groupDetail(created.group.id));
+      return;
+    }
+
     const existing = store.state.groups.find((item) => item.owner_id === user.id && item.name === body.name);
     if (existing) {
       json(res, 200, await groupDetail(existing.id));
       return;
     }
     const groupId = id();
-    const memberBotIds = body.member_bot_ids || [];
     store.state.groups.push({
       id: groupId,
       tenant_id: user.tenant_id,
       owner_id: user.id,
       name: body.name,
       avatar_url: "",
-      default_bot_id: body.default_bot_id || memberBotIds[0] || "",
+      default_bot_id: coordinatorBotId,
+      coordinator_bot_id: coordinatorBotId,
+      max_hops: Number(body.max_hops || 6),
       created_at: now(),
     });
     store.state.groupMembers.push({
@@ -1050,13 +1267,8 @@ async function handle(req, res) {
       member_id: user.id,
       display_name: user.display_name,
     });
-    for (const botId of memberBotIds) {
-      store.state.groupMembers.push({
-        group_id: groupId,
-        member_type: "bot",
-        member_id: botId,
-        display_name: await agentName(user, botId),
-      });
+    for (const m of resolvedMembers) {
+      store.state.groupMembers.push({ group_id: groupId, ...m });
     }
     store.save();
     json(res, 200, await groupDetail(groupId));
@@ -1067,22 +1279,56 @@ async function handle(req, res) {
   if (groupMatch) {
     const groupId = groupMatch[1];
     const rest = groupMatch[2] || "";
-    const group = store.state.groups.find((item) => item.id === groupId);
+    if (method === "GET" && rest === "stream") {
+      await groupDetail(groupId);
+      res.writeHead(200, {
+        "Content-Type": "text/event-stream; charset=utf-8",
+        "Cache-Control": "no-cache, no-transform",
+        Connection: "keep-alive",
+      });
+      res.write(`: connected\n\n`);
+      if (orchestrator) {
+        orchestrator.groupHub.subscribe(groupId, res);
+      }
+      const hb = setInterval(() => {
+        try { res.write(`: ping\n\n`); } catch { clearInterval(hb); }
+      }, 15_000);
+      res.on("close", () => clearInterval(hb));
+      return;
+    }
+    if (method === "POST" && rest === "stop") {
+      if (!orchestrator) return fail(res, 503, "Bot 通信底座未启用 PostgreSQL 模式");
+      const result = await orchestrator.stopGroup(user, groupId);
+      json(res, 200, result);
+      return;
+    }
     if (method === "GET" && !rest) {
       json(res, 200, await groupDetail(groupId));
       return;
     }
     if (method === "PATCH" && !rest) {
-      if (!group || group.owner_id !== user.id) return fail(res, 403, "只能重命名自己创建的群聊");
+      const detail = await groupDetail(groupId);
+      if (!detail.group || detail.group.owner_id !== user.id) return fail(res, 403, "只能重命名自己创建的群聊");
       const body = await readJson(req);
       const name = String(body.name || "").trim();
       if (!name) return fail(res, 400, "群名称不能为空");
-      group.name = name;
-      store.save();
+      if (plazaDb) {
+        await plazaDb.updateGroup(groupId, { name });
+      } else {
+        const group = store.state.groups.find((item) => item.id === groupId);
+        if (group) group.name = name;
+        store.save();
+      }
       json(res, 200, await groupDetail(groupId));
       return;
     }
     if (method === "DELETE" && !rest) {
+      if (plazaDb) {
+        await plazaDb.deleteGroup(groupId, user.id);
+        json(res, 200, { ok: true });
+        return;
+      }
+      const group = store.state.groups.find((item) => item.id === groupId);
       if (!group) return fail(res, 404, "群聊不存在");
       if (group.owner_id !== user.id) {
         store.state.groupMembers = store.state.groupMembers.filter(
@@ -1102,23 +1348,39 @@ async function handle(req, res) {
     if (method === "POST" && rest === "members") {
       await groupDetail(groupId);
       const body = await readJson(req);
+      const toAdd = [];
       for (const botId of body.member_bot_ids || []) {
-        if (!store.state.groupMembers.some((item) => item.group_id === groupId && item.member_id === botId)) {
-          store.state.groupMembers.push({
-            group_id: groupId,
-            member_type: "bot",
-            member_id: botId,
-            display_name: await agentName(user, botId),
-          });
-        }
+        const bot = await assertVisibleBot(user, botId);
+        toAdd.push({ member_type: "bot", member_id: botId, display_name: bot.name || botId });
       }
-      store.save();
+      if (plazaDb) {
+        await plazaDb.addGroupMembers(groupId, toAdd);
+      } else {
+        for (const m of toAdd) {
+          if (!store.state.groupMembers.some((item) => item.group_id === groupId && item.member_id === m.member_id)) {
+            store.state.groupMembers.push({ group_id: groupId, ...m });
+          }
+        }
+        store.save();
+      }
       json(res, 200, await groupDetail(groupId));
       return;
     }
     if (method === "POST" && rest === "messages") {
-      await groupDetail(groupId);
       const body = await readJson(req);
+      if (orchestrator) {
+        const posted = await orchestrator.postUserGroupMessage(
+          user,
+          groupId,
+          body.content,
+          body.mention_bot_ids || [],
+        );
+        const detail = await groupDetail(groupId);
+        store.touchInbox(user.id, "group", groupId, detail.group?.name || "工作群", body.content, 0);
+        json(res, 200, { ...detail, round_id: posted.round_id });
+        return;
+      }
+      const detail = await groupDetail(groupId);
       store.state.groupMessages.push({
         id: id(),
         group_id: groupId,
@@ -1128,61 +1390,17 @@ async function handle(req, res) {
         content: body.content,
         created_at: now(),
       });
-      store.touchInbox(user.id, "group", groupId, group?.name || "工作群", body.content, 0);
+      store.touchInbox(user.id, "group", groupId, detail.group?.name || "工作群", body.content, 0);
       store.save();
-      const botMembers = store.state.groupMembers.filter((item) => item.group_id === groupId && item.member_type === "bot");
-      let targets = [];
-      if (String(body.content || "").includes("@所有人") || String(body.content || "").toLowerCase().includes("@everyone")) {
-        targets = botMembers.map((item) => item.member_id);
-      } else if ((body.mention_bot_ids || []).length) {
-        const allowed = new Set(botMembers.map((item) => item.member_id));
-        targets = body.mention_bot_ids.filter((item) => allowed.has(item));
-      } else {
-        targets = [];
-        for (const member of botMembers) {
-          const name = await agentName(user, member.member_id, member.display_name);
-          if (name && String(body.content || "").includes(`@${name}`)) targets.push(member.member_id);
-        }
-        if (!targets.length) targets = [group?.default_bot_id || botMembers[0]?.member_id].filter(Boolean);
-      }
       json(res, 200, await groupDetail(groupId));
-      void (async () => {
-        const history = store.state.groupMessages
-          .filter((item) => item.group_id === groupId)
-          .slice(-12)
-          .map((item) => `${item.sender_name}: ${item.content}`)
-          .join("\n");
-        for (const botId of targets) {
-          let reply = "";
-          try {
-            reply = await runBotTurn(
-              user,
-              botId,
-              `你正在工作群「${group?.name || "工作群"}」。\n最近消息：\n${history}\n\n请回复这条消息：\n${body.content}`,
-              `group:${groupId}`,
-            );
-          } catch (error) {
-            reply = `Bot 回复失败：${error.message}`;
-          }
-          store.state.groupMessages.push({
-            id: id(),
-            group_id: groupId,
-            sender_type: "bot",
-            sender_id: botId,
-            sender_name: await agentName(user, botId),
-            content: reply || "（无回复）",
-            created_at: now(),
-          });
-          store.touchInbox(user.id, "group", groupId, group?.name || "工作群", `${await agentName(user, botId)}: ${reply || "（无回复）"}`);
-          store.save();
-        }
-      })();
       return;
     }
   }
 
   if (method === "POST" && pathname === "/bot-plaza/threads") {
     const body = await readJson(req);
+    await assertVisibleBot(user, body.bot_a);
+    await assertVisibleBot(user, body.bot_b);
     const threadId = id();
     store.state.threads.push({
       id: threadId,
@@ -1340,6 +1558,7 @@ async function handle(req, res) {
 
   if (method === "POST" && (pathname === "/chat/" || pathname === "/chat")) {
     const body = await readJson(req);
+    if (body.agent_id) await assertVisibleBot(user, body.agent_id);
     const text = (body.input?.content || [])
       .map((block) => (typeof block === "string" ? block : block?.text || ""))
       .filter(Boolean)
@@ -1347,11 +1566,14 @@ async function handle(req, res) {
     const session = store.findSessionById(body.session_id) || (await ensureChat(user, body.agent_id, body.agent_id));
     const before = await listEvents(user.token, session.sessionId);
     const afterSeq = before.length ? Number(before[before.length - 1].seq || 0) : 0;
-    await sendTurn(user.token, session.chatId, withPreference(user, body.agent_id, text));
+    const silentPrefix = orchestrator ? await orchestrator.drainSilentInbox(user, body.agent_id) : "";
+    const combinedInput = silentPrefix ? `${silentPrefix}\n\n[用户消息]\n${text}` : text;
+    const formatted = await withPreference(user, body.agent_id, combinedInput);
+    await sendTurn(user.token, session.chatId, formatted);
     store.touchInbox(user.id, "bot", body.agent_id, await agentName(user, body.agent_id), text, 0);
     json(res, 200, { ok: true });
     void waitForReply(user.token, session.sessionId, afterSeq)
-      .then((reply) => rememberTurn(workspaceDir(body.agent_id), { userText: text, assistantText: reply }))
+      .then((reply) => rememberTurn(workspaceDir(user.id, body.agent_id), { userText: text, assistantText: reply }))
       .catch(() => undefined);
     return;
   }
@@ -1740,6 +1962,22 @@ const server = http.createServer((req, res) => {
     fail(res, status, error.message || "服务异常");
   });
 });
+
+async function bootPlazaPostgres() {
+  if (!plazaDb) return;
+  try {
+    const res = await plazaDb.migrateLegacyJsonIfPresent(PLAZA_JSON_PATH);
+    store.disableDiskPersistence();
+    if (res.migrated) {
+      console.log("[plaza-pg] migrated legacy plaza.json to PostgreSQL:", JSON.stringify(res.imported));
+    }
+  } catch (err) {
+    console.warn("[plaza-pg] startup migration skipped/deferred:", err?.message || err);
+  }
+  dispatchWorker?.start();
+}
+
+void bootPlazaPostgres();
 
 server.listen(PORT, "127.0.0.1", () => {
   console.log(`Bot adapter listening on http://127.0.0.1:${PORT}`);

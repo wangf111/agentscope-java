@@ -806,3 +806,159 @@ img { display: block; }
   max-height: 180px;
   overflow: auto;
 }
+
+/* --- Bot-to-Bot Handoff Cards & Real-time Group Chat (Apple Design) --- */
+.error-padded {
+  padding: 6px 28px;
+}
+
+.handoff-card {
+  display: block;
+  width: 100%;
+  text-align: left;
+  cursor: pointer;
+  border: 1px solid rgba(15, 23, 42, 0.08);
+  border-radius: 14px;
+  background: rgba(255, 255, 255, 0.88);
+  padding: 12px 14px;
+  margin: 8px 0;
+  transition: background-color 0.16s ease, border-color 0.16s ease, transform 0.16s ease;
+}
+.handoff-card:hover {
+  background: #ffffff;
+  border-color: rgba(0, 113, 227, 0.28);
+  transform: translateY(-1px);
+}
+.handoff-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 6px;
+}
+.handoff-summary {
+  font-size: 13px;
+  color: #475569;
+  line-height: 1.45;
+  margin-bottom: 6px;
+}
+.handoff-badge {
+  font-size: 11px;
+  font-weight: 600;
+  padding: 2px 8px;
+  border-radius: 999px;
+  white-space: nowrap;
+}
+.handoff-badge.tone-pending {
+  background: rgba(245, 158, 11, 0.14);
+  color: #b45309;
+}
+.handoff-badge.tone-running {
+  background: rgba(0, 113, 227, 0.14);
+  color: #0071e3;
+}
+.handoff-badge.tone-done {
+  background: rgba(16, 185, 129, 0.14);
+  color: #047857;
+}
+.handoff-badge.tone-silent {
+  background: rgba(100, 116, 139, 0.14);
+  color: #475569;
+}
+.handoff-badge.tone-failed {
+  background: rgba(239, 68, 68, 0.14);
+  color: #b91c1c;
+}
+
+.group-chat-top {
+  justify-content: space-between;
+  gap: 12px;
+}
+.group-top-title {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+.group-top-actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-shrink: 0;
+}
+.group-round-badge {
+  font-size: 11px;
+  font-weight: 600;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: rgba(15, 23, 42, 0.06);
+  color: #475569;
+}
+.group-round-badge.halted {
+  background: rgba(239, 68, 68, 0.12);
+  color: #b91c1c;
+}
+.group-status-bar {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  color: #0071e3;
+  background: rgba(0, 113, 227, 0.08);
+  padding: 4px 10px;
+  border-radius: 999px;
+}
+.group-status-bar .status-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #0071e3;
+  animation: pulseDot 1.2s ease-in-out infinite;
+}
+@keyframes pulseDot {
+  0%, 100% { opacity: 0.35; transform: scale(0.85); }
+  50% { opacity: 1; transform: scale(1.1); }
+}
+.group-stop-btn {
+  border: 1px solid rgba(239, 68, 68, 0.28);
+  background: rgba(239, 68, 68, 0.08);
+  color: #b91c1c;
+  font-size: 12px;
+  font-weight: 600;
+  padding: 5px 12px;
+  border-radius: 999px;
+  cursor: pointer;
+  transition: background-color 0.15s ease;
+}
+.group-stop-btn:hover:not(:disabled) {
+  background: rgba(239, 68, 68, 0.16);
+}
+.group-stop-btn:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+.system-notice-row {
+  display: flex;
+  justify-content: center;
+  margin: 10px 0;
+}
+.system-notice-pill {
+  font-size: 12px;
+  color: #64748b;
+  background: rgba(15, 23, 42, 0.05);
+  border-radius: 999px;
+  padding: 4px 14px;
+  max-width: 82%;
+  text-align: center;
+}
+.mention-tag {
+  color: #0071e3;
+  font-weight: 600;
+  background: rgba(0, 113, 227, 0.09);
+  border-radius: 5px;
+  padding: 0 4px;
+}
+.bubble.me .mention-tag {
+  color: #ffffff;
+  background: rgba(255, 255, 255, 0.22);
+}

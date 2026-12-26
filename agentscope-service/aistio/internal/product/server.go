@@ -208,6 +208,7 @@ func (s *Server) Register(r gin.IRouter) {
 	s.registerDeployments(r)
 	s.registerFiles(r)
 	s.registerInternal(r)
+	s.registerPlaza(r)
 }
 
 // VerifyToken validates a console JWT, letting the shared REST server accept
