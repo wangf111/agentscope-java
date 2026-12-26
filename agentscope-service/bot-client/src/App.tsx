@@ -1,10 +1,12 @@
 import { BotMemoryEvolutionPanel } from "./BotMemoryEvolutionPanel";
 import { ToolConfirmationCard, type ToolConfirmationBlock } from "./components/ToolConfirmationCard";
+import { ToolConfirmationPopover } from "./components/ToolConfirmationPopover";
 import {
   abortPendingConfirmations,
   abortPendingConfirmationsInMessages,
   applyAbortedConfirmationIdsToMessages,
   collectPendingConfirmationIds,
+  collectPendingConfirmations,
 } from "./toolConfirmation";
 import { DingTalkProgressFields, type DingTalkProgressValue, normalizeProgressValue, progressModeLabel } from "./components/DingTalkProgressFields";
 import { ConnectorMarketplaceView } from "./ConnectorMarketplaceView";
@@ -609,6 +611,7 @@ function BotChat({
   const [liveText, setLiveText] = useState("");
   const [liveTool, setLiveTool] = useState("");
   const [liveConfirmations, setLiveConfirmations] = useState<ToolConfirmationBlock[]>([]);
+  const [confirmPopoverCollapsed, setConfirmPopoverCollapsed] = useState(false);
   const [plusOpen, setPlusOpen] = useState(false);
   const [renaming, setRenaming] = useState(false);
   const [renameValue, setRenameValue] = useState("");
@@ -616,7 +619,9 @@ function BotChat({
   const sessionRef = useRef("");
   const runningRef = useRef(false);
   const abortedToolUseIdsRef = useRef<Set<string>>(new Set());
+  const seenPendingConfirmIdsRef = useRef<Set<string>>(new Set());
   const fileRef = useRef<HTMLInputElement>(null);
+  const pendingConfirmations = collectPendingConfirmations(liveConfirmations, messages);
   const stick = useStickToBottom(
     agentId,
     [
@@ -678,15 +683,35 @@ function BotChat({
   useEffect(() => {
     sessionRef.current = "";
     abortedToolUseIdsRef.current.clear();
+    seenPendingConfirmIdsRef.current.clear();
     setLiveThinking("");
     setLiveText("");
     setLiveTool("");
     setLiveConfirmations([]);
+    setConfirmPopoverCollapsed(false);
     setBusy(false);
     api.readInbox("bot", agentId).catch(() => undefined);
     load(true).catch((err) => onError(String(err)));
     return startSerialPolling(() => load(false).then(() => undefined, () => undefined), 4000);
   }, [agentId]);
+
+  const pendingConfirmKey = pendingConfirmations.map((item) => item.toolUseId).join(",");
+  useEffect(() => {
+    if (pendingConfirmations.length === 0) {
+      setConfirmPopoverCollapsed(false);
+      return;
+    }
+    let hasNew = false;
+    for (const item of pendingConfirmations) {
+      if (!seenPendingConfirmIdsRef.current.has(item.toolUseId)) {
+        seenPendingConfirmIdsRef.current.add(item.toolUseId);
+        hasNew = true;
+      }
+    }
+    if (hasNew) {
+      setConfirmPopoverCollapsed(false);
+    }
+  }, [pendingConfirmKey]);
 
   useEffect(() => {
     const sessionId = detail?.session_id;
@@ -912,6 +937,8 @@ function BotChat({
                       key={`${msg.id || index}-conf-${conf.toolUseId}`}
                       item={conf}
                       onDecide={handleToolDecision}
+                      dockManaged
+                      onFocusDock={() => setConfirmPopoverCollapsed(false)}
                     />
                   ))}
                   {toolBlocks(msg.content).map((tool, toolIndex) => (
@@ -981,6 +1008,8 @@ function BotChat({
                     key={`live-conf-${conf.toolUseId}`}
                     item={conf}
                     onDecide={handleToolDecision}
+                    dockManaged
+                    onFocusDock={() => setConfirmPopoverCollapsed(false)}
                   />
                 ))}
               </div>
@@ -989,6 +1018,12 @@ function BotChat({
         })() : null}
         </div>
       </div>
+      <ToolConfirmationPopover
+        items={pendingConfirmations}
+        collapsed={confirmPopoverCollapsed}
+        onCollapsedChange={setConfirmPopoverCollapsed}
+        onDecide={handleToolDecision}
+      />
       <div className="composer">
         <div className="plus-wrap">
           <button className="icon-btn" onClick={() => setPlusOpen((value) => !value)} title="更多">＋</button>
