@@ -12,6 +12,7 @@ import { DingTalkProgressFields, type DingTalkProgressValue, normalizeProgressVa
 import { ConnectorMarketplaceView } from "./ConnectorMarketplaceView";
 import { BotPlazaPortalView } from "./BotPlazaPortalView";
 import { EnterpriseRolesView } from "./EnterpriseRolesView";
+import { TokenUsageView } from "./TokenUsageView";
 import { canManageBots, canManageRoles, canReviewPortal } from "./enterpriseRoles";
 import { DesktopSettingsModal, getDesktopBridge } from "./DesktopSettingsModal";
 import { BotConnectorsSection } from "./BotConnectorsSection";
@@ -233,6 +234,10 @@ export default function App() {
           setView({ kind: "admin-roles" });
           setNavOpen(false);
         }}
+        onUsage={() => {
+          setView({ kind: "usage" });
+          setNavOpen(false);
+        }}
         onOpen={(next) => {
           setView(next);
           setNavOpen(false);
@@ -283,6 +288,9 @@ export default function App() {
               </div>
             </div>
           )
+        ) : null}
+        {view.kind === "usage" ? (
+          <TokenUsageView onBack={() => setView({ kind: "plaza" })} />
         ) : null}
         {view.kind === "bot" ? (
           <BotChat

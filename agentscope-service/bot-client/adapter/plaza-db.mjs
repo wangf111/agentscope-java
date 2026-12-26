@@ -209,4 +209,17 @@ export class PlazaDbClient {
   putEnterpriseSsoCredential(userId, secret) {
     return this.request("PUT", `/enterprise/sso-credentials/${encodeURIComponent(userId)}`, { secret });
   }
+
+  // Token Usage Dashboard Aggregation
+  getTokenUsageSummary({ range = "7d", from = "", to = "", actorUserId = "", scope = "member", filterUserId = "", filterAgentId = "" } = {}) {
+    const qs = new URLSearchParams();
+    if (range) qs.set("range", range);
+    if (from) qs.set("from", from);
+    if (to) qs.set("to", to);
+    if (actorUserId) qs.set("actorUserId", actorUserId);
+    if (scope) qs.set("scope", scope);
+    if (filterUserId) qs.set("filterUserId", filterUserId);
+    if (filterAgentId) qs.set("filterAgentId", filterAgentId);
+    return this.request("GET", `/usage/summary?${qs.toString()}`);
+  }
 }
