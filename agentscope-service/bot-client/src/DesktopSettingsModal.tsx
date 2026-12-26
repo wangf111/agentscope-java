@@ -1,4 +1,5 @@
 import { useEffect, useState, type FormEvent } from "react";
+import { validateUpdateFeedUrl } from "./desktopConfigValidation";
 
 export interface DesktopInfo {
   appName: string;
@@ -155,6 +156,12 @@ export function DesktopSettingsModal({
   async function handleSave(event: FormEvent) {
     event.preventDefault();
     if (!bridge) return;
+    const feedValidation = validateUpdateFeedUrl(updateFeedUrl);
+    if (!feedValidation.ok) {
+      setError(feedValidation.error);
+      setNotice("");
+      return;
+    }
     setSaving(true);
     setError("");
     setNotice("");
@@ -163,7 +170,7 @@ export function DesktopSettingsModal({
         mode,
         remoteUrl: remoteUrl.trim(),
         backendServiceUrl: backendServiceUrl.trim(),
-        updateFeedUrl: updateFeedUrl.trim(),
+        updateFeedUrl: feedValidation.normalized,
         allowInsecureIntranetUpdate,
         minimizeToTray,
       });
@@ -179,6 +186,15 @@ export function DesktopSettingsModal({
 
   async function handleCheckUpdates() {
     if (!bridge) return;
+    const feedValidation = validateUpdateFeedUrl(updateFeedUrl);
+    if (!feedValidation.ok) {
+      setUpdateResult(null);
+      setDownloaded(null);
+      setInstallConfirmOpen(false);
+      setError(feedValidation.error);
+      setNotice("");
+      return;
+    }
     setCheckingUpdate(true);
     setError("");
     setNotice("");
@@ -187,7 +203,7 @@ export function DesktopSettingsModal({
     try {
       // Save current feed URL first so user can check immediately after typing
       await bridge.saveConfig({
-        updateFeedUrl: updateFeedUrl.trim(),
+        updateFeedUrl: feedValidation.normalized,
         allowInsecureIntranetUpdate,
       });
       const res = await bridge.checkForUpdates();

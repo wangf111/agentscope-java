@@ -638,9 +638,16 @@ func (s *Server) updateChannel(c *gin.Context) {
 		bindings = mustJSON(req.Bindings)
 	}
 	now := nowMillis()
-	_, err = s.db.Pool.Exec(c.Request.Context(),
-		`UPDATE channels SET type=$1, dm_scope=$2, default_agent_id=$3, disabled=$4,
-		 properties_json=$5, bindings_json=$6, updated_at=$7 WHERE channel_id=$8`,
+	var updateSQL string
+	if disabled {
+		updateSQL = `UPDATE channels SET type=$1, dm_scope=$2, default_agent_id=$3, disabled=$4,
+		 properties_json=$5, bindings_json=$6, runtime_started=FALSE, runtime_error=NULL,
+		 runtime_updated_at=$7, updated_at=$7 WHERE channel_id=$8`
+	} else {
+		updateSQL = `UPDATE channels SET type=$1, dm_scope=$2, default_agent_id=$3, disabled=$4,
+		 properties_json=$5, bindings_json=$6, updated_at=$7 WHERE channel_id=$8`
+	}
+	_, err = s.db.Pool.Exec(c.Request.Context(), updateSQL,
 		typ, nullStrPtrVal(dmScope), nullStrPtrVal(defaultAgent), disabled,
 		nullStr(props), bindings, now, channelID)
 	if err != nil {
@@ -683,8 +690,13 @@ func (s *Server) disableChannel(c *gin.Context) {
 func (s *Server) setChannelDisabled(c *gin.Context, disabled bool) {
 	owner := currentResourceOwner(c)
 	now := nowMillis()
-	tag, err := s.db.Pool.Exec(c.Request.Context(),
-		`UPDATE channels SET disabled=$1, updated_at=$2 WHERE channel_id=$3 AND owner_id=$4`,
+	var disableSQL string
+	if disabled {
+		disableSQL = `UPDATE channels SET disabled=$1, runtime_started=FALSE, runtime_error=NULL, runtime_updated_at=$2, updated_at=$2 WHERE channel_id=$3 AND owner_id=$4`
+	} else {
+		disableSQL = `UPDATE channels SET disabled=$1, updated_at=$2 WHERE channel_id=$3 AND owner_id=$4`
+	}
+	tag, err := s.db.Pool.Exec(c.Request.Context(), disableSQL,
 		disabled, now, c.Param("channelId"), owner)
 	if err != nil {
 		writeErr(c, http.StatusInternalServerError, err.Error())

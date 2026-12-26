@@ -1,13 +1,11 @@
 import { useState } from "react";
+import {
+  DEFAULT_ABORTED_CONFIRMATION_MESSAGE,
+  type ToolConfirmationBlock,
+  type ToolConfirmationStatus,
+} from "../toolConfirmation";
 
-export interface ToolConfirmationBlock {
-  type?: "tool_confirmation";
-  toolUseId: string;
-  toolName: string;
-  toolInput?: unknown;
-  status: "pending" | "approved" | "rejected";
-  denyMessage?: string;
-}
+export type { ToolConfirmationBlock, ToolConfirmationStatus };
 
 const SENSITIVE_KEY_RE =
   /token|secret|password|passwd|api[_-]?key|authorization|cookie|credential|appsecret|access[_-]?token|private[_-]?key/i;
@@ -65,9 +63,14 @@ export function ToolConfirmationCard({
 
   const paramsText = formatParams(item.toolInput);
   const hasParams = paramsText !== "{}" && paramsText !== "null" && paramsText !== "";
+  const isAborted = item.status === "aborted";
 
   return (
-    <div className={`tc-card tc-status-${item.status}`} data-tool-use-id={item.toolUseId}>
+    <div
+      className={`tc-card tc-status-${item.status}${isAborted ? " is-aborted" : ""}`}
+      data-tool-use-id={item.toolUseId}
+      aria-disabled={isAborted || undefined}
+    >
       <div className="tc-head">
         <div className="tc-title-row">
           <span className="tc-dot" aria-hidden="true" />
@@ -77,7 +80,7 @@ export function ToolConfirmationCard({
       </div>
 
       {hasParams ? (
-        <details className="tc-params" open>
+        <details className="tc-params" open={!isAborted}>
           <summary className="tc-params-summary">参数摘要（敏感字段已脱敏）</summary>
           <pre className="tc-params-pre">{paramsText}</pre>
         </details>
@@ -109,6 +112,13 @@ export function ToolConfirmationCard({
       ) : item.status === "approved" ? (
         <div className="tc-status-bar">
           <span className="tc-badge tc-badge-approved">已通过，继续执行</span>
+        </div>
+      ) : item.status === "aborted" ? (
+        <div className="tc-status-bar">
+          <span className="tc-badge tc-badge-aborted">已终止</span>
+          <span className="tc-deny-note">
+            {item.denyMessage || DEFAULT_ABORTED_CONFIRMATION_MESSAGE}
+          </span>
         </div>
       ) : (
         <div className="tc-status-bar">

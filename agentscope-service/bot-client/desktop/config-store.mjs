@@ -34,6 +34,29 @@ function isPrivateIpv4(hostname) {
   return false;
 }
 
+export const INVALID_UPDATE_FEED_URL_ERROR =
+  "更新源地址格式无效，请填写以 http:// 或 https:// 开头的合法网址，或留空关闭";
+
+export function validateUpdateFeedUrl(rawUrl) {
+  const trimmed = typeof rawUrl === "string" ? rawUrl.trim() : rawUrl == null ? "" : String(rawUrl).trim();
+  if (!trimmed) {
+    return { ok: true, normalized: "" };
+  }
+  let parsed;
+  try {
+    parsed = new URL(trimmed);
+  } catch {
+    return { ok: false, error: INVALID_UPDATE_FEED_URL_ERROR };
+  }
+  if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
+    return { ok: false, error: INVALID_UPDATE_FEED_URL_ERROR };
+  }
+  if (!parsed.hostname || !parsed.hostname.trim()) {
+    return { ok: false, error: INVALID_UPDATE_FEED_URL_ERROR };
+  }
+  return { ok: true, normalized: trimmed };
+}
+
 export function isAllowedHttpOrHttpsUrl(rawUrl, { allowInsecureIntranet = true } = {}) {
   const trimmed = String(rawUrl || "").trim();
   if (!trimmed) return false;
@@ -126,6 +149,12 @@ export function createConfigStore(configPath) {
   }
 
   function save(patch, displays = []) {
+    if (patch && typeof patch === "object" && Object.prototype.hasOwnProperty.call(patch, "updateFeedUrl")) {
+      const check = validateUpdateFeedUrl(patch.updateFeedUrl);
+      if (!check.ok) {
+        throw new Error(check.error);
+      }
+    }
     const current = load(displays);
     const merged = sanitizeConfigPatch(current, patch, displays);
     const dir = path.dirname(configPath);

@@ -1,5 +1,11 @@
 import { BotMemoryEvolutionPanel } from "./BotMemoryEvolutionPanel";
 import { ToolConfirmationCard, type ToolConfirmationBlock } from "./components/ToolConfirmationCard";
+import {
+  abortPendingConfirmations,
+  abortPendingConfirmationsInMessages,
+  applyAbortedConfirmationIdsToMessages,
+  collectPendingConfirmationIds,
+} from "./toolConfirmation";
 import { DingTalkProgressFields, type DingTalkProgressValue, normalizeProgressValue, progressModeLabel } from "./components/DingTalkProgressFields";
 import { ConnectorMarketplaceView } from "./ConnectorMarketplaceView";
 import { BotPlazaPortalView } from "./BotPlazaPortalView";
@@ -609,6 +615,7 @@ function BotChat({
   const [uploads, setUploads] = useState<Array<{ name: string; path: string }>>([]);
   const sessionRef = useRef("");
   const runningRef = useRef(false);
+  const abortedToolUseIdsRef = useRef<Set<string>>(new Set());
   const fileRef = useRef<HTMLInputElement>(null);
   const stick = useStickToBottom(
     agentId,
@@ -652,7 +659,10 @@ function BotChat({
     }
     if (sessionRef.current) {
       const data = await api.messages(sessionRef.current, agentId);
-      const next = data.messages || [];
+      const next = applyAbortedConfirmationIdsToMessages<any>(
+        data.messages || [],
+        abortedToolUseIdsRef.current,
+      );
       setMessages(next);
       if (typeof data.is_running === "boolean") setBusy(data.is_running);
       const last = next[next.length - 1];
@@ -667,6 +677,7 @@ function BotChat({
 
   useEffect(() => {
     sessionRef.current = "";
+    abortedToolUseIdsRef.current.clear();
     setLiveThinking("");
     setLiveText("");
     setLiveTool("");
@@ -674,7 +685,7 @@ function BotChat({
     setBusy(false);
     api.readInbox("bot", agentId).catch(() => undefined);
     load(true).catch((err) => onError(String(err)));
-    return startSerialPolling(() => load(false).catch(() => undefined), 4000);
+    return startSerialPolling(() => load(false).then(() => undefined, () => undefined), 4000);
   }, [agentId]);
 
   useEffect(() => {
@@ -737,6 +748,22 @@ function BotChat({
               );
             } else if (type === "TOOL_RESULT_END") {
               setLiveTool("");
+            } else if (type === "RUN_INTERRUPTED" || type === "turn_aborted") {
+              setBusy(false);
+              setInterrupting(false);
+              setLiveTool("");
+              setLiveConfirmations((prev) => {
+                for (const id of collectPendingConfirmationIds(prev, [])) {
+                  abortedToolUseIdsRef.current.add(id);
+                }
+                return abortPendingConfirmations(prev);
+              });
+              setMessages((prev) => {
+                for (const id of collectPendingConfirmationIds([], prev)) {
+                  abortedToolUseIdsRef.current.add(id);
+                }
+                return abortPendingConfirmationsInMessages(prev);
+              });
             } else if (type === "REPLY_END") {
               setBusy(false);
               setInterrupting(false);
@@ -826,6 +853,13 @@ function BotChat({
     setInterrupting(true);
     try {
       await api.interrupt(detail.session_id, agentId);
+      const pendingIds = collectPendingConfirmationIds(liveConfirmations, messages);
+      for (const id of pendingIds) abortedToolUseIdsRef.current.add(id);
+      setLiveConfirmations((prev) => abortPendingConfirmations(prev));
+      setMessages((prev) => abortPendingConfirmationsInMessages(prev));
+      setBusy(false);
+      setInterrupting(false);
+      setLiveTool("");
     } catch (err) {
       setInterrupting(false);
       onError(err instanceof Error ? err.message : "打断失败");

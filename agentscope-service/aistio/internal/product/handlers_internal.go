@@ -998,8 +998,11 @@ func (s *Server) internalChannelRuntimeReport(c *gin.Context) {
 			errVal = strings.TrimSpace(*item.Error)
 		}
 		_, _ = s.db.Pool.Exec(c.Request.Context(),
-			`UPDATE channels SET runtime_started=$1, runtime_error=$2, runtime_updated_at=$3
-			 WHERE channel_id=$4`,
+			`UPDATE channels
+			 SET runtime_started = CASE WHEN disabled THEN FALSE ELSE $1 END,
+			     runtime_error = CASE WHEN disabled THEN NULL ELSE $2 END,
+			     runtime_updated_at = $3
+			 WHERE channel_id = $4`,
 			item.Started, errVal, now, id)
 	}
 	c.Status(http.StatusNoContent)
