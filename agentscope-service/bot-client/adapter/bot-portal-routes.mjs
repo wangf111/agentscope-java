@@ -23,12 +23,15 @@ async function buildPackageFromAgent(user, agentId, overrides = {}) {
   let connectorBindings = [];
   let connectorTemplates = [];
   try {
-    connectorBindings = await listBotConnectors(user.token, agentId);
+    const res = await listBotConnectors(user.token, agentId);
+    // java.mjs listBotConnectors returns { items, canManage }; tolerate a bare array too.
+    connectorBindings = Array.isArray(res) ? res : (Array.isArray(res?.items) ? res.items : []);
   } catch {
     connectorBindings = [];
   }
   try {
-    connectorTemplates = await listConnectorTemplates(user.token);
+    const tplRes = await listConnectorTemplates(user.token);
+    connectorTemplates = Array.isArray(tplRes) ? tplRes : (Array.isArray(tplRes?.items) ? tplRes.items : []);
   } catch {
     connectorTemplates = [];
   }

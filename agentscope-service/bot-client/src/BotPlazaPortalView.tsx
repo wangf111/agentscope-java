@@ -274,6 +274,13 @@ export function BotPlazaPortalView({
     loadAll("", "全部").catch(() => undefined);
   }, []);
 
+  // Switching tabs while staying on the plaza page re-fetches the latest approval state,
+  // so reviewers' approve/reject decisions show up without a full page reload.
+  function switchTab(next: PortalTab) {
+    setTab(next);
+    loadAll().catch(() => undefined);
+  }
+
   function openSubmitModal(mode: "submit" | "direct") {
     const firstBot = myBots[0];
     setSubmitMode(mode);
@@ -557,7 +564,7 @@ export function BotPlazaPortalView({
             role="tab"
             aria-selected={tab === "catalog"}
             className={`bp-tab ${tab === "catalog" ? "active" : ""}`}
-            onClick={() => setTab("catalog")}
+            onClick={() => switchTab("catalog")}
           >
             广场目录
           </button>
@@ -566,7 +573,7 @@ export function BotPlazaPortalView({
             role="tab"
             aria-selected={tab === "mine"}
             className={`bp-tab ${tab === "mine" ? "active" : ""}`}
-            onClick={() => setTab("mine")}
+            onClick={() => switchTab("mine")}
           >
             我的提交
           </button>
@@ -576,7 +583,7 @@ export function BotPlazaPortalView({
               role="tab"
               aria-selected={tab === "review"}
               className={`bp-tab ${tab === "review" ? "active" : ""}`}
-              onClick={() => setTab("review")}
+              onClick={() => switchTab("review")}
             >
               发布审核
               {pendingCount > 0 ? <span className="bp-badge-count">{pendingCount}</span> : null}
