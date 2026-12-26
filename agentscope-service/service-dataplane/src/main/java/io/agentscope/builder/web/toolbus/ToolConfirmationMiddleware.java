@@ -36,7 +36,9 @@ import io.agentscope.core.message.ToolUseBlock;
 import io.agentscope.core.middleware.ActingInput;
 import io.agentscope.core.middleware.MiddlewareBase;
 import io.agentscope.core.state.AgentState;
+import io.agentscope.core.tool.ToolRequestConfig;
 import io.agentscope.core.tool.ToolResultMessageBuilder;
+import io.agentscope.core.tool.Toolkit;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -70,6 +72,9 @@ public class ToolConfirmationMiddleware implements MiddlewareBase {
             "Tool execution denied because the pinned permission policy could not be loaded.";
     private static final String INVALID_POLICY_DENY_MESSAGE =
             "Tool execution denied because its permission policy is invalid.";
+    private static final String UNAVAILABLE_TOOL_MESSAGE_TEMPLATE =
+            "Tool '%s' is unavailable because its connector is disabled or the tool is not"
+                    + " registered.";
 
     private final ToolConfirmationCoordinator coordinator;
     private final DataSessionService sessionService;
@@ -101,8 +106,10 @@ public class ToolConfirmationMiddleware implements MiddlewareBase {
             return next.apply(input);
         }
         PolicySet policies = resolvePolicies(sessionId);
+        Toolkit toolkit = agent != null ? agent.getToolkit() : null;
+        ToolRequestConfig requestConfig = ctx != null ? ctx.get(ToolRequestConfig.class) : null;
         List<ToolUseBlock> allowed = new ArrayList<>();
-        List<DeniedCall> denied = new ArrayList<>();
+        List<ShortCircuitedCall> shortCircuited = new ArrayList<>();
         for (ToolUseBlock toolUse : input.toolCalls()) {
             String policy = policies.policyFor(toolUse.getName());
             if (policies.loadFailed() || POLICY_DENY.equals(policy)) {
@@ -111,12 +118,27 @@ public class ToolConfirmationMiddleware implements MiddlewareBase {
                         sessionId,
                         toolUse.getName(),
                         toolUse.getId());
-                denied.add(
-                        new DeniedCall(
+                shortCircuited.add(
+                        new ShortCircuitedCall(
                                 toolUse,
                                 policies.loadFailed()
                                         ? POLICY_LOAD_DENY_MESSAGE
-                                        : POLICY_DENY_MESSAGE));
+                                        : POLICY_DENY_MESSAGE,
+                                ToolResultState.DENIED));
+                continue;
+            }
+            if (isUnavailableInToolkit(toolkit, requestConfig, toolUse.getName())) {
+                log.info(
+                        "Tool execution skipped because tool is unavailable in active toolkit:"
+                                + " session={}, tool={}, toolUseId={}",
+                        sessionId,
+                        toolUse.getName(),
+                        toolUse.getId());
+                shortCircuited.add(
+                        new ShortCircuitedCall(
+                                toolUse,
+                                String.format(UNAVAILABLE_TOOL_MESSAGE_TEMPLATE, toolUse.getName()),
+                                ToolResultState.ERROR));
                 continue;
             }
             if (POLICY_ALWAYS_ASK.equals(policy)) {
@@ -134,12 +156,13 @@ public class ToolConfirmationMiddleware implements MiddlewareBase {
                 if (decision.allow()) {
                     allowed.add(toolUse);
                 } else {
-                    denied.add(
-                            new DeniedCall(
+                    shortCircuited.add(
+                            new ShortCircuitedCall(
                                     toolUse,
                                     decision.reason() != null
                                             ? decision.reason()
-                                            : HUMAN_DENY_MESSAGE));
+                                            : HUMAN_DENY_MESSAGE,
+                                    ToolResultState.DENIED));
                     log.info(
                             "Tool execution denied: session={}, tool={}, toolUseId={}",
                             sessionId,
@@ -150,7 +173,9 @@ public class ToolConfirmationMiddleware implements MiddlewareBase {
                 allowed.add(toolUse);
             } else {
                 // Unknown/null policy values are configuration errors, never implicit grants.
-                denied.add(new DeniedCall(toolUse, INVALID_POLICY_DENY_MESSAGE));
+                shortCircuited.add(
+                        new ShortCircuitedCall(
+                                toolUse, INVALID_POLICY_DENY_MESSAGE, ToolResultState.DENIED));
                 log.warn(
                         "Tool execution denied due to invalid policy: session={}, tool={},"
                                 + " toolUseId={}, policy={}",
@@ -160,28 +185,36 @@ public class ToolConfirmationMiddleware implements MiddlewareBase {
                         policy);
             }
         }
-        if (denied.isEmpty()) {
+        if (shortCircuited.isEmpty()) {
             return next.apply(input);
         }
         AgentState state = RuntimeContext.resolveAgentState(ctx, agent);
-        Flux<AgentEvent> deniedFlux = deniedFlux(agent, state, denied);
+        Flux<AgentEvent> shortCircuitedFlux = shortCircuitedFlux(agent, state, shortCircuited);
         if (allowed.isEmpty()) {
-            return deniedFlux;
+            return shortCircuitedFlux;
         }
-        return deniedFlux.concatWith(next.apply(new ActingInput(allowed)));
+        return shortCircuitedFlux.concatWith(next.apply(new ActingInput(allowed)));
     }
 
-    private static Flux<AgentEvent> deniedFlux(
-            Agent agent, AgentState state, List<DeniedCall> denied) {
+    private static boolean isUnavailableInToolkit(
+            Toolkit toolkit, ToolRequestConfig requestConfig, String toolName) {
+        if (toolkit == null || toolName == null || toolName.isBlank()) {
+            return false;
+        }
+        return toolkit.getTool(toolName, requestConfig) == null;
+    }
+
+    private static Flux<AgentEvent> shortCircuitedFlux(
+            Agent agent, AgentState state, List<ShortCircuitedCall> shortCircuited) {
         return Flux.defer(
                 () -> {
                     List<AgentEvent> events = new ArrayList<>();
-                    for (DeniedCall deniedCall : denied) {
-                        ToolUseBlock call = deniedCall.call();
+                    for (ShortCircuitedCall item : shortCircuited) {
+                        ToolUseBlock call = item.call();
                         ToolResultBlock result =
-                                ToolResultBlock.text(deniedCall.message())
+                                ToolResultBlock.text(item.message())
                                         .withIdAndName(call.getId(), call.getName())
-                                        .withState(ToolResultState.DENIED);
+                                        .withState(item.state());
                         Msg message =
                                 ToolResultMessageBuilder.buildToolResultMsg(
                                         result, call, agent.getName());
@@ -194,19 +227,19 @@ public class ToolConfirmationMiddleware implements MiddlewareBase {
                                         state.getReplyId(),
                                         call.getId(),
                                         call.getName(),
-                                        deniedCall.message()));
+                                        item.message()));
                         events.add(
                                 new ToolResultEndEvent(
                                         state.getReplyId(),
                                         call.getId(),
                                         call.getName(),
-                                        ToolResultState.DENIED));
+                                        item.state()));
                     }
                     return Flux.fromIterable(events);
                 });
     }
 
-    private record DeniedCall(ToolUseBlock call, String message) {}
+    private record ShortCircuitedCall(ToolUseBlock call, String message, ToolResultState state) {}
 
     private PolicySet resolvePolicies(String sessionId) {
         try {

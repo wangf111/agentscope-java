@@ -44,6 +44,8 @@ import io.agentscope.core.message.ToolResultState;
 import io.agentscope.core.message.ToolUseBlock;
 import io.agentscope.core.middleware.ActingInput;
 import io.agentscope.core.state.AgentState;
+import io.agentscope.core.tool.AgentTool;
+import io.agentscope.core.tool.Toolkit;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.atomic.AtomicReference;
@@ -482,6 +484,176 @@ class ToolConfirmationMiddlewareTest {
                         eq("live-demo-policy__get_company_policy"),
                         any(),
                         any());
+    }
+
+    @Test
+    void disabledConnectorToolInLiveToolkitSkipsConfirmationAndRecoversWhenReEnabled() {
+        ToolConfirmationCoordinator coordinator = mock(ToolConfirmationCoordinator.class);
+        DataSessionService sessions = mock(DataSessionService.class);
+        ControlPlaneClient controlPlaneClient = mock(ControlPlaneClient.class);
+        RuntimeConnectorSupport support = new RuntimeConnectorSupport(controlPlaneClient);
+        var middleware = new ToolConfirmationMiddleware(coordinator, sessions, support);
+
+        when(sessions.resolve("session-a")).thenReturn(resolvedWithoutTools());
+        when(controlPlaneClient.fetchAgentConnectorsRuntime("owner-a", "agent-a"))
+                .thenReturn(
+                        // Step 1: connector enabled (always_allow)
+                        new ControlPlaneClient.AgentConnectorsRuntimeResult(
+                                "owner-a",
+                                "agent-a",
+                                "rev-1",
+                                List.of(connectorSpec("live-demo-policy")),
+                                Map.of("live-demo-policy", "always_allow")),
+                        // Step 2: connector disabled in the same session
+                        ControlPlaneClient.AgentConnectorsRuntimeResult.empty(),
+                        // Step 3: connector re-enabled (always_allow)
+                        new ControlPlaneClient.AgentConnectorsRuntimeResult(
+                                "owner-a",
+                                "agent-a",
+                                "rev-3",
+                                List.of(connectorSpec("live-demo-policy")),
+                                Map.of("live-demo-policy", "always_allow")),
+                        // Step 4: connector re-enabled with always_ask
+                        new ControlPlaneClient.AgentConnectorsRuntimeResult(
+                                "owner-a",
+                                "agent-a",
+                                "rev-4",
+                                List.of(connectorSpec("live-demo-policy")),
+                                Map.of("live-demo-policy", "always_ask")));
+        when(coordinator.awaitDecision(
+                        eq("session-a"),
+                        eq("call-step4-ask"),
+                        eq("live-demo-policy__get_company_policy"),
+                        any(),
+                        any()))
+                .thenReturn(new ToolConfirmationCoordinator.ConfirmationDecision(true, null));
+
+        // Step 1: enabled -> registered in live Toolkit -> executes directly, 0 confirmation cards
+        Toolkit enabledToolkit = toolkitWith("web_search", "live-demo-policy__get_company_policy");
+        AgentState state1 = AgentState.builder().build();
+        AtomicReference<List<ToolUseBlock>> executed1 = new AtomicReference<>();
+        middleware
+                .onActing(
+                        agent(state1, enabledToolkit),
+                        context(state1),
+                        new ActingInput(
+                                List.of(
+                                        call(
+                                                "call-step1-enabled",
+                                                "live-demo-policy__get_company_policy",
+                                                Map.of("topic", "travel")))),
+                        in -> {
+                            executed1.set(in.toolCalls());
+                            return Flux.empty();
+                        })
+                .collectList()
+                .block();
+        assertThat(executed1.get()).hasSize(1);
+        verifyNoInteractions(coordinator);
+
+        // Step 2: disabled -> removed from live Toolkit -> model still invokes stale tool name
+        // Must NOT trigger requires_action / confirmation card; must return tool ERROR so turn ends
+        Toolkit disabledToolkit = toolkitWith("web_search");
+        AgentState state2 = AgentState.builder().build();
+        List<AgentEvent> events2 =
+                middleware
+                        .onActing(
+                                agent(state2, disabledToolkit),
+                                context(state2),
+                                new ActingInput(
+                                        List.of(
+                                                call(
+                                                        "call-step2-disabled",
+                                                        "live-demo-policy__get_company_policy",
+                                                        Map.of("topic", "travel")))),
+                                ignored ->
+                                        Flux.error(
+                                                new AssertionError(
+                                                        "Unavailable tool must not execute")))
+                        .collectList()
+                        .block();
+        assertThat(events2).hasSize(3);
+        assertThat(((ToolResultEndEvent) events2.get(2)).getState())
+                .isEqualTo(ToolResultState.ERROR);
+        String errorText =
+                ((TextBlock)
+                                state2.getContext()
+                                        .get(0)
+                                        .getContentBlocks(ToolResultBlock.class)
+                                        .get(0)
+                                        .getOutput()
+                                        .get(0))
+                        .getText();
+        assertThat(errorText).contains("unavailable").contains("connector is disabled");
+        verifyNoInteractions(coordinator);
+
+        // Step 3: re-enabled (always_allow) -> back in live Toolkit -> recovers execution
+        Toolkit reenabledToolkit =
+                toolkitWith("web_search", "live-demo-policy__get_company_policy");
+        AgentState state3 = AgentState.builder().build();
+        AtomicReference<List<ToolUseBlock>> executed3 = new AtomicReference<>();
+        middleware
+                .onActing(
+                        agent(state3, reenabledToolkit),
+                        context(state3),
+                        new ActingInput(
+                                List.of(
+                                        call(
+                                                "call-step3-reenabled",
+                                                "live-demo-policy__get_company_policy",
+                                                Map.of("topic", "travel")))),
+                        in -> {
+                            executed3.set(in.toolCalls());
+                            return Flux.empty();
+                        })
+                .collectList()
+                .block();
+        assertThat(executed3.get()).hasSize(1);
+        verifyNoInteractions(coordinator);
+
+        // Step 4: re-enabled (always_ask) -> back in live Toolkit -> prompts confirmation normally
+        AgentState state4 = AgentState.builder().build();
+        AtomicReference<List<ToolUseBlock>> executed4 = new AtomicReference<>();
+        middleware
+                .onActing(
+                        agent(state4, reenabledToolkit),
+                        context(state4),
+                        new ActingInput(
+                                List.of(
+                                        call(
+                                                "call-step4-ask",
+                                                "live-demo-policy__get_company_policy",
+                                                Map.of("topic", "travel")))),
+                        in -> {
+                            executed4.set(in.toolCalls());
+                            return Flux.empty();
+                        })
+                .collectList()
+                .block();
+        assertThat(executed4.get()).hasSize(1);
+        verify(coordinator)
+                .awaitDecision(
+                        eq("session-a"),
+                        eq("call-step4-ask"),
+                        eq("live-demo-policy__get_company_policy"),
+                        any(),
+                        any());
+    }
+
+    private static Toolkit toolkitWith(String... toolNames) {
+        Toolkit toolkit = new Toolkit();
+        for (String name : toolNames) {
+            AgentTool tool = mock(AgentTool.class);
+            when(tool.getName()).thenReturn(name);
+            toolkit.registerAgentTool(tool);
+        }
+        return toolkit;
+    }
+
+    private static Agent agent(AgentState state, Toolkit toolkit) {
+        Agent agent = agent(state);
+        when(agent.getToolkit()).thenReturn(toolkit);
+        return agent;
     }
 
     private static McpServerSpec connectorSpec(String name) {
