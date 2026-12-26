@@ -12,6 +12,97 @@ import (
 	"time"
 )
 
+// cleanupEnterpriseTestUsers removes rows written by an enterprise test for the
+// given test-only user ids, so the shared test database is left as it was found.
+func cleanupEnterpriseTestUsers(t *testing.T, s *Server, ids ...string) {
+	t.Helper()
+	t.Cleanup(func() {
+		ctx := context.Background()
+		for _, id := range ids {
+			for _, q := range []string{
+				`DELETE FROM cp.enterprise_user_roles WHERE user_id = $1`,
+				`DELETE FROM cp.enterprise_user_profiles WHERE user_id = $1`,
+				`DELETE FROM cp.enterprise_sso_credentials WHERE user_id = $1`,
+				`DELETE FROM cp.users WHERE user_id = $1`,
+			} {
+				if _, err := s.db.Pool.Exec(ctx, q, id); err != nil {
+					t.Errorf("cleanup %s: %v", id, err)
+				}
+			}
+		}
+	})
+}
+
+// isolateEnterpriseAdminState snapshots every cp.users (user_id, roles_csv) and
+// every cp.enterprise_user_roles row, then registers a t.Cleanup that restores
+// both exactly, so tests that temporarily clear admins cannot leak state into
+// other tests or later runs against the same database.
+func isolateEnterpriseAdminState(t *testing.T, s *Server) {
+	t.Helper()
+	ctx := context.Background()
+
+	type userRoles struct{ id, roles string }
+	var users []userRoles
+	rows, err := s.db.Pool.Query(ctx, `SELECT user_id, roles_csv FROM cp.users`)
+	if err != nil {
+		t.Fatalf("snapshot cp.users roles_csv: %v", err)
+	}
+	for rows.Next() {
+		var u userRoles
+		if err := rows.Scan(&u.id, &u.roles); err != nil {
+			rows.Close()
+			t.Fatalf("scan cp.users snapshot: %v", err)
+		}
+		users = append(users, u)
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		t.Fatalf("iterate cp.users snapshot: %v", err)
+	}
+
+	type roleRow struct {
+		userID, role, grantedBy string
+		grantedAt               time.Time
+	}
+	var roles []roleRow
+	rows, err = s.db.Pool.Query(ctx, `SELECT user_id, role, granted_by, granted_at FROM cp.enterprise_user_roles`)
+	if err != nil {
+		t.Fatalf("snapshot cp.enterprise_user_roles: %v", err)
+	}
+	for rows.Next() {
+		var rr roleRow
+		if err := rows.Scan(&rr.userID, &rr.role, &rr.grantedBy, &rr.grantedAt); err != nil {
+			rows.Close()
+			t.Fatalf("scan cp.enterprise_user_roles snapshot: %v", err)
+		}
+		roles = append(roles, rr)
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		t.Fatalf("iterate cp.enterprise_user_roles snapshot: %v", err)
+	}
+
+	t.Cleanup(func() {
+		for _, u := range users {
+			if _, err := s.db.Pool.Exec(ctx, `UPDATE cp.users SET roles_csv = $1 WHERE user_id = $2`, u.roles, u.id); err != nil {
+				t.Errorf("restore roles_csv for %s: %v", u.id, err)
+			}
+		}
+		if _, err := s.db.Pool.Exec(ctx, `DELETE FROM cp.enterprise_user_roles`); err != nil {
+			t.Errorf("clear cp.enterprise_user_roles before restore: %v", err)
+			return
+		}
+		for _, rr := range roles {
+			if _, err := s.db.Pool.Exec(ctx,
+				`INSERT INTO cp.enterprise_user_roles (user_id, role, granted_by, granted_at) VALUES ($1, $2, $3, $4) ON CONFLICT DO NOTHING`,
+				rr.userID, rr.role, rr.grantedBy, rr.grantedAt,
+			); err != nil {
+				t.Errorf("restore enterprise role %s/%s: %v", rr.userID, rr.role, err)
+			}
+		}
+	})
+}
+
 func TestEnterpriseAuthInternalTokenRequired(t *testing.T) {
 	s := resourceTestServer(t)
 	r := plazaTestRouter(s)
@@ -27,6 +118,7 @@ func TestEnterpriseProfileUpsertAndRequery(t *testing.T) {
 	tok := s.cfg.InternalToken
 	uid := "ent-u-" + plazaNewID()[:8]
 	empNo := "BGI" + plazaNewID()[:6]
+	cleanupEnterpriseTestUsers(t, s, uid)
 
 	// First upsert with optional fields empty (must not fail)
 	w := plazaReq(t, r, tok, http.MethodPost, "/api/internal/plaza/enterprise/profiles/upsert", map[string]any{
@@ -86,6 +178,7 @@ func TestEnterpriseSsoCredentialEncryptedAtRest(t *testing.T) {
 	tok := s.cfg.InternalToken
 	uid := "ent-sso-" + plazaNewID()[:8]
 	secret := "Sso-VerySecret-998877-" + plazaNewID()[:6]
+	cleanupEnterpriseTestUsers(t, s, uid)
 
 	w := plazaReq(t, r, tok, http.MethodPut, "/api/internal/plaza/enterprise/sso-credentials/"+uid, map[string]any{
 		"secret": secret,
@@ -133,13 +226,18 @@ func TestEnterpriseRolesLastAdminGuardAndPlatformAdminCompat(t *testing.T) {
 	ctx := context.Background()
 
 	// Clean any preexisting admins in test DB for deterministic last-admin test
-	// (isolated temporary PG instance in test runs).
+	// (isolated temporary PG instance in test runs). Snapshot shared state first
+	// and restore it on cleanup so later tests and reruns see the original roles.
+	isolateEnterpriseAdminState(t, s)
 	_, _ = s.db.Pool.Exec(ctx, `DELETE FROM cp.enterprise_user_roles`)
 	_, _ = s.db.Pool.Exec(ctx, `UPDATE cp.users SET roles_csv = 'user' WHERE (',' || roles_csv || ',') LIKE '%,admin,%'`)
 
 	u1 := "ent-adm1-" + plazaNewID()[:8]
 	u2 := "ent-adm2-" + plazaNewID()[:8]
 	uPlat := "ent-plat-" + plazaNewID()[:8]
+	// Registered after isolateEnterpriseAdminState so it runs first (LIFO):
+	// drop this test's own users, then restore the snapshot.
+	cleanupEnterpriseTestUsers(t, s, u1, u2, uPlat)
 
 	// Bootstrap u1 as sole admin
 	w := plazaReq(t, r, tok, http.MethodPost, "/api/internal/plaza/enterprise/profiles/upsert", map[string]any{
