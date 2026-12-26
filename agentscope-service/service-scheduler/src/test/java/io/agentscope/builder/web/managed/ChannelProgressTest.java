@@ -187,6 +187,38 @@ class ChannelProgressTest {
     }
 
     @Test
+    void hardTruncationFallbackClosesCodeFencesWithin3000Chars() {
+        String fence = "```";
+        // Case 1: cut lands inside an open code block -> fence must be closed.
+        String open = "前言\n" + fence + "java\n" + "int value = 1;\n".repeat(400);
+        // Case 2: cut splits a fence marker in half (boundary falls on the marker).
+        String split = "a".repeat(2997) + "\n" + fence + "\ncode\n" + fence + "\n";
+        // Case 3: plain text without fences stays plain.
+        String plain = "普通正文".repeat(1200);
+        for (String input : List.of(open, split, plain)) {
+            String out = ChannelProgressFormatter.hardTruncateAndCloseFences(input, 3000);
+            assertFalse(out.isBlank());
+            assertTrue(out.length() <= 3000, "Expected <= 3000 chars, got " + out.length());
+            assertEquals(
+                    0,
+                    countOccurrences(out, fence) % 2,
+                    "Expected balanced code fences after hard truncation, got: "
+                            + out.substring(Math.max(0, out.length() - 20)));
+        }
+        String openOut = ChannelProgressFormatter.hardTruncateAndCloseFences(open, 3000);
+        assertTrue(openOut.contains(fence), "open block case should keep and close its fence");
+        // Smaller configured limits (limit floor is 200) must also stay balanced and bounded.
+        for (int limit : new int[] {200, 500, 2999}) {
+            for (int offset = 0; offset < 6; offset++) {
+                String shifted = "b".repeat(offset) + "\n" + fence + "\n" + "x".repeat(6000);
+                String out = ChannelProgressFormatter.hardTruncateAndCloseFences(shifted, limit);
+                assertTrue(out.length() <= limit, "limit " + limit + " got " + out.length());
+                assertEquals(0, countOccurrences(out, fence) % 2, "limit " + limit);
+            }
+        }
+    }
+
+    @Test
     void aiCardClientCachesTokenUsesOfficialPathsAndToleratesFlowStatusPatchFailure()
             throws Exception {
         AtomicInteger tokenCalls = new AtomicInteger();

@@ -917,3 +917,30 @@
   width: 15px !important;
   height: 15px !important;
 }
+
+/* DingTalk progress fields: wrap long checkbox text inside the narrow Bot detail column */
+.bc-section .cm-check-label.ding-progress-check {
+  display: flex;
+  align-items: flex-start;
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
+  white-space: normal;
+  box-sizing: border-box;
+}
+
+.bc-section .ding-progress-check-text {
+  flex: 1 1 auto;
+  min-width: 0;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  line-height: 1.5;
+}
+
+.bc-section .ding-progress-help {
+  max-width: 100%;
+  min-width: 0;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  line-height: 1.5;
+}
