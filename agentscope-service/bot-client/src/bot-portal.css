@@ -94,14 +94,14 @@
 }
 
 .bp-btn-danger {
-  border-color: var(--danger);
-  color: var(--danger);
+  border-color: var(--danger-text);
+  color: var(--danger-text);
   background: var(--surface);
 }
 
 .bp-btn-danger:hover:not(:disabled) {
-  background: rgba(255, 59, 48, 0.08);
-  border-color: var(--danger);
+  background: var(--danger-soft);
+  border-color: var(--danger-text);
 }
 
 .bp-btn-sm {
@@ -180,15 +180,15 @@
 }
 
 .bp-banner-error {
-  background: rgba(255, 59, 48, 0.08);
-  border: 1px solid rgba(255, 59, 48, 0.25);
-  color: var(--danger);
+  background: var(--danger-soft);
+  border: 1px solid var(--danger-border);
+  color: var(--danger-text);
 }
 
 .bp-banner-success {
-  background: rgba(52, 199, 89, 0.1);
-  border: 1px solid rgba(52, 199, 89, 0.3);
-  color: #1c7c34;
+  background: var(--success-soft);
+  border: 1px solid var(--success-border);
+  color: var(--success-text);
 }
 
 .bp-toolbar {
@@ -349,26 +349,26 @@
 
 .bp-tag-accent {
   color: var(--accent);
-  border-color: rgba(0, 122, 255, 0.25);
-  background: rgba(0, 122, 255, 0.07);
+  border-color: var(--accent-border);
+  background: var(--accent-soft);
 }
 
 .bp-tag-warn {
-  color: #b25e09;
-  border-color: rgba(255, 149, 0, 0.3);
-  background: rgba(255, 149, 0, 0.08);
+  color: var(--warning-text);
+  border-color: var(--warning-border);
+  background: var(--warning-soft);
 }
 
 .bp-tag-ok {
-  color: #1c7c34;
-  border-color: rgba(52, 199, 89, 0.3);
-  background: rgba(52, 199, 89, 0.1);
+  color: var(--success-text);
+  border-color: var(--success-border);
+  background: var(--success-soft);
 }
 
 .bp-tag-danger {
-  color: var(--danger);
-  border-color: rgba(255, 59, 48, 0.3);
-  background: rgba(255, 59, 48, 0.08);
+  color: var(--danger-text);
+  border-color: var(--danger-border);
+  background: var(--danger-soft);
 }
 
 .bp-card-stats {
@@ -419,9 +419,9 @@
 .bp-reason-box {
   padding: 10px 12px;
   border-radius: var(--r-control);
-  background: rgba(255, 59, 48, 0.06);
-  border: 1px solid rgba(255, 59, 48, 0.2);
-  color: var(--danger);
+  background: var(--danger-soft);
+  border: 1px solid var(--danger-border);
+  color: var(--danger-text);
   font-size: 13px;
   line-height: 1.5;
 }
@@ -472,9 +472,9 @@
   gap: 8px;
   padding: 8px 12px;
   border-radius: var(--r-field);
-  background: rgba(52, 199, 89, 0.08);
-  border: 1px solid rgba(52, 199, 89, 0.25);
-  color: #1c7c34;
+  background: var(--success-soft);
+  border: 1px solid var(--success-border);
+  color: var(--success-text);
   font-size: 12px;
 }
 
@@ -603,8 +603,8 @@
 .bp-cred-item {
   padding: 10px 12px;
   border-radius: var(--r-control);
-  background: rgba(255, 149, 0, 0.06);
-  border: 1px solid rgba(255, 149, 0, 0.25);
+  background: var(--warning-soft);
+  border: 1px solid var(--warning-border);
   display: flex;
   flex-direction: column;
   gap: 6px;

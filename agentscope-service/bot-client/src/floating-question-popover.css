@@ -1,8 +1,8 @@
-/* Generic WorkBuddy-style floating bottom question popover */
+/* Floating Bottom Question & Approval Sheet — Apple Design (macOS Sequoia HIG) */
 .wb-confirm-dock {
   width: 100%;
   max-width: 100%;
-  padding: 0 28px 12px;
+  padding: 0 24px 12px;
   box-sizing: border-box;
   display: flex;
   justify-content: center;
@@ -14,10 +14,12 @@
   width: 100%;
   max-width: 760px;
   min-width: 0;
-  background: #ffffff;
-  border: 1px solid rgba(15, 23, 42, 0.08);
-  border-radius: 18px;
-  box-shadow: 0 12px 36px rgba(15, 23, 42, 0.1), 0 2px 8px rgba(15, 23, 42, 0.04);
+  background: rgba(255, 255, 255, 0.96);
+  -webkit-backdrop-filter: var(--backdrop-blur);
+  backdrop-filter: var(--backdrop-blur);
+  border: 1px solid var(--line);
+  border-radius: var(--r-overlay);
+  box-shadow: var(--shadow-overlay);
   padding: 16px 18px 14px;
   box-sizing: border-box;
   display: flex;
@@ -36,7 +38,7 @@
 .wb-confirm-heading {
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  gap: 3px;
   min-width: 0;
   flex: 1;
 }
@@ -45,8 +47,9 @@
   margin: 0;
   font-size: 15px;
   font-weight: 600;
+  letter-spacing: -0.01em;
   line-height: 1.45;
-  color: #111827;
+  color: var(--text);
   overflow-wrap: anywhere;
   word-break: break-word;
 }
@@ -55,7 +58,7 @@
   margin: 0;
   font-size: 12.5px;
   line-height: 1.45;
-  color: #6b7280;
+  color: var(--text-2);
   overflow-wrap: anywhere;
   word-break: break-word;
 }
@@ -72,19 +75,19 @@
   align-items: center;
   gap: 2px;
   padding: 2px 4px;
-  border-radius: 999px;
-  background: #f9fafb;
-  border: 1px solid rgba(15, 23, 42, 0.06);
+  border-radius: var(--r-pill);
+  background: var(--surface-2);
+  border: 1px solid var(--line-subtle);
 }
 
 .wb-confirm-pager-btn {
   appearance: none;
   border: 0;
   background: transparent;
-  color: #4b5563;
+  color: var(--text-2);
   width: 22px;
   height: 22px;
-  border-radius: 999px;
+  border-radius: var(--r-pill);
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -92,23 +95,25 @@
   font-weight: 600;
   cursor: pointer;
   padding: 0;
-  transition: background 120ms ease-out, color 120ms ease-out;
+  transition: background var(--dur-fast) var(--ease-out), color var(--dur-fast) var(--ease-out);
 }
 
 .wb-confirm-pager-btn:hover:not(:disabled) {
-  background: #e5e7eb;
-  color: #111827;
+  background: rgba(0, 0, 0, 0.08);
+  color: var(--text);
 }
 
 .wb-confirm-pager-btn:disabled {
-  color: #c4c9d1;
+  color: var(--text-3);
+  opacity: 0.45;
   cursor: default;
 }
 
 .wb-confirm-page-num {
   font-size: 12px;
   font-weight: 500;
-  color: #4b5563;
+  font-variant-numeric: tabular-nums;
+  color: var(--text-2);
   padding: 0 4px;
   user-select: none;
 }
@@ -116,24 +121,24 @@
 .wb-confirm-close {
   appearance: none;
   border: 0;
-  background: transparent;
-  color: #6b7280;
+  background: rgba(0, 0, 0, 0.05);
+  color: var(--text-2);
   width: 26px;
   height: 26px;
-  border-radius: 999px;
+  border-radius: var(--r-pill);
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  font-size: 18px;
+  font-size: 16px;
   line-height: 1;
   cursor: pointer;
   padding: 0;
-  transition: background 120ms ease-out, color 120ms ease-out;
+  transition: background var(--dur-fast) var(--ease-out), color var(--dur-fast) var(--ease-out);
 }
 
 .wb-confirm-close:hover {
-  background: #f3f4f6;
-  color: #111827;
+  background: rgba(0, 0, 0, 0.1);
+  color: var(--text);
 }
 
 .wb-confirm-details-wrap {
@@ -153,7 +158,7 @@
   gap: 8px;
   flex-wrap: wrap;
   font-size: 12px;
-  color: #6b7280;
+  color: var(--text-2);
   cursor: pointer;
   text-align: left;
   align-self: flex-start;
@@ -161,25 +166,25 @@
 }
 
 .wb-confirm-details-toggle:hover {
-  color: #111827;
+  color: var(--text);
 }
 
 .wb-confirm-tool-code {
-  font-family: var(--font-mono, ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace);
+  font-family: var(--font-mono);
   font-size: 11.5px;
-  color: #4b5563;
-  background: #f3f4f6;
-  padding: 2px 8px;
-  border-radius: 999px;
+  color: var(--accent-text);
+  background: var(--accent-soft);
+  padding: 2px 9px;
+  border-radius: var(--r-pill);
   max-width: 100%;
   overflow-wrap: anywhere;
   word-break: break-word;
 }
 
 .wb-confirm-details-body {
-  border: 1px solid rgba(15, 23, 42, 0.08);
-  border-radius: 10px;
-  background: #f9fafb;
+  border: 1px solid var(--line-subtle);
+  border-radius: var(--r-field);
+  background: var(--surface-subtle);
   padding: 8px 10px;
   min-width: 0;
 }
@@ -187,10 +192,10 @@
 .wb-confirm-params-pre {
   margin: 0;
   padding: 0;
-  font-family: var(--font-mono, ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace);
+  font-family: var(--font-mono);
   font-size: 12px;
   line-height: 1.5;
-  color: #1f2937;
+  color: var(--text);
   white-space: pre-wrap;
   overflow-wrap: anywhere;
   word-break: break-word;
@@ -200,15 +205,15 @@
 
 .wb-confirm-params-empty {
   font-size: 12px;
-  color: #6b7280;
+  color: var(--text-2);
 }
 
 .wb-confirm-error {
   font-size: 12px;
-  color: var(--danger, #b42318);
-  background: var(--danger-soft, rgba(180, 35, 24, 0.08));
-  padding: 6px 10px;
-  border-radius: 8px;
+  color: var(--danger-text);
+  background: var(--danger-soft);
+  padding: 7px 10px;
+  border-radius: var(--r-control);
 }
 
 .wb-confirm-options {
@@ -220,7 +225,7 @@
 
 .wb-confirm-option {
   appearance: none;
-  border: 0;
+  border: 1px solid transparent;
   background: transparent;
   width: 100%;
   min-width: 0;
@@ -228,25 +233,29 @@
   align-items: center;
   gap: 10px;
   padding: 9px 10px;
-  border-radius: 10px;
+  border-radius: var(--r-field);
   cursor: pointer;
   text-align: left;
-  color: #111827;
-  transition: background 120ms ease-out, opacity 120ms ease-out;
+  color: var(--text);
+  transition: background var(--dur-fast) var(--ease-out), border-color var(--dur-fast) var(--ease-out), opacity var(--dur-fast) var(--ease-out);
 }
 
 .wb-confirm-option:hover:not(:disabled),
-.wb-confirm-option:focus-visible:not(:disabled),
+.wb-confirm-option:focus-visible:not(:disabled) {
+  background: var(--surface-2);
+}
+
 .wb-confirm-option.is-primary {
-  background: #f3f4f6;
+  background: var(--accent-soft);
+  border-color: var(--accent-border);
 }
 
 .wb-confirm-option.is-primary:hover:not(:disabled) {
-  background: #eceef2;
+  background: var(--accent-soft-hover);
 }
 
 .wb-confirm-option:disabled {
-  opacity: 0.6;
+  opacity: 0.55;
   cursor: not-allowed;
 }
 
@@ -254,26 +263,33 @@
   width: 22px;
   height: 22px;
   border-radius: 6px;
-  background: #ffffff;
-  border: 1px solid rgba(15, 23, 42, 0.1);
-  color: #4b5563;
+  background: var(--surface);
+  border: 1px solid var(--line-strong);
+  color: var(--text-2);
   font-size: 12px;
   font-weight: 600;
+  font-variant-numeric: tabular-nums;
   display: inline-flex;
   align-items: center;
   justify-content: center;
   flex-shrink: 0;
 }
 
-.wb-confirm-option:not(.is-primary) .wb-confirm-num {
-  background: #f3f4f6;
-  border-color: transparent;
+.wb-confirm-option.is-primary .wb-confirm-num {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: #ffffff;
 }
 
-.wb-confirm-option:hover:not(:disabled) .wb-confirm-num {
-  background: #ffffff;
-  border-color: rgba(15, 23, 42, 0.12);
-  color: #111827;
+.wb-confirm-option:not(.is-primary) .wb-confirm-num {
+  background: var(--surface-2);
+  border-color: var(--line-subtle);
+}
+
+.wb-confirm-option:hover:not(:disabled):not(.is-primary) .wb-confirm-num {
+  background: var(--surface);
+  border-color: var(--line-strong);
+  color: var(--text);
 }
 
 .wb-confirm-option-body {
@@ -287,31 +303,36 @@
 .wb-confirm-option-label {
   font-size: 14px;
   font-weight: 500;
-  color: #111827;
+  color: var(--text);
   line-height: 1.35;
   overflow-wrap: anywhere;
 }
 
+.wb-confirm-option.is-primary .wb-confirm-option-label {
+  color: var(--accent-text);
+  font-weight: 600;
+}
+
 .wb-confirm-option-desc {
   font-size: 12px;
-  color: #6b7280;
+  color: var(--text-2);
   line-height: 1.35;
   overflow-wrap: anywhere;
 }
 
 .wb-confirm-arrow {
   font-size: 14px;
-  color: #6b7280;
+  color: var(--text-2);
   flex-shrink: 0;
   opacity: 0.45;
-  transition: opacity 120ms ease-out, transform 120ms ease-out, color 120ms ease-out;
+  transition: opacity var(--dur-fast) var(--ease-out), transform var(--dur-fast) var(--ease-out), color var(--dur-fast) var(--ease-out);
 }
 
 .wb-confirm-option.is-primary .wb-confirm-arrow,
 .wb-confirm-option:hover:not(:disabled) .wb-confirm-arrow,
 .wb-confirm-option:focus-visible:not(:disabled) .wb-confirm-arrow {
   opacity: 1;
-  color: #111827;
+  color: var(--accent-text);
   transform: translateX(2px);
 }
 
@@ -320,13 +341,13 @@
   align-items: center;
   gap: 8px;
   padding: 6px 6px 6px 10px;
-  border-top: 1px solid rgba(15, 23, 42, 0.06);
+  border-top: 1px solid var(--line-subtle);
   margin-top: 2px;
   min-width: 0;
 }
 
 .wb-confirm-other-icon {
-  color: #9ca3af;
+  color: var(--text-3);
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -339,22 +360,23 @@
   border: 0;
   background: transparent;
   font-size: 13.5px;
-  color: #111827;
+  color: var(--text);
   padding: 5px 4px;
   outline: none;
 }
 
 .wb-confirm-other-input::placeholder {
-  color: #9ca3af;
+  color: var(--text-3);
 }
 
 .wb-confirm-other-input:focus-visible {
   outline: none;
+  box-shadow: none;
 }
 
 .wb-confirm-other:focus-within {
-  border-radius: 10px;
-  background: #f9fafb;
+  border-radius: var(--r-field);
+  background: var(--surface-2);
 }
 
 .wb-confirm-send {
@@ -362,8 +384,8 @@
   border: 0;
   width: 30px;
   height: 30px;
-  border-radius: 999px;
-  background: #111827;
+  border-radius: var(--r-pill);
+  background: var(--accent);
   color: #ffffff;
   display: inline-flex;
   align-items: center;
@@ -371,16 +393,17 @@
   flex-shrink: 0;
   cursor: pointer;
   padding: 0;
-  transition: background 120ms ease-out, opacity 120ms ease-out;
+  transition: background var(--dur-fast) var(--ease-out), opacity var(--dur-fast) var(--ease-out);
 }
 
 .wb-confirm-send:hover:not(:disabled) {
-  background: #1f2937;
+  background: var(--accent-hover);
 }
 
 .wb-confirm-send:disabled {
-  background: #e5e7eb;
-  color: #9ca3af;
+  background: #d1d1d6;
+  color: #ffffff;
+  opacity: 0.7;
   cursor: not-allowed;
 }
 
@@ -390,31 +413,33 @@
   width: 100%;
   max-width: 760px;
   min-width: 0;
-  background: #ffffff;
-  border: 1px solid rgba(15, 23, 42, 0.1);
-  border-radius: 999px;
-  box-shadow: 0 6px 20px rgba(15, 23, 42, 0.08);
+  background: rgba(255, 255, 255, 0.94);
+  -webkit-backdrop-filter: var(--backdrop-blur);
+  backdrop-filter: var(--backdrop-blur);
+  border: 1px solid var(--line);
+  border-radius: var(--r-pill);
+  box-shadow: var(--shadow-popover);
   padding: 9px 16px;
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 10px;
   cursor: pointer;
-  color: #111827;
+  color: var(--text);
   font-size: 13px;
-  transition: background 120ms ease-out, box-shadow 120ms ease-out;
+  transition: background var(--dur-fast) var(--ease-out), box-shadow var(--dur-fast) var(--ease-out);
 }
 
 .wb-confirm-collapsed:hover {
-  background: #f9fafb;
-  box-shadow: 0 8px 24px rgba(15, 23, 42, 0.11);
+  background: var(--surface);
+  box-shadow: var(--shadow-overlay);
 }
 
 .wb-confirm-collapsed-dot {
   width: 8px;
   height: 8px;
-  border-radius: 999px;
-  background: #d97706;
+  border-radius: var(--r-pill);
+  background: var(--warning);
   flex-shrink: 0;
 }
 
@@ -430,7 +455,7 @@
 .wb-confirm-collapsed-action {
   font-size: 12.5px;
   font-weight: 600;
-  color: #111827;
+  color: var(--accent-text);
   flex-shrink: 0;
 }
 
@@ -442,23 +467,24 @@
   gap: 8px;
   flex-wrap: wrap;
   font-size: 12.5px;
-  color: var(--text-2, #6e6e73);
+  color: var(--text-2);
 }
 
 .tc-dock-focus-btn {
   appearance: none;
-  border: 1px solid rgba(15, 23, 42, 0.14);
-  background: #ffffff;
-  color: #111827;
-  border-radius: 999px;
+  border: 1px solid var(--line-strong);
+  background: var(--surface);
+  color: var(--accent-text);
+  border-radius: var(--r-pill);
   padding: 4px 12px;
   font-size: 12px;
   font-weight: 500;
   cursor: pointer;
+  transition: background var(--dur-fast) var(--ease-out);
 }
 
 .tc-dock-focus-btn:hover {
-  background: #f3f4f6;
+  background: var(--accent-soft);
 }
 
 @media (max-width: 960px) {
@@ -467,7 +493,7 @@
   }
   .wb-confirm-card {
     padding: 14px 14px 12px;
-    border-radius: 16px;
+    border-radius: var(--r-card);
   }
 }
 
@@ -477,36 +503,36 @@
 }
 
 .tc-card.tc-status-answered {
-  border-color: rgba(31, 138, 59, 0.24);
+  border-color: var(--success-border);
 }
 
 .tc-status-answered .tc-dot {
-  background: var(--success, #1f8a3b);
+  background: var(--success);
 }
 
 .tc-dynamic-desc {
   margin: 0;
   font-size: 12.5px;
   line-height: 1.5;
-  color: var(--text-2, #6e6e73);
+  color: var(--text-2);
   overflow-wrap: anywhere;
   word-break: break-word;
 }
 
 .tc-badge-answered {
-  color: var(--success, #1f8a3b);
-  background: var(--success-soft, rgba(31, 138, 59, 0.1));
+  color: var(--success-text);
+  background: var(--success-soft);
 }
 
 .tc-badge-note {
-  color: #1d4ed8;
-  background: rgba(29, 78, 216, 0.08);
+  color: var(--accent-text);
+  background: var(--accent-soft);
 }
 
 .tc-answer-text {
   font-size: 12.5px;
   font-weight: 500;
-  color: var(--text-1, #1d1d1f);
+  color: var(--text);
   overflow-wrap: anywhere;
   word-break: break-word;
 }

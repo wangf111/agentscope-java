@@ -1,30 +1,70 @@
-/* Apple Design Skill aligned Web UI design tokens (light mode, WCAG AA) */
+/* Apple Design (macOS Sequoia HIG) — Pure Light Mode Design Tokens */
 :root {
   /* Typography */
-  --font-sans: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI",
-    "PingFang SC", "Microsoft YaHei", sans-serif;
-  --font-mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  --font-sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "SF Pro Display",
+    "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
+  --font-mono: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Monaco, Consolas, monospace;
 
-  /* Light semantic palette (WCAG AA >= 4.5:1) */
+  /* Canvas & Surfaces (macOS Sequoia Light Mode) */
   --bg: #f5f5f7;
+  --panel: rgba(245, 245, 247, 0.82);
+  --panel-solid: #f5f5f7;
   --surface: #ffffff;
+  --card: #ffffff;
   --surface-hover: #fbfbfd;
-  --surface-subtle: #f2f2f7;
+  --surface-subtle: #fbfbfd;
+  --surface-2: #f5f5f7;
+  --surface-muted: #f2f2f7;
+
+  /* Hairline Borders */
+  --line-subtle: rgba(0, 0, 0, 0.06);
   --line: rgba(0, 0, 0, 0.08);
-  --line-strong: rgba(0, 0, 0, 0.16);
+  --border: rgba(0, 0, 0, 0.08);
+  --line-strong: rgba(0, 0, 0, 0.12);
+
+  /* Text Hierarchy (WCAG AA) */
   --text: #1d1d1f;
+  --text-1: #1d1d1f;
+  --ink: #1d1d1f;
   --text-2: #6e6e73;
-  --accent: #0071e3;
-  --accent-hover: #0077ed;
-  --accent-soft: rgba(0, 113, 227, 0.1);
-  --accent-text: #0066cc;
-  --danger: #b42318;
-  --danger-soft: rgba(180, 35, 24, 0.08);
-  --success: #1f8a3b;
-  --success-soft: rgba(31, 138, 59, 0.1);
-  --warning: #9a6700;
-  --warning-soft: rgba(154, 103, 0, 0.1);
-  --focus: #0071e3;
+  --muted: #6e6e73;
+  --text-3: #86868b;
+
+  /* Brand & Accent — Apple System Blue */
+  --accent: #007aff;
+  --accent-hover: #0066d6;
+  --accent-active: #0055b3;
+  --accent-soft: rgba(0, 122, 255, 0.1);
+  --accent-soft-hover: rgba(0, 122, 255, 0.16);
+  --accent-border: rgba(0, 122, 255, 0.28);
+  --accent-text: #0066d6;
+  --focus: #007aff;
+  --focus-ring: 0 0 0 3px rgba(0, 122, 255, 0.22);
+  --me: #007aff;
+
+  /* Semantic System Colors (macOS HIG) */
+  --success: #34c759;
+  --success-text: #1f7a38;
+  --success-soft: rgba(52, 199, 89, 0.12);
+  --success-border: rgba(52, 199, 89, 0.28);
+
+  --warning: #ff9500;
+  --warning-text: #b25e00;
+  --warning-soft: rgba(255, 149, 0, 0.12);
+  --warning-border: rgba(255, 149, 0, 0.28);
+
+  --danger: #ff3b30;
+  --danger-text: #c92a2a;
+  --danger-soft: rgba(255, 59, 48, 0.1);
+  --danger-border: rgba(255, 59, 48, 0.26);
+
+  --purple: #af52de;
+  --purple-text: #7b2cbf;
+  --purple-soft: rgba(175, 82, 222, 0.1);
+
+  --teal: #30b0c7;
+  --teal-text: #0e7490;
+  --teal-soft: rgba(48, 176, 199, 0.12);
 
   /* Spacing scale */
   --sp-1: 4px;
@@ -35,32 +75,53 @@
   --sp-6: 32px;
   --sp-7: 48px;
 
-  /* Radii (4 tiers + pill) */
+  /* Radii (macOS Sequoia HIG) */
   --r-control: 8px;
   --r-field: 10px;
+  --r-card-sm: 12px;
+  --r-card-md: 14px;
   --r-card: 16px;
-  --r-overlay: 20px;
+  --r-overlay: 16px;
   --r-pill: 999px;
 
-  /* Elevation */
-  --shadow-card: 0 1px 2px rgba(0, 0, 0, 0.04);
-  --shadow-card-hover: 0 2px 8px rgba(0, 0, 0, 0.06);
-  --shadow-overlay: 0 8px 24px rgba(0, 0, 0, 0.1), 0 2px 6px rgba(0, 0, 0, 0.08);
+  /* Elevation — Soft Diffuse Shadows */
+  --shadow-xs: 0 1px 2px rgba(0, 0, 0, 0.04);
+  --shadow-card: 0 1px 3px rgba(0, 0, 0, 0.04), 0 1px 2px rgba(0, 0, 0, 0.02);
+  --shadow-card-hover: 0 6px 18px rgba(0, 0, 0, 0.07), 0 1px 3px rgba(0, 0, 0, 0.04);
+  --shadow-popover: 0 10px 30px rgba(0, 0, 0, 0.1), 0 2px 8px rgba(0, 0, 0, 0.05);
+  --shadow-overlay: 0 20px 50px rgba(0, 0, 0, 0.15), 0 4px 12px rgba(0, 0, 0, 0.06);
+  --shadow: var(--shadow-popover);
+
+  /* Frosted Glass */
+  --glass-sidebar: rgba(245, 245, 247, 0.82);
+  --glass-bar: rgba(255, 255, 255, 0.82);
+  --backdrop-blur: blur(20px) saturate(180%);
 
   /* Motion */
   --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
   --dur-fast: 120ms;
   --dur-base: 180ms;
   --dur-overlay: 240ms;
+
+  font-family: var(--font-sans);
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  color-scheme: light;
 }
 
 .num {
   font-variant-numeric: tabular-nums;
 }
 
-:where(button, a, input, select, textarea):focus-visible {
+:where(button, a):focus-visible {
   outline: 2px solid var(--focus);
   outline-offset: 2px;
+}
+
+:where(input, select, textarea):focus-visible {
+  outline: none;
+  border-color: var(--focus);
+  box-shadow: var(--focus-ring);
 }
 
 button:active:not(:disabled) {
@@ -68,11 +129,11 @@ button:active:not(:disabled) {
   transition: transform 100ms ease-out;
 }
 
-/* Floating translucent bar for sticky filters & drawer headers only */
+/* Floating translucent bar for sticky filters & drawer headers */
 .toolbar-floating {
-  background: rgba(255, 255, 255, 0.78);
-  -webkit-backdrop-filter: saturate(180%) blur(20px);
-  backdrop-filter: saturate(180%) blur(20px);
+  background: var(--glass-bar);
+  -webkit-backdrop-filter: var(--backdrop-blur);
+  backdrop-filter: var(--backdrop-blur);
 }
 
 @supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
