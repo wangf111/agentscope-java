@@ -6,7 +6,7 @@ export const MIN_WINDOW_WIDTH = 960;
 export const MIN_WINDOW_HEIGHT = 640;
 
 export const DEFAULT_CONFIG = Object.freeze({
-  mode: "embedded",
+  mode: "remote",
   remoteUrl: "",
   backendServiceUrl: "",
   updateFeedUrl: "",
@@ -23,6 +23,17 @@ export const DEFAULT_CONFIG = Object.freeze({
 
 const ALLOWED_KEYS = new Set(Object.keys(DEFAULT_CONFIG));
 
+export const ENTERPRISE_DEFAULT_KEYS = Object.freeze([
+  "mode",
+  "remoteUrl",
+  "backendServiceUrl",
+  "updateFeedUrl",
+  "allowInsecureIntranetUpdate",
+  "minimizeToTray",
+]);
+
+const ENTERPRISE_DEFAULT_KEY_SET = new Set(ENTERPRISE_DEFAULT_KEYS);
+
 function isPrivateIpv4(hostname) {
   const m = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(hostname);
   if (!m) return false;
@@ -36,6 +47,9 @@ function isPrivateIpv4(hostname) {
 
 export const INVALID_UPDATE_FEED_URL_ERROR =
   "更新源地址格式无效，请填写以 http:// 或 https:// 开头的合法网址，或留空关闭";
+
+export const INVALID_REMOTE_SERVER_URL_ERROR =
+  "企业服务端地址格式无效，请填写以 http:// 或 https:// 开头的合法网址";
 
 export function validateUpdateFeedUrl(rawUrl) {
   const trimmed = typeof rawUrl === "string" ? rawUrl.trim() : rawUrl == null ? "" : String(rawUrl).trim();
@@ -74,6 +88,57 @@ export function isAllowedHttpOrHttpsUrl(rawUrl, { allowInsecureIntranet = true }
   if (isPrivateIpv4(host)) return true;
   if (host.endsWith(".local") || host.endsWith(".internal") || host.endsWith(".lan")) return true;
   return false;
+}
+
+export function validateRemoteServerUrl(rawUrl, { allowInsecureIntranet = true, allowEmpty = false } = {}) {
+  const trimmed = typeof rawUrl === "string" ? rawUrl.trim() : rawUrl == null ? "" : String(rawUrl).trim();
+  if (!trimmed) {
+    if (allowEmpty) return { ok: true, normalized: "" };
+    return { ok: false, error: "请填写企业服务端地址（例如 https://harness.example.internal）" };
+  }
+  let parsed;
+  try {
+    parsed = new URL(trimmed);
+  } catch {
+    return { ok: false, error: INVALID_REMOTE_SERVER_URL_ERROR };
+  }
+  if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
+    return { ok: false, error: INVALID_REMOTE_SERVER_URL_ERROR };
+  }
+  if (!parsed.hostname || !parsed.hostname.trim()) {
+    return { ok: false, error: INVALID_REMOTE_SERVER_URL_ERROR };
+  }
+  if (!isAllowedHttpOrHttpsUrl(trimmed, { allowInsecureIntranet })) {
+    return {
+      ok: false,
+      error: "企业服务端地址不满足安全协议要求（仅允许 https:// 或企业内网/回环 http://）",
+    };
+  }
+  return { ok: true, normalized: trimmed };
+}
+
+export function loadEnterpriseDefaults(defaultsPath) {
+  if (!defaultsPath || typeof defaultsPath !== "string") return {};
+  try {
+    if (!fs.existsSync(defaultsPath)) return {};
+    const raw = fs.readFileSync(defaultsPath, "utf8");
+    const parsed = JSON.parse(raw);
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return {};
+    const filtered = {};
+    for (const [key, value] of Object.entries(parsed)) {
+      if (!ENTERPRISE_DEFAULT_KEY_SET.has(key)) continue;
+      if (key === "mode") {
+        if (value === "remote" || value === "embedded") filtered.mode = value;
+      } else if (key === "remoteUrl" || key === "backendServiceUrl" || key === "updateFeedUrl") {
+        filtered[key] = typeof value === "string" ? value.trim() : "";
+      } else if (key === "allowInsecureIntranetUpdate" || key === "minimizeToTray") {
+        filtered[key] = Boolean(value);
+      }
+    }
+    return filtered;
+  } catch {
+    return {};
+  }
 }
 
 export function sanitizeWindowBounds(bounds, displays = []) {
@@ -122,7 +187,7 @@ export function sanitizeConfigPatch(current, patch, displays = []) {
     for (const [key, value] of Object.entries(patch)) {
       if (!ALLOWED_KEYS.has(key)) continue;
       if (key === "mode") {
-        next.mode = value === "remote" ? "remote" : "embedded";
+        next.mode = value === "embedded" ? "embedded" : "remote";
       } else if (key === "remoteUrl" || key === "backendServiceUrl" || key === "updateFeedUrl") {
         next[key] = typeof value === "string" ? value.trim() : "";
       } else if (key === "allowInsecureIntranetUpdate" || key === "minimizeToTray") {
@@ -137,20 +202,32 @@ export function sanitizeConfigPatch(current, patch, displays = []) {
   return next;
 }
 
-export function createConfigStore(configPath) {
+export function createConfigStore(configPath, { enterpriseDefaultsPath = "" } = {}) {
+  function getBaseDefaults(displays = []) {
+    const enterprise = loadEnterpriseDefaults(enterpriseDefaultsPath);
+    return sanitizeConfigPatch(DEFAULT_CONFIG, enterprise, displays);
+  }
+
   function load(displays = []) {
+    const base = getBaseDefaults(displays);
     try {
       const raw = fs.readFileSync(configPath, "utf8");
       const parsed = JSON.parse(raw);
-      return sanitizeConfigPatch(DEFAULT_CONFIG, parsed, displays);
+      return sanitizeConfigPatch(base, parsed, displays);
     } catch {
-      return sanitizeConfigPatch(DEFAULT_CONFIG, {}, displays);
+      return base;
     }
   }
 
   function save(patch, displays = []) {
     if (patch && typeof patch === "object" && Object.prototype.hasOwnProperty.call(patch, "updateFeedUrl")) {
       const check = validateUpdateFeedUrl(patch.updateFeedUrl);
+      if (!check.ok) {
+        throw new Error(check.error);
+      }
+    }
+    if (patch && typeof patch === "object" && Object.prototype.hasOwnProperty.call(patch, "remoteUrl")) {
+      const check = validateRemoteServerUrl(patch.remoteUrl, { allowInsecureIntranet: true, allowEmpty: true });
       if (!check.ok) {
         throw new Error(check.error);
       }
@@ -166,12 +243,12 @@ export function createConfigStore(configPath) {
   }
 
   function reset() {
-    const fresh = sanitizeConfigPatch(DEFAULT_CONFIG, {});
+    const fresh = getBaseDefaults();
     const dir = path.dirname(configPath);
     fs.mkdirSync(dir, { recursive: true });
     fs.writeFileSync(configPath, JSON.stringify(fresh, null, 2) + "\n", "utf8");
     return fresh;
   }
 
-  return { configPath, load, save, reset };
+  return { configPath, enterpriseDefaultsPath, load, save, reset };
 }

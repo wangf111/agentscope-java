@@ -11,7 +11,13 @@ import {
   MIN_WINDOW_WIDTH,
 } from "./config-store.mjs";
 import { startEmbeddedServer } from "./embedded-server.mjs";
-import { checkForUpdates, currentPlatformKey, downloadAndVerifyUpdate } from "./updater.mjs";
+import {
+  checkForUpdates,
+  createElectronAutoUpdaterBridge,
+  currentPlatformKey,
+  deriveUpdateFeedUrl,
+  downloadAndVerifyUpdate,
+} from "./updater.mjs";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const pkgJson = JSON.parse(fs.readFileSync(path.join(__dirname, "package.json"), "utf8"));
@@ -30,6 +36,10 @@ let tray = null;
 let embeddedServer = null;
 let isQuitting = false;
 let currentActiveUrl = "";
+let needsServerSetup = false;
+let lastLoadError = "";
+let startupUpdateChecked = false;
+let autoUpdaterBridge = null;
 let pendingPackageFile = findBotPackageArg(process.argv);
 const verifiedUpdatePaths = new Set();
 
@@ -63,7 +73,7 @@ function pngChunk(type, data) {
   return Buffer.concat([len, typeBuf, data, crcBuf]);
 }
 
-function createTrayIcon() {
+function createFallbackIcon() {
   const size = 24;
   const raw = Buffer.alloc((size * 4 + 1) * size);
   const cx = (size - 1) / 2;
@@ -75,7 +85,6 @@ function createTrayIcon() {
       const idx = rowStart + 1 + x * 4;
       const dist = Math.hypot(x - cx, y - cy);
       if (dist <= 9.5) {
-        // Apple blue circle (#0071e3) with crisp white inner glyph
         const isInner =
           (x >= 7 && x <= 9 && y >= 7 && y <= 16) ||
           (x >= 14 && x <= 16 && y >= 7 && y <= 16) ||
@@ -102,8 +111,8 @@ function createTrayIcon() {
   const ihdr = Buffer.alloc(13);
   ihdr.writeUInt32BE(size, 0);
   ihdr.writeUInt32BE(size, 4);
-  ihdr[8] = 8; // bit depth
-  ihdr[9] = 6; // RGBA
+  ihdr[8] = 8;
+  ihdr[9] = 6;
   ihdr[10] = 0;
   ihdr[11] = 0;
   ihdr[12] = 0;
@@ -116,24 +125,42 @@ function createTrayIcon() {
   return nativeImage.createFromBuffer(png);
 }
 
+function resolveAppIcon() {
+  const candidates = [
+    path.join(__dirname, "build", "icon.png"),
+    ...(app.isPackaged ? [path.join(process.resourcesPath, "build", "icon.png")] : []),
+  ];
+  for (const iconPath of candidates) {
+    if (fs.existsSync(iconPath)) {
+      const img = nativeImage.createFromPath(iconPath);
+      if (img && !img.isEmpty()) return img;
+    }
+  }
+  return createFallbackIcon();
+}
+
 function resolveResourcePaths() {
   if (app.isPackaged) {
     return {
       distDir: path.join(process.resourcesPath, "bot-client-dist"),
       adapterEntry: path.join(process.resourcesPath, "bot-client-adapter", "server.mjs"),
+      enterpriseDefaultsPath: path.join(process.resourcesPath, "enterprise-defaults.json"),
     };
   }
   const botClientRoot = path.resolve(__dirname, "..");
   return {
     distDir: path.join(botClientRoot, "dist"),
     adapterEntry: path.join(botClientRoot, "adapter", "server.mjs"),
+    enterpriseDefaultsPath: path.join(__dirname, "enterprise-defaults.json"),
   };
 }
 
 function getConfigStore() {
   const customPath = process.env.HARNESS_DESKTOP_CONFIG_PATH;
   const configPath = customPath || path.join(app.getPath("userData"), "desktop-config.json");
-  return createConfigStore(configPath);
+  const { enterpriseDefaultsPath } = resolveResourcePaths();
+  const customDefaults = process.env.HARNESS_DESKTOP_DEFAULTS_PATH || enterpriseDefaultsPath;
+  return createConfigStore(configPath, { enterpriseDefaultsPath: customDefaults });
 }
 
 function getDisplays() {
@@ -149,6 +176,11 @@ function emitNavigate(payload) {
   mainWindow.show();
   mainWindow.focus();
   mainWindow.webContents.send("desktop:navigate", payload);
+}
+
+function emitUpdateStatus(payload) {
+  if (!mainWindow || mainWindow.isDestroyed()) return;
+  mainWindow.webContents.send("desktop:update-status", payload);
 }
 
 async function readBotPackageFile(filePath) {
@@ -173,16 +205,40 @@ async function pickAndReadBotPackage() {
   return { canceled: false, ...data };
 }
 
+async function startStaticSetupServer() {
+  const { distDir, adapterEntry } = resolveResourcePaths();
+  if (embeddedServer) {
+    await embeddedServer.close();
+    embeddedServer = null;
+  }
+  embeddedServer = await startEmbeddedServer({
+    distDir,
+    adapterEntry,
+    startAdapter: false,
+  });
+  currentActiveUrl = embeddedServer.baseUrl;
+  return currentActiveUrl;
+}
+
 async function ensureActiveUrl(config) {
-  if (config.mode === "remote" && isAllowedHttpOrHttpsUrl(config.remoteUrl, { allowInsecureIntranet: true })) {
-    if (embeddedServer) {
-      await embeddedServer.close();
-      embeddedServer = null;
+  if (config.mode === "remote") {
+    if (isAllowedHttpOrHttpsUrl(config.remoteUrl, { allowInsecureIntranet: true })) {
+      if (embeddedServer) {
+        await embeddedServer.close();
+        embeddedServer = null;
+      }
+      needsServerSetup = false;
+      lastLoadError = "";
+      currentActiveUrl = config.remoteUrl;
+      return currentActiveUrl;
     }
-    currentActiveUrl = config.remoteUrl;
-    return currentActiveUrl;
+    needsServerSetup = true;
+    lastLoadError = "";
+    return startStaticSetupServer();
   }
 
+  needsServerSetup = false;
+  lastLoadError = "";
   const { distDir, adapterEntry } = resolveResourcePaths();
   const dataDir = path.join(app.getPath("userData"), "adapter-data");
   const startAdapter = process.env.HARNESS_DESKTOP_NO_ADAPTER !== "1";
@@ -205,10 +261,63 @@ async function ensureActiveUrl(config) {
   return currentActiveUrl;
 }
 
+async function initAutoUpdater(configStore) {
+  if (!app.isPackaged || autoUpdaterBridge) return autoUpdaterBridge;
+  try {
+    const mod = await import("electron-updater");
+    const updater = mod.autoUpdater || mod.default?.autoUpdater;
+    if (updater) {
+      autoUpdaterBridge = createElectronAutoUpdaterBridge({
+        autoUpdater: updater,
+        currentVersion: APP_VERSION,
+        getConfig: () => configStore.load(getDisplays()),
+        getActiveUrl: () => currentActiveUrl,
+        onStatus: (status) => emitUpdateStatus(status),
+      });
+    }
+  } catch (err) {
+    console.warn("[desktop] electron-updater init skipped:", err?.message || err);
+  }
+  return autoUpdaterBridge;
+}
+
+async function runStartupSilentUpdateCheck(configStore) {
+  if (startupUpdateChecked) return;
+  startupUpdateChecked = true;
+  const config = configStore.load(getDisplays());
+  const feedUrl = deriveUpdateFeedUrl(config, currentActiveUrl);
+  if (!feedUrl) return;
+  if (!isAllowedHttpOrHttpsUrl(feedUrl, { allowInsecureIntranet: config.allowInsecureIntranetUpdate })) {
+    return;
+  }
+  try {
+    if (app.isPackaged) {
+      const bridge = await initAutoUpdater(configStore);
+      if (bridge) {
+        await bridge.checkForUpdates({ silent: true });
+        return;
+      }
+    }
+    const result = await checkForUpdates({
+      currentVersion: APP_VERSION,
+      feedUrl,
+      platformKey: currentPlatformKey(),
+      allowInsecureIntranet: config.allowInsecureIntranetUpdate,
+      silentOnNetworkError: true,
+    });
+    if (result.status === "available") {
+      emitUpdateStatus(result);
+    }
+  } catch (err) {
+    console.warn("[desktop] silent update check skipped:", err?.message || err);
+  }
+}
+
 function createTray(configStore) {
   if (tray) return;
   try {
-    tray = new Tray(createTrayIcon());
+    const icon = resolveAppIcon();
+    tray = new Tray(icon.resize({ width: 20, height: 20 }));
     tray.setToolTip(`${APP_DISPLAY_NAME} v${APP_VERSION}`);
     const menu = Menu.buildFromTemplate([
       {
@@ -276,6 +385,7 @@ async function createMainWindow(configStore) {
 
   mainWindow = new BrowserWindow({
     title: APP_DISPLAY_NAME,
+    icon: resolveAppIcon(),
     width: bounds.width,
     height: bounds.height,
     ...(bounds.x !== null && bounds.y !== null ? { x: bounds.x, y: bounds.y } : {}),
@@ -336,6 +446,23 @@ async function createMainWindow(configStore) {
     mainWindow?.show();
   });
 
+  mainWindow.webContents.on("did-fail-load", async (_event, errorCode, errorDescription, validatedURL, isMainFrame) => {
+    if (!isMainFrame || errorCode === -3) return;
+    const latest = configStore.load(getDisplays());
+    if (latest.mode === "remote" && !needsServerSetup) {
+      lastLoadError = `无法连接企业服务端（${validatedURL || latest.remoteUrl}）：${errorDescription || errorCode}`;
+      needsServerSetup = true;
+      try {
+        const fallbackUrl = await startStaticSetupServer();
+        if (mainWindow && !mainWindow.isDestroyed()) {
+          await mainWindow.loadURL(fallbackUrl);
+        }
+      } catch (err) {
+        console.error("[desktop] failed to load setup fallback:", err?.message || err);
+      }
+    }
+  });
+
   mainWindow.webContents.on("did-finish-load", async () => {
     if (pendingPackageFile && fs.existsSync(pendingPackageFile)) {
       const target = pendingPackageFile;
@@ -346,6 +473,11 @@ async function createMainWindow(configStore) {
       } catch (err) {
         console.warn("[desktop] failed to open initial bot package:", err?.message || err);
       }
+    }
+    if (!startupUpdateChecked) {
+      setTimeout(() => {
+        runStartupSilentUpdateCheck(configStore).catch(() => {});
+      }, 3000);
     }
   });
 
@@ -365,6 +497,8 @@ function registerIpc(configStore) {
       activeUrl: currentActiveUrl,
       adapterReady: Boolean(embeddedServer?.adapterReady),
       isPackaged: app.isPackaged,
+      needsServerSetup,
+      lastLoadError,
     };
   });
 
@@ -378,7 +512,8 @@ function registerIpc(configStore) {
     const urlChanged =
       prev.mode !== next.mode ||
       prev.remoteUrl !== next.remoteUrl ||
-      prev.backendServiceUrl !== next.backendServiceUrl;
+      prev.backendServiceUrl !== next.backendServiceUrl ||
+      needsServerSetup;
 
     if (urlChanged) {
       const targetUrl = await ensureActiveUrl(next);
@@ -390,20 +525,33 @@ function registerIpc(configStore) {
       config: next,
       activeUrl: currentActiveUrl,
       reloaded: urlChanged,
+      needsServerSetup,
+      lastLoadError,
     };
   });
 
   ipcMain.handle("desktop:check-updates", async () => {
     const config = configStore.load(getDisplays());
+    if (app.isPackaged) {
+      const bridge = await initAutoUpdater(configStore);
+      if (bridge) {
+        return bridge.checkForUpdates({ silent: false });
+      }
+    }
+    const feedUrl = deriveUpdateFeedUrl(config, currentActiveUrl);
     return checkForUpdates({
       currentVersion: APP_VERSION,
-      feedUrl: config.updateFeedUrl,
+      feedUrl,
       platformKey: currentPlatformKey(),
-      allowInsecureIntranet: config.allowInsecureIntranetUpdate,
+      allowInsecureIntranet: config.allowInsecureIntranetUpdate !== false,
+      silentOnNetworkError: true,
     });
   });
 
   ipcMain.handle("desktop:download-update", async (_event, artifact) => {
+    if (app.isPackaged && autoUpdaterBridge && (!artifact || artifact.managedByElectronUpdater)) {
+      return autoUpdaterBridge.downloadUpdate();
+    }
     const config = configStore.load(getDisplays());
     const destDir = path.join(app.getPath("userData"), "updates");
     const result = await downloadAndVerifyUpdate({
@@ -418,7 +566,7 @@ function registerIpc(configStore) {
   ipcMain.handle("desktop:install-update", async (_event, filePath) => {
     const resolved = path.resolve(String(filePath || ""));
     if (!verifiedUpdatePaths.has(resolved) || !fs.existsSync(resolved)) {
-      throw new Error("拒绝安装：安装包未通过本次 SHA256 校验或文件不存在");
+      throw new Error("拒绝安装：安装包未通过本次完整性校验或文件不存在");
     }
     const openErr = await shell.openPath(resolved);
     if (openErr) {
@@ -426,6 +574,14 @@ function registerIpc(configStore) {
       return { opened: false, revealedInFolder: true, filePath: resolved, note: openErr };
     }
     return { opened: true, revealedInFolder: false, filePath: resolved };
+  });
+
+  ipcMain.handle("desktop:quit-and-install", async () => {
+    if (autoUpdaterBridge) {
+      isQuitting = true;
+      return autoUpdaterBridge.quitAndInstall();
+    }
+    return { restarting: false, note: "当前为非打包开发模式，请通过已下载安装包完成升级" };
   });
 
   ipcMain.handle("desktop:open-plaza", () => {

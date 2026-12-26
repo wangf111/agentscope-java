@@ -15,9 +15,17 @@ import { EnterpriseRolesView } from "./EnterpriseRolesView";
 import { TokenUsageView } from "./TokenUsageView";
 import { ModelConfigView } from "./ModelConfigView";
 import { QuotaAuditView } from "./QuotaAuditView";
+import { DesktopReleaseView } from "./DesktopReleaseView";
 import { ChatModelSwitcher } from "./ChatModelSwitcher";
 import { canManageBots, canManageRoles, canReviewPortal } from "./enterpriseRoles";
-import { DesktopSettingsModal, getDesktopBridge } from "./DesktopSettingsModal";
+import {
+  DesktopFirstLaunchSetup,
+  DesktopSettingsModal,
+  DesktopUpdateBanner,
+  getDesktopBridge,
+  type DesktopInfo,
+  type UpdateCheckResult,
+} from "./DesktopSettingsModal";
 import { BotConnectorsSection } from "./BotConnectorsSection";
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { api, clearToken, getToken, setToken } from "./api";
@@ -134,6 +142,9 @@ export default function App() {
   const [detailOpen, setDetailOpen] = useState(false);
   const desktopBridge = getDesktopBridge();
   const [desktopSettingsOpen, setDesktopSettingsOpen] = useState(false);
+  const [desktopInfo, setDesktopInfo] = useState<DesktopInfo | null>(null);
+  const [desktopUpdateStatus, setDesktopUpdateStatus] = useState<UpdateCheckResult | null>(null);
+  const [updateBannerDismissed, setUpdateBannerDismissed] = useState(false);
   const [desktopImportSignal, setDesktopImportSignal] = useState<{
     seq: number;
     rawText: string;
@@ -142,7 +153,23 @@ export default function App() {
 
   useEffect(() => {
     if (!desktopBridge) return;
-    return desktopBridge.onNavigate((payload) => {
+    let active = true;
+    desktopBridge
+      .getInfo()
+      .then((info) => {
+        if (active) setDesktopInfo(info);
+      })
+      .catch(() => {});
+    const offUpdate = desktopBridge.onUpdateStatus
+      ? desktopBridge.onUpdateStatus((status) => {
+          if (!active) return;
+          setDesktopUpdateStatus(status);
+          if (status.status === "available" || status.status === "downloaded") {
+            setUpdateBannerDismissed(false);
+          }
+        })
+      : undefined;
+    const offNav = desktopBridge.onNavigate((payload) => {
       if (payload.action === "open-plaza") {
         setView({ kind: "plaza" });
         setNavOpen(false);
@@ -158,6 +185,11 @@ export default function App() {
         });
       }
     });
+    return () => {
+      active = false;
+      offNav?.();
+      offUpdate?.();
+    };
   }, [desktopBridge]);
 
   async function refresh(openPrimary = false) {
@@ -205,10 +237,45 @@ export default function App() {
     return startSerialPolling(() => refresh().catch(() => undefined), 5000);
   }, [user]);
 
+  if (desktopBridge && desktopInfo?.needsServerSetup) {
+    return (
+      <>
+        {!updateBannerDismissed ? (
+          <DesktopUpdateBanner
+            status={desktopUpdateStatus}
+            onOpenSettings={() => setDesktopSettingsOpen(true)}
+            onDismiss={() => setUpdateBannerDismissed(true)}
+          />
+        ) : null}
+        <DesktopFirstLaunchSetup
+          info={desktopInfo}
+          onOpenSettings={() => setDesktopSettingsOpen(true)}
+          onConnected={() => {
+            desktopBridge
+              .getInfo()
+              .then((nextInfo) => setDesktopInfo(nextInfo))
+              .catch(() => {});
+          }}
+        />
+        <DesktopSettingsModal
+          open={desktopSettingsOpen}
+          onClose={() => setDesktopSettingsOpen(false)}
+          initialUpdateStatus={desktopUpdateStatus}
+        />
+      </>
+    );
+  }
   if (!ready) return <div className="login-wrap">加载中…</div>;
   if (!user) {
     return (
       <>
+        {!updateBannerDismissed ? (
+          <DesktopUpdateBanner
+            status={desktopUpdateStatus}
+            onOpenSettings={() => setDesktopSettingsOpen(true)}
+            onDismiss={() => setUpdateBannerDismissed(true)}
+          />
+        ) : null}
         <Login
           initialError={error}
           onDesktopSettings={desktopBridge ? () => setDesktopSettingsOpen(true) : undefined}
@@ -222,6 +289,7 @@ export default function App() {
           <DesktopSettingsModal
             open={desktopSettingsOpen}
             onClose={() => setDesktopSettingsOpen(false)}
+            initialUpdateStatus={desktopUpdateStatus}
           />
         ) : null}
       </>
@@ -257,6 +325,10 @@ export default function App() {
           setView({ kind: "quota-audit" });
           setNavOpen(false);
         }}
+        onDesktopReleases={() => {
+          setView({ kind: "desktop-releases" });
+          setNavOpen(false);
+        }}
         onOpen={(next) => {
           setView(next);
           setNavOpen(false);
@@ -275,7 +347,14 @@ export default function App() {
           <button className="chip" onClick={() => setNavOpen(true)}>会话</button>
           <button className="chip" onClick={() => setDetailOpen(true)}>详情</button>
         </div>
-        {error ? <div className="error" style={{ padding: 12 }}>{error}</div> : null}
+        {!updateBannerDismissed ? (
+          <DesktopUpdateBanner
+            status={desktopUpdateStatus}
+            onOpenSettings={() => setDesktopSettingsOpen(true)}
+            onDismiss={() => setUpdateBannerDismissed(true)}
+          />
+        ) : null}
+        {error ? <div className="error error-padded">{error}</div> : null}
         {needCredential ? <CredentialSetup onSaved={() => refresh()} /> : null}
         {view.kind === "plaza" ? (
           <BotPlazaPortalView
@@ -325,6 +404,17 @@ export default function App() {
             onBack={() => setView({ kind: "plaza" })}
           />
         ) : null}
+        {view.kind === "desktop-releases" ? (
+          canManageRoles(home?.user) ? (
+            <DesktopReleaseView onBack={() => setView({ kind: "plaza" })} />
+          ) : (
+            <div className="er-page">
+              <div className="er-banner er-banner--error" role="alert">
+                <span>仅超级管理员可访问客户端发版管理。</span>
+              </div>
+            </div>
+          )
+        ) : null}
         {view.kind === "bot" ? (
           <BotChat
             key={`${view.agentId}-${needCredential ? "need-cred" : "ready"}`}
@@ -361,6 +451,7 @@ export default function App() {
         <DesktopSettingsModal
           open={desktopSettingsOpen}
           onClose={() => setDesktopSettingsOpen(false)}
+          initialUpdateStatus={desktopUpdateStatus}
           onOpenPlaza={() => {
             setDesktopSettingsOpen(false);
             setView({ kind: "plaza" });
@@ -2148,3 +2239,4 @@ function Detail({
     </aside>
   );
 }
+

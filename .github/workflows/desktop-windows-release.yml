@@ -1,0 +1,96 @@
+name: Desktop Windows Release (NSIS)
+
+on:
+  push:
+    tags:
+      - "desktop-v*"
+  workflow_dispatch:
+    inputs:
+      default_remote_url:
+        description: "出厂默认企业服务端地址（非涉密，留空则首次打开页内引导填写）"
+        required: false
+        default: ""
+      default_update_feed_url:
+        description: "出厂默认企业内网更新源目录 URL（非涉密，留空则关闭自动更新）"
+        required: false
+        default: ""
+      app_version:
+        description: "可选覆写桌面端版本号（SemVer，例如 0.2.0）"
+        required: false
+        default: ""
+
+permissions:
+  contents: read
+
+jobs:
+  build-windows-nsis:
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: "npm"
+          cache-dependency-path: agentscope-service/bot-client/package-lock.json
+
+      - name: Install, test and build bot-client
+        working-directory: agentscope-service/bot-client
+        run: |
+          npm ci
+          npm test
+          npm run build
+
+      - name: Inject optional non-secret enterprise defaults
+        working-directory: agentscope-service/bot-client/desktop
+        env:
+          DEFAULT_REMOTE_URL: ${{ inputs.default_remote_url }}
+          DEFAULT_UPDATE_FEED_URL: ${{ inputs.default_update_feed_url }}
+          APP_VERSION_OVERRIDE: ${{ inputs.app_version }}
+        run: |
+          node -e '
+            const fs = require("node:fs");
+            const defaultsPath = "enterprise-defaults.json";
+            const current = JSON.parse(fs.readFileSync(defaultsPath, "utf8"));
+            if (process.env.DEFAULT_REMOTE_URL) current.remoteUrl = process.env.DEFAULT_REMOTE_URL.trim();
+            if (process.env.DEFAULT_UPDATE_FEED_URL) current.updateFeedUrl = process.env.DEFAULT_UPDATE_FEED_URL.trim();
+            fs.writeFileSync(defaultsPath, JSON.stringify(current, null, 2) + "\n");
+            if (process.env.APP_VERSION_OVERRIDE) {
+              const pkg = JSON.parse(fs.readFileSync("package.json", "utf8"));
+              pkg.version = process.env.APP_VERSION_OVERRIDE.trim();
+              fs.writeFileSync("package.json", JSON.stringify(pkg, null, 2) + "\n");
+            }
+          '
+
+      - name: Install desktop deps, test and build Windows NSIS installer
+        working-directory: agentscope-service/bot-client/desktop
+        run: |
+          npm install
+          npm test
+          npm run dist:win:nsis
+
+      - name: Generate SHA256SUMS.txt
+        working-directory: agentscope-service/bot-client/desktop/release
+        run: |
+          $files = Get-ChildItem -File | Where-Object { $_.Name -like "*.exe" -or $_.Name -eq "latest.yml" }
+          $lines = foreach ($f in $files) {
+            $hash = (Get-FileHash -Algorithm SHA256 -Path $f.FullName).Hash.ToLower()
+            "$hash  $($f.Name)"
+          }
+          $lines | Set-Content -Encoding UTF8 -Path "SHA256SUMS.txt"
+          Get-Content "SHA256SUMS.txt"
+
+      - name: Upload Windows NSIS release artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: huada-harness-desktop-win-x64
+          path: |
+            agentscope-service/bot-client/desktop/release/*.exe
+            agentscope-service/bot-client/desktop/release/latest.yml
+            agentscope-service/bot-client/desktop/release/SHA256SUMS.txt
+          if-no-files-found: error

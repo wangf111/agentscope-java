@@ -17,6 +17,7 @@ export type View =
   | { kind: "usage" }
   | { kind: "model-config" }
   | { kind: "quota-audit" }
+  | { kind: "desktop-releases" }
   | { kind: "bot"; agentId: string }
   | { kind: "group"; groupId: string }
   | { kind: "thread"; threadId: string };
@@ -112,6 +113,7 @@ export function Sidebar({
   onUsage,
   onModelConfig,
   onQuotaAudit,
+  onDesktopReleases,
   onOpen,
   onRefresh,
   onLogout,
@@ -125,6 +127,7 @@ export function Sidebar({
   onUsage?: () => void;
   onModelConfig?: () => void;
   onQuotaAudit?: () => void;
+  onDesktopReleases?: () => void;
   onOpen: (view: View) => void;
   onRefresh: () => Promise<void>;
   onLogout: () => void;
@@ -854,6 +857,9 @@ export function Sidebar({
             ) : null}
             {allowManageRoles && onAdminRoles ? (
               <button className="sheet-item" onClick={() => { setUserMenu(false); onAdminRoles(); }}>成员与角色管理</button>
+            ) : null}
+            {allowManageRoles && onDesktopReleases ? (
+              <button className="sheet-item" onClick={() => { setUserMenu(false); onDesktopReleases(); }}>客户端发版</button>
             ) : null}
             <button
               className="sheet-item"

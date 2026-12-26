@@ -74,3 +74,7 @@ npm run dist:mac
 - Linux: `sha256sum release/huada-harness-desktop-0.2.0-x64.AppImage`
 - macOS: `shasum -a 256 release/huada-harness-desktop-0.2.0-arm64.dmg`
 - Windows PowerShell: `Get-FileHash release\huada-harness-desktop-0.2.0-x64.exe -Algorithm SHA256`
+
+## Windows 原生发版工作流
+
+Windows NSIS 原生发版 GitHub Actions 工作流位于 `.github/workflows/desktop-windows-release.yml`（支持在 `windows-latest` runner 上手动触发或按 tag 自动构建 `.exe` 安装包与 `latest.yml`）。
