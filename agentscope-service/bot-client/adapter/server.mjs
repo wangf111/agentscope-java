@@ -28,6 +28,7 @@ import {
   getAutomationRun,
   getControlSession,
   interruptRuntimeSession,
+  submitToolConfirmation,
   listAgents,
   listAutomationRuns,
   listAutomations,
@@ -1487,6 +1488,49 @@ async function handle(req, res) {
   if (mcpMatch) {
     const runtimeSessionId = await runtimeSessionIdOf(user, mcpMatch[1]);
     await proxyJava(req, res, user, `/api/sessions/${encodeURIComponent(runtimeSessionId)}/mcp-apps/${mcpMatch[2]}`, url.search);
+    return;
+  }
+
+  const toolConfirmMatch = pathname.match(/^\/bot-plaza\/chats\/([^/]+)\/tool-confirmation$/);
+  if (toolConfirmMatch && method === "POST") {
+    const agentId = decodeURIComponent(toolConfirmMatch[1]);
+    const body = await readJson(req);
+    const toolUseId = String(body.tool_use_id || body.toolUseId || "").trim();
+    if (!toolUseId) return fail(res, 400, "缺少 tool_use_id");
+    if (typeof body.allow !== "boolean") return fail(res, 400, "allow 必须为布尔值");
+    const allow = body.allow;
+    const denyMessage = allow
+      ? ""
+      : String(body.denyMessage || body.deny_message || "").trim() || "用户终止了该工具调用";
+
+    // Strict ownership check: only allow confirming a session owned by the current logged-in user for this agentId
+    const ownedSession = store.getSession(user.id, agentId);
+    if (!ownedSession?.sessionId) {
+      return fail(res, 403, "无权操作该会话或会话不存在");
+    }
+    const requestedSessionId = String(url.searchParams.get("session_id") || body.session_id || "").trim();
+    if (
+      requestedSessionId &&
+      requestedSessionId !== ownedSession.sessionId &&
+      requestedSessionId !== ownedSession.runtimeSessionId
+    ) {
+      return fail(res, 403, "无权提交其他会话的工具确认");
+    }
+
+    let runtimeSessionId = ownedSession.runtimeSessionId;
+    if (!runtimeSessionId) {
+      const session = await getControlSession(user.token, ownedSession.sessionId);
+      runtimeSessionId = session.sessionId || session.runtimeSessionId || ownedSession.sessionId;
+    }
+    let ownerId = `namespace:${TENANT}:${NAMESPACE}`;
+    try {
+      const resolved = await resolveRuntimeSession(runtimeSessionId);
+      if (resolved?.ownerId) ownerId = resolved.ownerId;
+    } catch {
+      // keep default namespace ownerId
+    }
+    await submitToolConfirmation(runtimeSessionId, ownerId, { toolUseId, allow, denyMessage });
+    json(res, 200, { ok: true, tool_use_id: toolUseId, allow, denyMessage });
     return;
   }
 

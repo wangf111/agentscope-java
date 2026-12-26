@@ -32,9 +32,10 @@ type Config struct {
 	// Postgres DSN, e.g. postgres://user:pass@host:5432/aistio?sslmode=require
 	PostgresDSN string
 
-	MaxOpenConns    int
-	MaxIdleConns    int
-	ConnMaxLifetime time.Duration
+	MaxOpenConns     int
+	MaxIdleConns     int
+	ConnMaxLifetime  time.Duration
+	LockMaxOpenConns int
 
 	Retention RetentionConfig
 }
@@ -43,9 +44,10 @@ type Config struct {
 func DefaultConfig() Config {
 	return Config{
 		Driver:          DriverMemory,
-		MaxOpenConns:    20,
-		MaxIdleConns:    5,
-		ConnMaxLifetime: 30 * time.Minute,
+		MaxOpenConns:     40,
+		MaxIdleConns:     10,
+		ConnMaxLifetime:  30 * time.Minute,
+		LockMaxOpenConns: 16,
 		Retention:       DefaultRetention(),
 	}
 }

@@ -612,9 +612,18 @@ public class ControlPlaneClient {
      */
     @JsonIgnoreProperties(ignoreUnknown = true)
     public record AgentConnectorsRuntimeResult(
-            String ownerId, String agentId, String revision, List<McpServerSpec> servers) {
+            String ownerId,
+            String agentId,
+            String revision,
+            List<McpServerSpec> servers,
+            Map<String, String> permissionPolicies) {
+        public AgentConnectorsRuntimeResult(
+                String ownerId, String agentId, String revision, List<McpServerSpec> servers) {
+            this(ownerId, agentId, revision, servers, Map.of());
+        }
+
         public static AgentConnectorsRuntimeResult empty() {
-            return new AgentConnectorsRuntimeResult("", "", "empty", List.of());
+            return new AgentConnectorsRuntimeResult("", "", "empty", List.of(), Map.of());
         }
 
         public List<McpServerSpec> safeServers() {
@@ -623,6 +632,10 @@ public class ControlPlaneClient {
 
         public String safeRevision() {
             return revision == null ? "" : revision;
+        }
+
+        public Map<String, String> safePermissionPolicies() {
+            return permissionPolicies == null ? Map.of() : permissionPolicies;
         }
     }
 
@@ -654,7 +667,32 @@ public class ControlPlaneClient {
             }
             AgentConnectorsRuntimeResult result =
                     objectMapper.readValue(body, AgentConnectorsRuntimeResult.class);
-            return result != null ? result : AgentConnectorsRuntimeResult.empty();
+            if (result == null) {
+                return AgentConnectorsRuntimeResult.empty();
+            }
+            Map<String, String> policies = new LinkedHashMap<>(result.safePermissionPolicies());
+            var root = objectMapper.readTree(body);
+            var serversNode = root != null ? root.get("servers") : null;
+            if (serversNode != null && serversNode.isArray()) {
+                for (var node : serversNode) {
+                    if (node == null || !node.isObject()) continue;
+                    String name = node.path("name").asText("");
+                    if (name.isBlank()) continue;
+                    String pol = node.path("permissionPolicy").asText("");
+                    if (pol.isBlank()) {
+                        pol = node.path("permission_policy").asText("");
+                    }
+                    if (!pol.isBlank()) {
+                        policies.put(name, pol);
+                    }
+                }
+            }
+            return new AgentConnectorsRuntimeResult(
+                    result.ownerId(),
+                    result.agentId(),
+                    result.revision(),
+                    result.safeServers(),
+                    policies.isEmpty() ? Map.of() : Map.copyOf(policies));
         } catch (WebClientResponseException.NotFound ex) {
             return AgentConnectorsRuntimeResult.empty();
         } catch (Exception ex) {

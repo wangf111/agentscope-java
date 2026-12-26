@@ -36,6 +36,7 @@ import (
 var errManagedSessionBusy = errors.New("managed session is busy")
 
 func (s *Server) registerInternal(r gin.IRouter) {
+	r.GET("/api/internal/runtime-pool-stats", s.internalRuntimePoolStats)
 	r.GET("/api/internal/sessions", s.internalListSessions)
 	r.GET("/api/internal/sessions/:id/resolve", s.internalResolveSession)
 	r.POST("/api/internal/sessions/find-or-create", s.internalFindOrCreateSession)

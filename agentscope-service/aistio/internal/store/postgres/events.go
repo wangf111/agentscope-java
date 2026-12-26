@@ -30,6 +30,7 @@ import (
 
 type eventRepo struct {
 	pool *pgxpool.Pool
+	hub  *eventHub
 }
 
 const sessionEventNotifyChannel = "aistio_session_events"
@@ -73,24 +74,16 @@ func (r *eventRepo) Append(ctx context.Context, event *store.SessionEvent) error
 }
 
 func (r *eventRepo) WaitForNew(ctx context.Context, sessionFK uuid.UUID, afterSeq int) error {
-	conn, err := r.pool.Acquire(ctx)
-	if err != nil {
-		return fmt.Errorf("postgres events acquire listener: %w", err)
+	if r.hub == nil {
+		return fmt.Errorf("postgres events wait: event hub not initialized")
 	}
-	defer conn.Release()
-	if _, err := conn.Exec(ctx, "LISTEN "+sessionEventNotifyChannel); err != nil {
-		return fmt.Errorf("postgres events listen: %w", err)
-	}
-	defer func() {
-		cleanupCtx, cancel := context.WithTimeout(context.Background(), time.Second)
-		defer cancel()
-		_, _ = conn.Exec(cleanupCtx, "UNLISTEN "+sessionEventNotifyChannel)
-	}()
+	// Subscribe before checking the database so events appended concurrently
+	// with the cursor check cannot be missed.
+	ch, unsubscribe := r.hub.Subscribe(sessionFK.String())
+	defer unsubscribe()
 
-	// LISTEN is active before this check, closing the race between the last SSE
-	// page read and starting the wait.
 	var available bool
-	if err := conn.QueryRow(ctx,
+	if err := r.pool.QueryRow(ctx,
 		"SELECT EXISTS (SELECT 1 FROM session_events WHERE session_fk=$1 AND seq>$2)",
 		sessionFK, afterSeq).Scan(&available); err != nil {
 		return fmt.Errorf("postgres events check listener cursor: %w", err)
@@ -98,14 +91,13 @@ func (r *eventRepo) WaitForNew(ctx context.Context, sessionFK uuid.UUID, afterSe
 	if available {
 		return nil
 	}
-	for {
-		notification, err := conn.Conn().WaitForNotification(ctx)
-		if err != nil {
-			return err
-		}
-		if notification.Payload == sessionFK.String() {
-			return nil
-		}
+	select {
+	case <-ch:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-r.hub.Done():
+		return context.Canceled
 	}
 }
 

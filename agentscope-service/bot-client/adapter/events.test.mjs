@@ -5,6 +5,7 @@ import {
   eventsToMessages,
   isRunning,
   lastAssistantText,
+  redactToolInput,
 } from "./events.mjs";
 
 const sample = [
@@ -134,4 +135,92 @@ test("hides group and thread turns that reused the private bot session", () => {
     ),
     "隔离自测",
   );
+});
+
+test("redacts sensitive fields in tool confirmation inputs", () => {
+  const redacted = redactToolInput({
+    topic: "travel",
+    api_key: "sk-live-secret",
+    nested: {
+      Authorization: "Bearer super-secret",
+      accessToken: "tok-123",
+      password: "pw",
+      safe: "visible",
+    },
+  });
+  assert.equal(redacted.topic, "travel");
+  assert.equal(redacted.api_key, "********");
+  assert.equal(redacted.nested.Authorization, "********");
+  assert.equal(redacted.nested.accessToken, "********");
+  assert.equal(redacted.nested.password, "********");
+  assert.equal(redacted.nested.safe, "visible");
+});
+
+test("maps session.requires_action and user.tool_confirmation in history and SSE stream", () => {
+  const raw = [
+    { id: 1, seq: 1, eventType: "user.message", content: "查一下差旅制度", occurredAt: "t1" },
+    { id: 2, seq: 2, eventType: "session.status_running" },
+    {
+      id: 3,
+      seq: 3,
+      eventType: "session.requires_action",
+      toolName: "live-demo-policy__get_company_policy",
+      toolInput: { topic: "travel", api_key: "sk-should-hide", token: "tok-hide" },
+      frameworkMeta: JSON.stringify({ kind: "tool_confirmation", toolUseId: "call-101" }),
+    },
+  ];
+
+  // Pending state while waiting for user decision
+  assert.equal(isRunning(raw), true);
+  const pendingMessages = eventsToMessages(raw);
+  const pendingCard = pendingMessages[1].content.find((b) => b.type === "tool_confirmation");
+  assert.equal(pendingCard.toolUseId, "call-101");
+  assert.equal(pendingCard.toolName, "live-demo-policy__get_company_policy");
+  assert.equal(pendingCard.status, "pending");
+  assert.equal(pendingCard.toolInput.topic, "travel");
+  assert.equal(pendingCard.toolInput.api_key, "********");
+  assert.equal(pendingCard.toolInput.token, "********");
+
+  // Approved state
+  const approvedRaw = [
+    ...raw,
+    {
+      id: 4,
+      seq: 4,
+      eventType: "user.tool_confirmation",
+      frameworkMeta: JSON.stringify({ toolUseId: "call-101", allow: true }),
+    },
+    { id: 5, seq: 5, eventType: "agent.message", content: "差旅标准为每天 500 元", occurredAt: "t2" },
+    { id: 6, seq: 6, eventType: "session.status_idle" },
+  ];
+  const approvedMessages = eventsToMessages(approvedRaw);
+  const approvedCard = approvedMessages[1].content.find((b) => b.type === "tool_confirmation");
+  assert.equal(approvedCard.status, "approved");
+
+  // Rejected state
+  const rejectedRaw = [
+    ...raw,
+    {
+      id: 4,
+      seq: 4,
+      eventType: "user.tool_confirmation",
+      payload: { tool_use_id: "call-101", allow: false, denyMessage: "用户终止了该工具调用" },
+    },
+    { id: 5, seq: 5, eventType: "agent.message", content: "好的，已取消该工具调用。", occurredAt: "t2" },
+    { id: 6, seq: 6, eventType: "session.status_idle" },
+  ];
+  const rejectedMessages = eventsToMessages(rejectedRaw);
+  const rejectedCard = rejectedMessages[1].content.find((b) => b.type === "tool_confirmation");
+  assert.equal(rejectedCard.status, "rejected");
+  assert.equal(rejectedCard.denyMessage, "用户终止了该工具调用");
+
+  // Stream translator
+  const translator = createStreamTranslator();
+  const streamEvents = approvedRaw.flatMap((ev) => translator.translate(ev));
+  const reqEv = streamEvents.find((ev) => ev.type === "tool_confirmation_required");
+  assert.equal(reqEv.toolUseId, "call-101");
+  assert.equal(reqEv.toolInput.api_key, "********");
+  const resEv = streamEvents.find((ev) => ev.type === "tool_confirmation_resolved");
+  assert.equal(resEv.toolUseId, "call-101");
+  assert.equal(resEv.allow, true);
 });

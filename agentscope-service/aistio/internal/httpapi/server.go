@@ -78,6 +78,12 @@ type ManagedAttemptAbortSender interface {
 	PostManagedAttemptAbort(ctx context.Context, sessionID, ownerID string, abort product.ManagedAttemptAbort) error
 }
 
+// ManagedSessionAbortSender interrupts an active managed conversation turn
+// (including turns suspended in requires_action) via the managed data plane.
+type ManagedSessionAbortSender interface {
+	AbortManagedSession(ctx context.Context, sessionID, ownerID string) error
+}
+
 // InventoryProvider exposes the latest per-instance inventory reports held
 // by the ASDP connection registry. Implemented by asdp.Server.
 type InventoryProvider interface {
@@ -136,6 +142,7 @@ type ServerOptions struct {
 	CollaborationEvents  *realtime.Hub
 	ManagedConfirmations ManagedToolConfirmationSender
 	ManagedAttemptAborts ManagedAttemptAbortSender
+	ManagedSessionAborts ManagedSessionAbortSender
 	GitHubTransport      worksource.GitHubTransport
 	// ScopeMode controls whether tenant/namespace are selectable by callers or
 	// fixed by this deployment. Empty preserves the multi-scope library default;
@@ -177,6 +184,7 @@ type Server struct {
 	collaborationEvents   *realtime.Hub
 	managedConfirmations  ManagedToolConfirmationSender
 	managedAttemptAborts  ManagedAttemptAbortSender
+	managedSessionAborts  ManagedSessionAbortSender
 	workSources           *worksource.Service
 	scopeMode             string
 	defaultTenant         string
@@ -230,6 +238,7 @@ func NewServer(opts ServerOptions) *Server {
 		collaborationEvents:  opts.CollaborationEvents,
 		managedConfirmations: opts.ManagedConfirmations,
 		managedAttemptAborts: opts.ManagedAttemptAborts,
+		managedSessionAborts: opts.ManagedSessionAborts,
 		scopeMode:            scopeMode,
 		defaultTenant:        configuredTenant,
 		defaultNamespace:     configuredNamespace,
@@ -267,6 +276,9 @@ func NewServer(opts ServerOptions) *Server {
 	}
 	if s.managedAttemptAborts == nil && opts.Product != nil {
 		s.managedAttemptAborts = opts.Product
+	}
+	if s.managedSessionAborts == nil && opts.Product != nil {
+		s.managedSessionAborts = opts.Product
 	}
 	credentialMaster := strings.TrimSpace(opts.EndpointCredentialSecret)
 	if credentialMaster == "" {

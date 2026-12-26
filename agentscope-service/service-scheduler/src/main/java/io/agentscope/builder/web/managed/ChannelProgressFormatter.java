@@ -337,10 +337,62 @@ public final class ChannelProgressFormatter {
         }
         String result = prefix.isEmpty() ? notice.trim() : prefix + notice;
         if (result.length() > limit) {
-            int hardBudget = Math.max(1, limit - 1);
-            return text.substring(0, hardBudget) + "…";
+            return hardTruncateAndCloseFences(text, limit);
         }
         return result;
+    }
+
+    /**
+     * Last-resort hard truncation: keeps the result within {@code limit}, drops a fence marker cut
+     * in half at the boundary, and closes a code fence left open by the cut.
+     */
+    static String hardTruncateAndCloseFences(String text, int limit) {
+        String ellipsis = "…";
+        String closer = "\n```";
+        int hardBudget = Math.max(1, limit - ellipsis.length());
+        String cut = text.substring(0, Math.min(hardBudget, text.length()));
+        cut = dropPartialFenceAtEnd(text, cut);
+        if (countTripleBackticks(cut) % 2 == 1) {
+            int room = limit - ellipsis.length() - closer.length();
+            if (cut.length() > room) {
+                cut = text.substring(0, Math.max(0, room));
+                cut = dropPartialFenceAtEnd(text, cut);
+            }
+            if (countTripleBackticks(cut) % 2 == 1
+                    && cut.length() + closer.length() + ellipsis.length() <= limit) {
+                cut = cut + closer;
+            }
+        }
+        String base = cut.stripTrailing();
+        String out = base + ellipsis;
+        if (countTripleBackticks(out) % 2 == 1
+                && base.length() + closer.length() + ellipsis.length() <= limit) {
+            out = base + closer + ellipsis;
+        }
+        if (out.length() > limit) {
+            out = out.substring(0, limit);
+        }
+        return out;
+    }
+
+    /** Removes 1 or 2 trailing backticks when the cut split a fence marker in half. */
+    private static String dropPartialFenceAtEnd(String text, String cut) {
+        int end = cut.length();
+        int trailing = 0;
+        while (trailing < end && cut.charAt(end - 1 - trailing) == '`') {
+            trailing++;
+        }
+        if (trailing == 0 || trailing % 3 == 0) {
+            return cut;
+        }
+        int following = 0;
+        while (end + following < text.length() && text.charAt(end + following) == '`') {
+            following++;
+        }
+        if ((trailing + following) % 3 == 0 && following > 0) {
+            return cut.substring(0, end - trailing);
+        }
+        return cut;
     }
 
     private static int countTripleBackticks(String s) {

@@ -35,9 +35,9 @@ export function normalizeProgressValue(props: any): DingTalkProgressValue {
 export function progressModeLabel(mode?: string): string {
   switch (String(mode || "card").toLowerCase()) {
     case "off":
-      return "关闭思考展示（仅单条回复）";
+      return "关闭进度反馈";
     default:
-      return "单卡片流式（无模板时静默单条回复）";
+      return "单卡片实时流式（默认）";
   }
 }
 
@@ -69,21 +69,23 @@ export function DingTalkProgressFields({
             })
           }
         >
-          <option value="card">单卡片实时流式（默认，无模板时静默单条回复）</option>
-          <option value="off">关闭思考与进度展示（仅单条回复）</option>
+          <option value="card">单卡片实时流式（默认）</option>
+          <option value="off">关闭进度反馈</option>
         </select>
       </div>
 
       {selectValue !== "off" ? (
         <>
-          <label className="cm-check-label">
+          <label className="cm-check-label ding-progress-check">
             <input
               type="checkbox"
               aria-label={idPrefix + "-在卡片或回复中展示中文思考摘要与工具步骤"}
               checked={value.showThinkingSummary}
               onChange={(e) => onChange({ ...value, showThinkingSummary: e.target.checked })}
             />
-            展示中文思考摘要与工具步骤（自动隐藏英文思维链）
+            <span className="ding-progress-check-text">
+              展示中文思考摘要与工具步骤（自动隐藏英文思维链）
+            </span>
           </label>
           <div className="cm-field">
             <label className="cm-label" htmlFor={`${idPrefix}-max-chars`}>
@@ -112,10 +114,14 @@ export function DingTalkProgressFields({
               id={`${idPrefix}-card-tpl`}
               className="cm-input"
               aria-label={idPrefix + "-AI 卡片模板 ID"}
-              placeholder="企业自建并发布的模板 ID，如 xxx.schema；留空则仅发单条最终回复"
+              placeholder="输入 .schema 模板 ID"
+              aria-describedby={`${idPrefix}-card-tpl-help`}
               value={value.aiCardTemplateId}
               onChange={(e) => onChange({ ...value, aiCardTemplateId: e.target.value })}
             />
+            <p className="cm-help ding-progress-help" id={`${idPrefix}-card-tpl-help`}>
+              未填模板时自动静默单条回复
+            </p>
           </div>
           <div className="cm-field">
             <label className="cm-label" htmlFor={`${idPrefix}-card-key`}>

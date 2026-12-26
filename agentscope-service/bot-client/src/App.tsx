@@ -1,4 +1,5 @@
 import { BotMemoryEvolutionPanel } from "./BotMemoryEvolutionPanel";
+import { ToolConfirmationCard, type ToolConfirmationBlock } from "./components/ToolConfirmationCard";
 import { DingTalkProgressFields, type DingTalkProgressValue, normalizeProgressValue, progressModeLabel } from "./components/DingTalkProgressFields";
 import { ConnectorMarketplaceView } from "./ConnectorMarketplaceView";
 import { BotPlazaPortalView } from "./BotPlazaPortalView";
@@ -8,6 +9,7 @@ import { useEffect, useRef, useState, type FormEvent } from "react";
 import { api, clearToken, getToken, setToken } from "./api";
 import bgiSsoLogo from "./assets/bgi-sso-logo.png";
 import { claimSsoTicket, sharedSsoBoot } from "./ssoBoot";
+import { startSerialPolling } from "./polling";
 import { ForkMcpAppHost, toolBlocks } from "./ForkMcpAppHost";
 import { groupFaces } from "./groupAvatar";
 import { GroupAvatar, Sidebar, type View } from "./Sidebar";
@@ -15,6 +17,14 @@ import { useStickToBottom } from "./stickToBottom";
 
 function initials(name: string): string {
   return (name || "?").slice(0, 1);
+}
+
+function confirmationBlocks(content: unknown): ToolConfirmationBlock[] {
+  if (!Array.isArray(content)) return [];
+  return content.filter(
+    (block): block is ToolConfirmationBlock =>
+      Boolean(block && typeof block === "object" && (block as any).type === "tool_confirmation" && (block as any).toolUseId),
+  );
 }
 
 function textOf(content: unknown): string {
@@ -170,8 +180,7 @@ export default function App() {
 
   useEffect(() => {
     if (!user) return;
-    const timer = setInterval(() => refresh().catch(() => undefined), 5000);
-    return () => clearInterval(timer);
+    return startSerialPolling(() => refresh().catch(() => undefined), 5000);
   }, [user]);
 
   if (!ready) return <div className="login-wrap">加载中…</div>;
@@ -593,6 +602,7 @@ function BotChat({
   const [liveThinking, setLiveThinking] = useState("");
   const [liveText, setLiveText] = useState("");
   const [liveTool, setLiveTool] = useState("");
+  const [liveConfirmations, setLiveConfirmations] = useState<ToolConfirmationBlock[]>([]);
   const [plusOpen, setPlusOpen] = useState(false);
   const [renaming, setRenaming] = useState(false);
   const [renameValue, setRenameValue] = useState("");
@@ -660,11 +670,11 @@ function BotChat({
     setLiveThinking("");
     setLiveText("");
     setLiveTool("");
+    setLiveConfirmations([]);
     setBusy(false);
     api.readInbox("bot", agentId).catch(() => undefined);
     load(true).catch((err) => onError(String(err)));
-    const timer = setInterval(() => load(false).catch(() => undefined), 4000);
-    return () => clearInterval(timer);
+    return startSerialPolling(() => load(false).catch(() => undefined), 4000);
   }, [agentId]);
 
   useEffect(() => {
@@ -692,6 +702,39 @@ function BotChat({
             } else if (type === "TOOL_CALL_START") {
               setBusy(true);
               setLiveTool(`正在调用 ${event.tool_call_name || event.name || "工具"}`);
+            } else if (type === "tool_confirmation_required") {
+              setBusy(true);
+              setLiveTool("");
+              const toolUseId = String(event.toolUseId || event.tool_use_id || "");
+              if (toolUseId) {
+                setLiveConfirmations((prev) => {
+                  const nextItem: ToolConfirmationBlock = {
+                    type: "tool_confirmation",
+                    toolUseId,
+                    toolName: String(event.toolName || "工具"),
+                    toolInput: event.toolInput ?? {},
+                    status: "pending",
+                  };
+                  const idx = prev.findIndex((c) => c.toolUseId === toolUseId);
+                  if (idx >= 0) {
+                    const copy = [...prev];
+                    copy[idx] = { ...copy[idx], ...nextItem, status: copy[idx].status };
+                    return copy;
+                  }
+                  return [...prev, nextItem];
+                });
+              }
+            } else if (type === "tool_confirmation_resolved") {
+              const toolUseId = String(event.toolUseId || event.tool_use_id || "");
+              const nextStatus: "approved" | "rejected" = event.allow ? "approved" : "rejected";
+              const denyMsg = String(event.denyMessage || "");
+              setLiveConfirmations((prev) =>
+                prev.map((c) =>
+                  !toolUseId || c.toolUseId === toolUseId
+                    ? { ...c, status: nextStatus, denyMessage: denyMsg || c.denyMessage }
+                    : c,
+                ),
+              );
             } else if (type === "TOOL_RESULT_END") {
               setLiveTool("");
             } else if (type === "REPLY_END") {
@@ -701,6 +744,7 @@ function BotChat({
               await load(false).catch(() => undefined);
               setLiveThinking("");
               setLiveText("");
+              setLiveConfirmations([]);
               await onRefresh().catch(() => undefined);
             }
           }
@@ -729,6 +773,7 @@ function BotChat({
     setLiveThinking("");
     setLiveText("");
     setLiveTool("");
+    setLiveConfirmations([]);
     try {
       const fileHint = uploads.length
         ? `\n\n请处理工作区文件：\n${uploads.map((item) => item.path).join("\n")}\n交付结果请写到 outbox/。`
@@ -745,6 +790,35 @@ function BotChat({
     } finally {
       setSending(false);
     }
+  }
+
+  async function handleToolDecision(toolUseId: string, allow: boolean, denyMessage?: string) {
+    if (!detail?.session_id) throw new Error("会话尚未就绪");
+    await api.confirmTool(agentId, detail.session_id, {
+      tool_use_id: toolUseId,
+      allow,
+      ...(denyMessage ? { denyMessage } : {}),
+    });
+    const nextStatus: "approved" | "rejected" = allow ? "approved" : "rejected";
+    setLiveConfirmations((prev) =>
+      prev.map((c) =>
+        c.toolUseId === toolUseId
+          ? { ...c, status: nextStatus, denyMessage: allow ? "" : denyMessage || "用户终止了该工具调用" }
+          : c,
+      ),
+    );
+    setMessages((prev) =>
+      prev.map((msg) => ({
+        ...msg,
+        content: Array.isArray(msg.content)
+          ? msg.content.map((block: any) =>
+              block?.type === "tool_confirmation" && block.toolUseId === toolUseId
+                ? { ...block, status: nextStatus, denyMessage: allow ? "" : denyMessage || "用户终止了该工具调用" }
+                : block,
+            )
+          : msg.content,
+      })),
+    );
   }
 
   async function stop() {
@@ -799,6 +873,13 @@ function BotChat({
               ) : (
                 <div className="bot-stack">
                   <BotBubble content={msg.content} />
+                  {confirmationBlocks(msg.content).map((conf) => (
+                    <ToolConfirmationCard
+                      key={`${msg.id || index}-conf-${conf.toolUseId}`}
+                      item={conf}
+                      onDecide={handleToolDecision}
+                    />
+                  ))}
                   {toolBlocks(msg.content).map((tool, toolIndex) => (
                     <ForkMcpAppHost
                       key={`${msg.id || index}-${tool.toolName}-${toolIndex}`}
@@ -844,17 +925,34 @@ function BotChat({
               </button>
             );
           })}
-        {running || liveThinking || liveText ? (
-          <div className="row">
-            <Avatar name={detail?.name || "B"} url={detail?.profile?.avatar_url} />
-            <BotBubble
-              liveThinking={liveThinking}
-              liveText={liveText}
-              liveTool={liveTool}
-              running={running}
-            />
-          </div>
-        ) : null}
+        {running || liveThinking || liveText || liveConfirmations.length ? (() => {
+          const persistedIds = new Set(
+            messages.flatMap((m) => confirmationBlocks(m.content).map((c) => c.toolUseId)),
+          );
+          const visibleLiveConfs = liveConfirmations.filter((c) => !persistedIds.has(c.toolUseId));
+          return (
+            <div className="row">
+              <Avatar name={detail?.name || "B"} url={detail?.profile?.avatar_url} />
+              <div className="bot-stack">
+                {running || liveThinking || liveText ? (
+                  <BotBubble
+                    liveThinking={liveThinking}
+                    liveText={liveText}
+                    liveTool={liveTool}
+                    running={running}
+                  />
+                ) : null}
+                {visibleLiveConfs.map((conf) => (
+                  <ToolConfirmationCard
+                    key={`live-conf-${conf.toolUseId}`}
+                    item={conf}
+                    onDecide={handleToolDecision}
+                  />
+                ))}
+              </div>
+            </div>
+          );
+        })() : null}
         </div>
       </div>
       <div className="composer">
@@ -952,8 +1050,8 @@ function GroupChat({ groupId, home }: { groupId: string; home: any }) {
   useEffect(() => {
     api.readInbox("group", groupId).catch(() => undefined);
     load().catch((err) => setError(String(err)));
-
     let es: EventSource | null = null;
+    let stopFallback: (() => void) | null = null;
     try {
       es = new EventSource(api.groupStreamUrl(groupId));
       es.addEventListener("message", (evt: MessageEvent) => {
@@ -990,11 +1088,12 @@ function GroupChat({ groupId, home }: { groupId: string; home: any }) {
         }
       });
     } catch {
-      // Fallback if EventSource unavailable
+      stopFallback = startSerialPolling(() => load().catch(() => undefined), 3000);
     }
 
     return () => {
       es?.close();
+      stopFallback?.();
     };
   }, [groupId]);
 
@@ -1136,14 +1235,13 @@ function ThreadView({ threadId, home }: { threadId: string; home: any }) {
         return next;
       }).catch(() => undefined);
     load();
-    const timer = setInterval(() => {
-      load().then((next) => {
-        if ((next?.messages || []).length >= 2) clearInterval(timer);
-      });
+    const stopPolling = startSerialPolling(async () => {
+      const next = await load();
+      if ((next?.messages || []).length >= 2) return false;
     }, 2000);
     return () => {
       stopped = true;
-      clearInterval(timer);
+      stopPolling();
     };
   }, [threadId]);
   return (
@@ -1265,12 +1363,12 @@ function Detail({
 
   useEffect(() => {
     if (view.kind !== "bot") return;
-    const timer = setInterval(() => {
-      api.bot(view.agentId).then((data) => {
+    return startSerialPolling(
+      () => api.bot(view.agentId).then((data) => {
         setDetail(data);
-      }).catch(() => undefined);
-    }, 2500);
-    return () => clearInterval(timer);
+      }).catch(() => undefined),
+      2500,
+    );
   }, [view]);
 
   const title = view.kind === "bot" ? detail?.name : view.kind === "group" ? group?.group?.name : "Bot 广场";
