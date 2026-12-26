@@ -18,6 +18,8 @@ export type View =
   | { kind: "model-config" }
   | { kind: "quota-audit" }
   | { kind: "desktop-releases" }
+  | { kind: "template-center" }
+  | { kind: "shared-kb" }
   | { kind: "bot"; agentId: string }
   | { kind: "group"; groupId: string }
   | { kind: "thread"; threadId: string };
@@ -114,6 +116,8 @@ export function Sidebar({
   onModelConfig,
   onQuotaAudit,
   onDesktopReleases,
+  onTemplateCenter,
+  onSharedKb,
   onOpen,
   onRefresh,
   onLogout,
@@ -128,6 +132,8 @@ export function Sidebar({
   onModelConfig?: () => void;
   onQuotaAudit?: () => void;
   onDesktopReleases?: () => void;
+  onTemplateCenter?: () => void;
+  onSharedKb?: () => void;
   onOpen: (view: View) => void;
   onRefresh: () => Promise<void>;
   onLogout: () => void;
@@ -846,6 +852,12 @@ export function Sidebar({
           <div className="user-menu">
             <button className="sheet-item" onClick={() => { setUserMenu(false); onPlaza(); }}>Bot 广场</button>
             <button className="sheet-item" onClick={() => { setUserMenu(false); onConnectors(); }}>连接器市场</button>
+            {onTemplateCenter ? (
+              <button className="sheet-item" onClick={() => { setUserMenu(false); onTemplateCenter(); }}>模板中心</button>
+            ) : null}
+            {onSharedKb ? (
+              <button className="sheet-item" onClick={() => { setUserMenu(false); onSharedKb(); }}>共享资料库</button>
+            ) : null}
             {onUsage ? (
               <button className="sheet-item" onClick={() => { setUserMenu(false); onUsage(); }}>用量统计</button>
             ) : null}
