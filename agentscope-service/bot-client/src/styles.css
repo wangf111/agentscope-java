@@ -955,7 +955,7 @@ img { display: block; }
   color: #0071e3;
   font-weight: 600;
   background: rgba(0, 113, 227, 0.09);
-  border-radius: 5px;
+  border-radius: var(--r-control);
   padding: 0 4px;
 }
 .bubble.me .mention-tag {

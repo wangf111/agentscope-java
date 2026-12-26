@@ -912,7 +912,16 @@ func (s *Server) plazaIncrementGroupHop(c *gin.Context) {
 		return
 	}
 	if roundHops >= maxHops {
-		c.JSON(http.StatusOK, gin.H{"allowed": false, "reason": "max_hops_exceeded", "round_hops": roundHops, "max_hops": maxHops})
+		// Hard fuse reached: persist halted = TRUE so the stopped state survives reloads.
+		if _, err = tx.Exec(ctx, `UPDATE cp.plaza_groups SET halted = TRUE, updated_at = NOW() WHERE id = $1`, groupID); err != nil {
+			c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+			return
+		}
+		if err := tx.Commit(ctx); err != nil {
+			c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+			return
+		}
+		c.JSON(http.StatusOK, gin.H{"allowed": false, "reason": "max_hops_exceeded", "round_hops": roundHops, "max_hops": maxHops, "halted": true})
 		return
 	}
 	roundHops++
@@ -1249,15 +1258,25 @@ func (s *Server) plazaMarkBotMessagesRead(c *gin.Context) {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 		return
 	}
-	c.JSON(http.StatusOK, gin.H{"updated": tag.RowsAffected()})
+	// Silent (priority=false) messages consumed by the target bot: move the matching
+	// handoff out of silent_unread so the sender no longer sees "已静默留存".
+	htag, err := s.db.Pool.Exec(c.Request.Context(),
+		`UPDATE cp.plaza_handoffs SET status = 'read', updated_at = NOW()
+		 WHERE user_id = $1 AND ask_id = ANY($2) AND status = 'silent_unread'`,
+		body.UserID, body.IDs)
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"updated": tag.RowsAffected(), "handoffs_read": htag.RowsAffected()})
 }
 
 func (s *Server) plazaReplyBotMessage(c *gin.Context) {
 	askID := c.Param("askId")
 	var body struct {
-		UserID  string `json:"user_id"`
-		Reply   string `json:"reply"`
-		Status  string `json:"status"`
+		UserID string `json:"user_id"`
+		Reply  string `json:"reply"`
+		Status string `json:"status"`
 	}
 	if err := c.ShouldBindJSON(&body); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
@@ -1429,44 +1448,117 @@ func (s *Server) plazaQueueClaim(c *gin.Context) {
 
 	var item plazaQueueItem
 	var payloadRaw []byte
-	// Claim the earliest due task whose partition_key has no active non-expired running lease.
-	err = tx.QueryRow(ctx,
-		`WITH candidate AS (
-			SELECT q.id
-			FROM cp.plaza_dispatch_queue q
-			WHERE (
-				(q.status = 'pending' AND q.next_run_at <= NOW())
-				OR (q.status = 'running' AND q.lease_until IS NOT NULL AND q.lease_until <= NOW())
-			)
-			AND NOT EXISTS (
-				SELECT 1 FROM cp.plaza_dispatch_queue r
-				WHERE r.partition_key = q.partition_key
-				  AND r.status = 'running'
-				  AND r.lease_until > NOW()
-				  AND r.id <> q.id
-			)
-			ORDER BY q.next_run_at ASC, q.created_at ASC
-			FOR UPDATE OF q SKIP LOCKED
-			LIMIT 1
-		)
-		UPDATE cp.plaza_dispatch_queue q
-		SET status = 'running',
-		    attempts = q.attempts + 1,
-		    lease_until = NOW() + ($1::bigint * INTERVAL '1 millisecond'),
-		    updated_at = NOW()
-		FROM candidate
-		WHERE q.id = candidate.id
-		RETURNING q.id, q.kind, q.partition_key, q.user_id, q.group_id, q.round_id, q.ask_id, q.target_bot_id,
-		          q.payload_json, q.status, q.attempts, q.max_attempts, q.next_run_at, q.lease_until, q.last_error, q.created_at, q.updated_at`,
-		body.LeaseMs).
-		Scan(&item.ID, &item.Kind, &item.PartitionKey, &item.UserID, &item.GroupID, &item.RoundID, &item.AskID, &item.TargetBotID,
-			&payloadRaw, &item.Status, &item.Attempts, &item.MaxAttempts, &item.NextRunAt, &item.LeaseUntil, &item.LastError, &item.CreatedAt, &item.UpdatedAt)
-	if errors.Is(err, pgx.ErrNoRows) {
-		c.JSON(http.StatusOK, gin.H{"item": nil})
-		return
-	}
+
+	// Partition serialization under READ COMMITTED:
+	// FOR UPDATE SKIP LOCKED only locks the candidate row, so two concurrent claimers could
+	// each lock a different pending row of the same partition and neither would see the
+	// other's uncommitted 'running' state. To prevent that, each claimer first takes a
+	// transaction-scoped advisory lock keyed by the partition (try-lock, never waits, so no
+	// cross-partition deadlocks and unrelated partitions are never blocked), and only then
+	// re-checks that the partition has no active running lease before claiming.
+	rows, err := tx.Query(ctx,
+		`SELECT q.id, q.partition_key
+		 FROM cp.plaza_dispatch_queue q
+		 WHERE (
+			(q.status = 'pending' AND q.next_run_at <= NOW())
+			OR (q.status = 'running' AND q.lease_until IS NOT NULL AND q.lease_until <= NOW())
+		 )
+		 AND NOT EXISTS (
+			SELECT 1 FROM cp.plaza_dispatch_queue r
+			WHERE r.partition_key = q.partition_key
+			  AND r.status = 'running'
+			  AND r.lease_until > NOW()
+			  AND r.id <> q.id
+		 )
+		 ORDER BY q.next_run_at ASC, q.created_at ASC
+		 LIMIT 64`)
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		return
+	}
+	type plazaClaimCandidate struct{ id, partition string }
+	var candidates []plazaClaimCandidate
+	for rows.Next() {
+		var cd plazaClaimCandidate
+		if err := rows.Scan(&cd.id, &cd.partition); err != nil {
+			rows.Close()
+			c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+			return
+		}
+		candidates = append(candidates, cd)
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		return
+	}
+
+	claimed := false
+	triedPartitions := map[string]bool{}
+	for _, cd := range candidates {
+		if triedPartitions[cd.partition] {
+			continue
+		}
+		triedPartitions[cd.partition] = true
+
+		// Step 1: try the partition advisory lock (released automatically at tx end).
+		var locked bool
+		if err := tx.QueryRow(ctx,
+			`SELECT pg_try_advisory_xact_lock(hashtextextended('cp.plaza_dispatch_queue:' || $1, 0))`,
+			cd.partition).Scan(&locked); err != nil {
+			c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+			return
+		}
+		if !locked {
+			// Another claimer is currently claiming within this partition; skip it.
+			continue
+		}
+
+		// Step 2: re-check (fresh snapshot per statement) and claim one due row of this partition.
+		err = tx.QueryRow(ctx,
+			`WITH candidate AS (
+				SELECT q.id
+				FROM cp.plaza_dispatch_queue q
+				WHERE q.partition_key = $2
+				AND (
+					(q.status = 'pending' AND q.next_run_at <= NOW())
+					OR (q.status = 'running' AND q.lease_until IS NOT NULL AND q.lease_until <= NOW())
+				)
+				AND NOT EXISTS (
+					SELECT 1 FROM cp.plaza_dispatch_queue r
+					WHERE r.partition_key = q.partition_key
+					  AND r.status = 'running'
+					  AND r.lease_until > NOW()
+					  AND r.id <> q.id
+				)
+				ORDER BY q.next_run_at ASC, q.created_at ASC
+				FOR UPDATE OF q SKIP LOCKED
+				LIMIT 1
+			)
+			UPDATE cp.plaza_dispatch_queue q
+			SET status = 'running',
+			    attempts = q.attempts + 1,
+			    lease_until = NOW() + ($1::bigint * INTERVAL '1 millisecond'),
+			    updated_at = NOW()
+			FROM candidate
+			WHERE q.id = candidate.id
+			RETURNING q.id, q.kind, q.partition_key, q.user_id, q.group_id, q.round_id, q.ask_id, q.target_bot_id,
+			          q.payload_json, q.status, q.attempts, q.max_attempts, q.next_run_at, q.lease_until, q.last_error, q.created_at, q.updated_at`,
+			body.LeaseMs, cd.partition).
+			Scan(&item.ID, &item.Kind, &item.PartitionKey, &item.UserID, &item.GroupID, &item.RoundID, &item.AskID, &item.TargetBotID,
+				&payloadRaw, &item.Status, &item.Attempts, &item.MaxAttempts, &item.NextRunAt, &item.LeaseUntil, &item.LastError, &item.CreatedAt, &item.UpdatedAt)
+		if errors.Is(err, pgx.ErrNoRows) {
+			continue
+		}
+		if err != nil {
+			c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+			return
+		}
+		claimed = true
+		break
+	}
+	if !claimed {
+		c.JSON(http.StatusOK, gin.H{"item": nil})
 		return
 	}
 	item.Payload = json.RawMessage(payloadRaw)
@@ -1766,15 +1858,16 @@ func (s *Server) plazaMigrateJSON(c *gin.Context) {
 	// 6. Handoffs
 	if b, ok := raw["handoffs"]; ok {
 		var handoffs []struct {
-			ID        string `json:"id"`
-			AskID     string `json:"ask_id"`
-			UserID    string `json:"user_id"`
-			FromBotID string `json:"from_bot_id"`
-			ToBotID   string `json:"to_bot_id"`
-			Task      string `json:"task"`
-			Summary   string `json:"summary"`
-			Status    string `json:"status"`
-			Reply     string `json:"reply"`
+			ID           string `json:"id"`
+			AskID        string `json:"ask_id"`
+			UserID       string `json:"user_id"`
+			FromBotID    string `json:"from_bot_id"`
+			ToBotID      string `json:"to_bot_id"`
+			Task         string `json:"task"`
+			Summary      string `json:"summary"`
+			Status       string `json:"status"`
+			Reply        string `json:"reply"`
+			ReplyContent string `json:"reply_content"`
 		}
 		if json.Unmarshal(b, &handoffs) == nil {
 			for _, h := range handoffs {
@@ -1788,9 +1881,15 @@ func (s *Server) plazaMigrateJSON(c *gin.Context) {
 				if sum == "" {
 					sum = h.Task
 				}
+				// Legacy plaza.json stored the reply either as "reply" or as "reply_content"
+				// (the DB column / API field name). Keep whichever is non-empty.
+				reply := h.Reply
+				if reply == "" {
+					reply = h.ReplyContent
+				}
 				st := h.Status
 				if st == "" {
-					if h.Reply != "" {
+					if reply != "" {
 						st = "replied"
 					} else {
 						st = "pending"
@@ -1799,7 +1898,7 @@ func (s *Server) plazaMigrateJSON(c *gin.Context) {
 				_, _ = tx.Exec(ctx,
 					`INSERT INTO cp.plaza_handoffs (id, ask_id, user_id, from_bot_id, to_bot_id, summary, status, reply_content)
 					 VALUES ($1, $2, $3, $4, $5, $6, $7, $8) ON CONFLICT (ask_id) DO NOTHING`,
-					h.ID, h.AskID, h.UserID, h.FromBotID, h.ToBotID, sum, st, h.Reply)
+					h.ID, h.AskID, h.UserID, h.FromBotID, h.ToBotID, sum, st, reply)
 				imported["handoffs"]++
 			}
 		}

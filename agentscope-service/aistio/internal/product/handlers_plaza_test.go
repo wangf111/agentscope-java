@@ -103,6 +103,9 @@ func TestPlazaDispatchQueuePartitionSerializationAndRetryDeadLetter(t *testing.T
 	tok := s.cfg.InternalToken
 	partA := "comm:u1:botA-" + plazaNewID()[:6]
 	partB := "comm:u1:botB-" + plazaNewID()[:6]
+	// Isolate repeated runs (-count=N): earlier iterations leave pending rows behind, and the
+	// global claim would pick those older rows first, starving this iteration's partitions.
+	_, _ = s.db.Pool.Exec(t.Context(), `DELETE FROM cp.plaza_dispatch_queue`)
 
 	// Enqueue 2 items on partA and 1 item on partB
 	for i := 0; i < 2; i++ {
@@ -371,5 +374,134 @@ func TestPlazaMigrateJSONIdempotent(t *testing.T) {
 	gw := plazaReq(t, r, tok, http.MethodGet, "/api/internal/plaza/groups/"+gid, nil)
 	if gw.Code != http.StatusOK {
 		t.Fatalf("migrated group not found in PG: %d %s", gw.Code, gw.Body.String())
+	}
+}
+
+func TestPlazaMigrateJSONKeepsReplyContent(t *testing.T) {
+	s := resourceTestServer(t)
+	r := plazaTestRouter(s)
+	tok := s.cfg.InternalToken
+	_, _ = s.db.Pool.Exec(t.Context(), "DELETE FROM cp.plaza_kv WHERE ns = 'migration' AND key = 'plaza_json'")
+
+	suffix := plazaNewID()[:6]
+	user := "u-migrc-" + suffix
+	askRC := "ask-rc-" + suffix
+	askReply := "ask-rp-" + suffix
+	askBoth := "ask-both-" + suffix
+	payload := map[string]any{
+		"handoffs": []map[string]any{
+			// Legacy record storing the reply under reply_content (DB column / API field name).
+			{"id": "h-rc-" + suffix, "ask_id": askRC, "user_id": user, "from_bot_id": "b1", "to_bot_id": "b2", "task": "legacy rc", "status": "replied", "reply_content": "历史回复内容"},
+			// Legacy record storing the reply under reply.
+			{"id": "h-rp-" + suffix, "ask_id": askReply, "user_id": user, "from_bot_id": "b1", "to_bot_id": "b2", "task": "legacy reply", "reply": "reply字段内容"},
+			// Both present: non-empty reply wins, reply_content is the fallback.
+			{"id": "h-both-" + suffix, "ask_id": askBoth, "user_id": user, "from_bot_id": "b1", "to_bot_id": "b2", "task": "both", "reply": "", "reply_content": "回退内容"},
+		},
+	}
+	w := plazaReq(t, r, tok, http.MethodPost, "/api/internal/plaza/migrate-json", payload)
+	if w.Code != http.StatusOK {
+		t.Fatalf("migrate failed: %d %s", w.Code, w.Body.String())
+	}
+	hw := plazaReq(t, r, tok, http.MethodGet, "/api/internal/plaza/handoffs?userId="+user, nil)
+	var hResp struct {
+		Items []plazaHandoff `json:"items"`
+	}
+	_ = json.Unmarshal(hw.Body.Bytes(), &hResp)
+	got := map[string]plazaHandoff{}
+	for _, h := range hResp.Items {
+		got[h.AskID] = h
+	}
+	want := map[string]string{askRC: "历史回复内容", askReply: "reply字段内容", askBoth: "回退内容"}
+	for ask, text := range want {
+		h, ok := got[ask]
+		if !ok {
+			t.Fatalf("migrated handoff %s missing; got %+v", ask, hResp.Items)
+		}
+		if h.ReplyContent != text {
+			t.Fatalf("handoff %s reply lost: want %q, got reply_content=%q reply=%q", ask, text, h.ReplyContent, h.Reply)
+		}
+	}
+	if got[askRC].Status != "replied" {
+		t.Fatalf("expected replied status preserved, got %q", got[askRC].Status)
+	}
+	if got[askReply].Status != "replied" {
+		t.Fatalf("expected replied inferred from reply, got %q", got[askReply].Status)
+	}
+}
+
+func TestPlazaMaxHopsFusePersistsHalted(t *testing.T) {
+	s := resourceTestServer(t)
+	r := plazaTestRouter(s)
+	tok := s.cfg.InternalToken
+	owner := "uFuse-" + plazaNewID()[:6]
+	cw := plazaReq(t, r, tok, http.MethodPost, "/api/internal/plaza/groups", map[string]any{
+		"owner_id": owner, "owner_name": "Owner", "name": "Fuse-" + plazaNewID()[:6], "coordinator_bot_id": "bot1", "max_hops": 2,
+		"members": []map[string]any{
+			{"member_type": "bot", "member_id": "bot1", "display_name": "Bot1"},
+			{"member_type": "bot", "member_id": "bot2", "display_name": "Bot2"},
+		},
+	})
+	var gResp struct {
+		Group plazaGroup `json:"group"`
+	}
+	_ = json.Unmarshal(cw.Body.Bytes(), &gResp)
+	gid := gResp.Group.ID
+	mw := plazaReq(t, r, tok, http.MethodPost, "/api/internal/plaza/groups/"+gid+"/messages", map[string]any{
+		"start_round": true, "sender_type": "user", "sender_id": owner, "sender_name": "Owner", "content": "@Bot1 go",
+	})
+	var mResp struct {
+		RoundID string `json:"round_id"`
+	}
+	_ = json.Unmarshal(mw.Body.Bytes(), &mResp)
+	for i := 0; i < 2; i++ {
+		plazaReq(t, r, tok, http.MethodPost, "/api/internal/plaza/groups/"+gid+"/increment-hop", map[string]any{"round_id": mResp.RoundID})
+	}
+	hw := plazaReq(t, r, tok, http.MethodPost, "/api/internal/plaza/groups/"+gid+"/increment-hop", map[string]any{"round_id": mResp.RoundID})
+	var hr map[string]any
+	_ = json.Unmarshal(hw.Body.Bytes(), &hr)
+	if hr["reason"] != "max_hops_exceeded" {
+		t.Fatalf("expected max_hops_exceeded, got %v", hr)
+	}
+	var halted bool
+	if err := s.db.Pool.QueryRow(t.Context(), `SELECT halted FROM cp.plaza_groups WHERE id = $1`, gid).Scan(&halted); err != nil {
+		t.Fatal(err)
+	}
+	if !halted {
+		t.Fatalf("expected halted=true persisted after max hops fuse")
+	}
+	gw := plazaReq(t, r, tok, http.MethodGet, "/api/internal/plaza/groups/"+gid, nil)
+	_ = json.Unmarshal(gw.Body.Bytes(), &gResp)
+	if !gResp.Group.Halted {
+		t.Fatalf("expected group detail halted=true after fuse, got %s", gw.Body.String())
+	}
+}
+
+func TestPlazaSilentMessageReadUpdatesHandoff(t *testing.T) {
+	s := resourceTestServer(t)
+	r := plazaTestRouter(s)
+	tok := s.cfg.InternalToken
+	u := "uSilent-" + plazaNewID()[:6]
+	w1 := plazaReq(t, r, tok, http.MethodPost, "/api/internal/plaza/bot-messages", map[string]any{
+		"user_id": u, "from_bot_id": "botA", "to_bot_id": "botB", "priority": false, "content": "FYI silent",
+	})
+	var r1 map[string]any
+	_ = json.Unmarshal(w1.Body.Bytes(), &r1)
+	askID, _ := r1["ask_id"].(string)
+	if r1["status"] != "silent_unread" || askID == "" {
+		t.Fatalf("expected silent_unread, got %v", r1)
+	}
+	mw := plazaReq(t, r, tok, http.MethodPost, "/api/internal/plaza/bot-messages/mark-read", map[string]any{
+		"user_id": u, "ids": []string{askID},
+	})
+	if mw.Code != http.StatusOK {
+		t.Fatalf("mark-read failed: %d %s", mw.Code, mw.Body.String())
+	}
+	hw := plazaReq(t, r, tok, http.MethodGet, "/api/internal/plaza/handoffs?userId="+u, nil)
+	var hResp struct {
+		Items []plazaHandoff `json:"items"`
+	}
+	_ = json.Unmarshal(hw.Body.Bytes(), &hResp)
+	if len(hResp.Items) != 1 || hResp.Items[0].Status != "read" {
+		t.Fatalf("expected handoff status read after silent consumption, got %+v", hResp.Items)
 	}
 }
