@@ -31,6 +31,7 @@ import io.agentscope.builder.web.managed.MemoryStoreFilesystem;
 import io.agentscope.builder.web.managed.SessionAgentBuildSpec;
 import io.agentscope.builder.web.managed.SessionResourceMountService;
 import io.agentscope.builder.web.managed.VaultCredentialResolver;
+import io.agentscope.builder.web.toolbus.AskUserQuestionTool;
 import io.agentscope.builder.web.toolbus.ToolConfirmationMiddleware;
 import io.agentscope.builder.web.toolbus.ToolEventBus;
 import io.agentscope.builder.web.toolbus.ToolNotificationMiddleware;
@@ -499,6 +500,9 @@ public class HarnessAgentBuildService {
                 session.id(),
                 resolved);
         HarnessAgent agent = b.build();
+        if (agent.getToolkit() != null) {
+            agent.getToolkit().registerTool(new AskUserQuestionTool());
+        }
         log.info(
                 "Built data-plane agent from control-plane snapshot: sessionOwner={}, agentId={},"
                         + " instanceId={}, version={}",

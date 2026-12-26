@@ -1,0 +1,512 @@
+/* Generic WorkBuddy-style floating bottom question popover */
+.wb-confirm-dock {
+  width: 100%;
+  max-width: 100%;
+  padding: 0 28px 12px;
+  box-sizing: border-box;
+  display: flex;
+  justify-content: center;
+  flex-shrink: 0;
+  min-width: 0;
+}
+
+.wb-confirm-card {
+  width: 100%;
+  max-width: 760px;
+  min-width: 0;
+  background: #ffffff;
+  border: 1px solid rgba(15, 23, 42, 0.08);
+  border-radius: 18px;
+  box-shadow: 0 12px 36px rgba(15, 23, 42, 0.1), 0 2px 8px rgba(15, 23, 42, 0.04);
+  padding: 16px 18px 14px;
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.wb-confirm-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  min-width: 0;
+}
+
+.wb-confirm-heading {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+  flex: 1;
+}
+
+.wb-confirm-title {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 600;
+  line-height: 1.45;
+  color: #111827;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+
+.wb-confirm-subtitle {
+  margin: 0;
+  font-size: 12.5px;
+  line-height: 1.45;
+  color: #6b7280;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+
+.wb-confirm-controls {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.wb-confirm-pager {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 2px 4px;
+  border-radius: 999px;
+  background: #f9fafb;
+  border: 1px solid rgba(15, 23, 42, 0.06);
+}
+
+.wb-confirm-pager-btn {
+  appearance: none;
+  border: 0;
+  background: transparent;
+  color: #4b5563;
+  width: 22px;
+  height: 22px;
+  border-radius: 999px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  padding: 0;
+  transition: background 120ms ease-out, color 120ms ease-out;
+}
+
+.wb-confirm-pager-btn:hover:not(:disabled) {
+  background: #e5e7eb;
+  color: #111827;
+}
+
+.wb-confirm-pager-btn:disabled {
+  color: #c4c9d1;
+  cursor: default;
+}
+
+.wb-confirm-page-num {
+  font-size: 12px;
+  font-weight: 500;
+  color: #4b5563;
+  padding: 0 4px;
+  user-select: none;
+}
+
+.wb-confirm-close {
+  appearance: none;
+  border: 0;
+  background: transparent;
+  color: #6b7280;
+  width: 26px;
+  height: 26px;
+  border-radius: 999px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 18px;
+  line-height: 1;
+  cursor: pointer;
+  padding: 0;
+  transition: background 120ms ease-out, color 120ms ease-out;
+}
+
+.wb-confirm-close:hover {
+  background: #f3f4f6;
+  color: #111827;
+}
+
+.wb-confirm-details-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+
+.wb-confirm-details-toggle {
+  appearance: none;
+  border: 0;
+  background: transparent;
+  padding: 2px 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  font-size: 12px;
+  color: #6b7280;
+  cursor: pointer;
+  text-align: left;
+  align-self: flex-start;
+  max-width: 100%;
+}
+
+.wb-confirm-details-toggle:hover {
+  color: #111827;
+}
+
+.wb-confirm-tool-code {
+  font-family: var(--font-mono, ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace);
+  font-size: 11.5px;
+  color: #4b5563;
+  background: #f3f4f6;
+  padding: 2px 8px;
+  border-radius: 999px;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+
+.wb-confirm-details-body {
+  border: 1px solid rgba(15, 23, 42, 0.08);
+  border-radius: 10px;
+  background: #f9fafb;
+  padding: 8px 10px;
+  min-width: 0;
+}
+
+.wb-confirm-params-pre {
+  margin: 0;
+  padding: 0;
+  font-family: var(--font-mono, ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace);
+  font-size: 12px;
+  line-height: 1.5;
+  color: #1f2937;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+  max-height: 160px;
+  overflow-y: auto;
+}
+
+.wb-confirm-params-empty {
+  font-size: 12px;
+  color: #6b7280;
+}
+
+.wb-confirm-error {
+  font-size: 12px;
+  color: var(--danger, #b42318);
+  background: var(--danger-soft, rgba(180, 35, 24, 0.08));
+  padding: 6px 10px;
+  border-radius: 8px;
+}
+
+.wb-confirm-options {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+.wb-confirm-option {
+  appearance: none;
+  border: 0;
+  background: transparent;
+  width: 100%;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 9px 10px;
+  border-radius: 10px;
+  cursor: pointer;
+  text-align: left;
+  color: #111827;
+  transition: background 120ms ease-out, opacity 120ms ease-out;
+}
+
+.wb-confirm-option:hover:not(:disabled),
+.wb-confirm-option:focus-visible:not(:disabled),
+.wb-confirm-option.is-primary {
+  background: #f3f4f6;
+}
+
+.wb-confirm-option.is-primary:hover:not(:disabled) {
+  background: #eceef2;
+}
+
+.wb-confirm-option:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+
+.wb-confirm-num {
+  width: 22px;
+  height: 22px;
+  border-radius: 6px;
+  background: #ffffff;
+  border: 1px solid rgba(15, 23, 42, 0.1);
+  color: #4b5563;
+  font-size: 12px;
+  font-weight: 600;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.wb-confirm-option:not(.is-primary) .wb-confirm-num {
+  background: #f3f4f6;
+  border-color: transparent;
+}
+
+.wb-confirm-option:hover:not(:disabled) .wb-confirm-num {
+  background: #ffffff;
+  border-color: rgba(15, 23, 42, 0.12);
+  color: #111827;
+}
+
+.wb-confirm-option-body {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  flex: 1;
+  min-width: 0;
+}
+
+.wb-confirm-option-label {
+  font-size: 14px;
+  font-weight: 500;
+  color: #111827;
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+}
+
+.wb-confirm-option-desc {
+  font-size: 12px;
+  color: #6b7280;
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+}
+
+.wb-confirm-arrow {
+  font-size: 14px;
+  color: #6b7280;
+  flex-shrink: 0;
+  opacity: 0.45;
+  transition: opacity 120ms ease-out, transform 120ms ease-out, color 120ms ease-out;
+}
+
+.wb-confirm-option.is-primary .wb-confirm-arrow,
+.wb-confirm-option:hover:not(:disabled) .wb-confirm-arrow,
+.wb-confirm-option:focus-visible:not(:disabled) .wb-confirm-arrow {
+  opacity: 1;
+  color: #111827;
+  transform: translateX(2px);
+}
+
+.wb-confirm-other {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 6px 6px 10px;
+  border-top: 1px solid rgba(15, 23, 42, 0.06);
+  margin-top: 2px;
+  min-width: 0;
+}
+
+.wb-confirm-other-icon {
+  color: #9ca3af;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.wb-confirm-other-input {
+  flex: 1;
+  min-width: 0;
+  border: 0;
+  background: transparent;
+  font-size: 13.5px;
+  color: #111827;
+  padding: 5px 4px;
+  outline: none;
+}
+
+.wb-confirm-other-input::placeholder {
+  color: #9ca3af;
+}
+
+.wb-confirm-other-input:focus-visible {
+  outline: none;
+}
+
+.wb-confirm-other:focus-within {
+  border-radius: 10px;
+  background: #f9fafb;
+}
+
+.wb-confirm-send {
+  appearance: none;
+  border: 0;
+  width: 30px;
+  height: 30px;
+  border-radius: 999px;
+  background: #111827;
+  color: #ffffff;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  cursor: pointer;
+  padding: 0;
+  transition: background 120ms ease-out, opacity 120ms ease-out;
+}
+
+.wb-confirm-send:hover:not(:disabled) {
+  background: #1f2937;
+}
+
+.wb-confirm-send:disabled {
+  background: #e5e7eb;
+  color: #9ca3af;
+  cursor: not-allowed;
+}
+
+/* Collapsed floating pill */
+.wb-confirm-collapsed {
+  appearance: none;
+  width: 100%;
+  max-width: 760px;
+  min-width: 0;
+  background: #ffffff;
+  border: 1px solid rgba(15, 23, 42, 0.1);
+  border-radius: 999px;
+  box-shadow: 0 6px 20px rgba(15, 23, 42, 0.08);
+  padding: 9px 16px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  cursor: pointer;
+  color: #111827;
+  font-size: 13px;
+  transition: background 120ms ease-out, box-shadow 120ms ease-out;
+}
+
+.wb-confirm-collapsed:hover {
+  background: #f9fafb;
+  box-shadow: 0 8px 24px rgba(15, 23, 42, 0.11);
+}
+
+.wb-confirm-collapsed-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 999px;
+  background: #d97706;
+  flex-shrink: 0;
+}
+
+.wb-confirm-collapsed-text {
+  flex: 1;
+  text-align: left;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.wb-confirm-collapsed-action {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: #111827;
+  flex-shrink: 0;
+}
+
+/* Compact hint inside message stream when dock manages pending confirmation */
+.tc-dock-hint {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+  font-size: 12.5px;
+  color: var(--text-2, #6e6e73);
+}
+
+.tc-dock-focus-btn {
+  appearance: none;
+  border: 1px solid rgba(15, 23, 42, 0.14);
+  background: #ffffff;
+  color: #111827;
+  border-radius: 999px;
+  padding: 4px 12px;
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.tc-dock-focus-btn:hover {
+  background: #f3f4f6;
+}
+
+@media (max-width: 960px) {
+  .wb-confirm-dock {
+    padding: 0 12px 10px;
+  }
+  .wb-confirm-card {
+    padding: 14px 14px 12px;
+    border-radius: 16px;
+  }
+}
+
+/* Dynamic ask_user_question history card styles */
+.tc-card.is-dynamic-question {
+  gap: 8px;
+}
+
+.tc-card.tc-status-answered {
+  border-color: rgba(31, 138, 59, 0.24);
+}
+
+.tc-status-answered .tc-dot {
+  background: var(--success, #1f8a3b);
+}
+
+.tc-dynamic-desc {
+  margin: 0;
+  font-size: 12.5px;
+  line-height: 1.5;
+  color: var(--text-2, #6e6e73);
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+
+.tc-badge-answered {
+  color: var(--success, #1f8a3b);
+  background: var(--success-soft, rgba(31, 138, 59, 0.1));
+}
+
+.tc-badge-note {
+  color: #1d4ed8;
+  background: rgba(29, 78, 216, 0.08);
+}
+
+.tc-answer-text {
+  font-size: 12.5px;
+  font-weight: 500;
+  color: var(--text-1, #1d1d1f);
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}

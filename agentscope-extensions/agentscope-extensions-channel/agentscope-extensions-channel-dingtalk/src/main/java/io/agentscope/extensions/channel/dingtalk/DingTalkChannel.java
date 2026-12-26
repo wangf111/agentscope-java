@@ -212,8 +212,8 @@ public final class DingTalkChannel implements Channel {
                 "DingTalk channel '{}' started in {} mode: appKey={}, robotCode={}",
                 channelId,
                 properties.mode(),
-                properties.appKey(),
-                properties.robotCode());
+                maskSecret(properties.appKey()),
+                maskSecret(properties.robotCode()));
     }
 
     @Override
@@ -342,5 +342,19 @@ public final class DingTalkChannel implements Channel {
                                         "DingTalk channel '{}' reply send failed: {}",
                                         channelId,
                                         err.getMessage()));
+    }
+
+    static String maskSecret(String value) {
+        if (value == null) {
+            return "";
+        }
+        String trimmed = value.trim();
+        if (trimmed.isEmpty()) {
+            return "";
+        }
+        if (trimmed.length() <= 8) {
+            return "****";
+        }
+        return trimmed.substring(0, 4) + "****" + trimmed.substring(trimmed.length() - 4);
     }
 }

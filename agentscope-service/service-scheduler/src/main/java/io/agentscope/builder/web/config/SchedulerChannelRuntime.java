@@ -33,6 +33,7 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -189,11 +190,13 @@ public class SchedulerChannelRuntime implements SmartLifecycle {
         catalog.replaceAll(desired);
 
         Set<String> desiredIds = new HashSet<>(desired.keySet());
+        Set<String> stoppedIds = new LinkedHashSet<>();
         for (String liveId : new ArrayList<>(channelManager.channelIds())) {
             if (!desiredIds.contains(liveId)) {
                 channelManager.unregister(liveId);
                 lastConfigFingerprints.remove(liveId);
                 lastErrors.remove(liveId);
+                stoppedIds.add(liveId);
                 log.info("Channel '{}' removed (no longer in control-plane config)", liveId);
             }
         }
@@ -234,12 +237,13 @@ public class SchedulerChannelRuntime implements SmartLifecycle {
                 log.warn("Failed to start channel '{}': {}", channelId, ex.getMessage());
             }
         }
-        reportRuntimeStatus();
+        reportRuntimeStatus(stoppedIds);
     }
 
-    private void reportRuntimeStatus() {
+    private void reportRuntimeStatus(Set<String> stoppedIds) {
         List<Map<String, Object>> items = new ArrayList<>();
-        for (String id : catalog.snapshot().keySet()) {
+        Set<String> activeIds = catalog.snapshot().keySet();
+        for (String id : activeIds) {
             Map<String, Object> item = new LinkedHashMap<>();
             item.put("channelId", id);
             boolean started =
@@ -251,7 +255,15 @@ public class SchedulerChannelRuntime implements SmartLifecycle {
             }
             items.add(item);
         }
-        // Also clear status for channels that disappeared.
+        for (String removedId : stoppedIds) {
+            if (activeIds.contains(removedId)) {
+                continue;
+            }
+            Map<String, Object> item = new LinkedHashMap<>();
+            item.put("channelId", removedId);
+            item.put("started", false);
+            items.add(item);
+        }
         Map<String, Object> body = Map.of("channels", items);
         try {
             controlPlane

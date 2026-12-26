@@ -9,8 +9,10 @@ import {
   APP_DISPLAY_NAME,
   createConfigStore,
   DEFAULT_CONFIG,
+  INVALID_UPDATE_FEED_URL_ERROR,
   isAllowedHttpOrHttpsUrl,
   sanitizeWindowBounds,
+  validateUpdateFeedUrl,
 } from "../config-store.mjs";
 import { startEmbeddedServer } from "../embedded-server.mjs";
 import {
@@ -278,4 +280,53 @@ test("updater E2E over local HTTP: unconfigured, available + SHA256 pass, downgr
     await new Promise((resolve) => server.close(resolve));
     fs.rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test("config-store: validateUpdateFeedUrl allows empty, http, https and rejects invalid URLs", () => {
+  assert.deepEqual(validateUpdateFeedUrl(""), { ok: true, normalized: "" });
+  assert.deepEqual(validateUpdateFeedUrl("   "), { ok: true, normalized: "" });
+  assert.deepEqual(validateUpdateFeedUrl("http://10.0.0.12:8080/latest.json"), {
+    ok: true,
+    normalized: "http://10.0.0.12:8080/latest.json",
+  });
+  assert.deepEqual(validateUpdateFeedUrl("https://intranet.local/releases/latest.json"), {
+    ok: true,
+    normalized: "https://intranet.local/releases/latest.json",
+  });
+
+  for (const bad of [
+    "ftp://intranet.local/latest.json",
+    "javascript:alert(1)",
+    "not-a-url",
+    "http://",
+    "https://",
+  ]) {
+    const res = validateUpdateFeedUrl(bad);
+    assert.equal(res.ok, false, `expected invalid for ${bad}`);
+    assert.equal(res.error, INVALID_UPDATE_FEED_URL_ERROR);
+  }
+});
+
+test("config-store: save rejects invalid updateFeedUrl without overwriting persisted config", () => {
+  const dir = mkTmpDir("harness-cfg-validate-");
+  const cfgPath = path.join(dir, "config.json");
+  const store = createConfigStore(cfgPath);
+
+  const okSaved = store.save({ updateFeedUrl: "https://intranet.local/latest.json" });
+  assert.equal(okSaved.updateFeedUrl, "https://intranet.local/latest.json");
+
+  for (const bad of ["ftp://intranet.local/latest.json", "javascript:alert(1)", "not-a-url", "http://"]) {
+    assert.throws(
+      () => store.save({ updateFeedUrl: bad }),
+      (err) => err instanceof Error && err.message === INVALID_UPDATE_FEED_URL_ERROR,
+    );
+  }
+
+  // Persisted value on disk must remain unchanged
+  assert.equal(store.load().updateFeedUrl, "https://intranet.local/latest.json");
+
+  // Clearing to empty string is allowed
+  const cleared = store.save({ updateFeedUrl: "   " });
+  assert.equal(cleared.updateFeedUrl, "");
+  assert.equal(store.load().updateFeedUrl, "");
 });
