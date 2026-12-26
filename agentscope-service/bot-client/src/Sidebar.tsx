@@ -18,6 +18,7 @@ export type View =
   | { kind: "model-config" }
   | { kind: "quota-audit" }
   | { kind: "desktop-releases" }
+  | { kind: "channel-center"; initialTab?: "channels" | "targets" }
   | { kind: "template-center" }
   | { kind: "shared-kb" }
   | { kind: "bot"; agentId: string }
@@ -116,6 +117,7 @@ export function Sidebar({
   onModelConfig,
   onQuotaAudit,
   onDesktopReleases,
+  onChannelCenter,
   onTemplateCenter,
   onSharedKb,
   onOpen,
@@ -132,6 +134,7 @@ export function Sidebar({
   onModelConfig?: () => void;
   onQuotaAudit?: () => void;
   onDesktopReleases?: () => void;
+  onChannelCenter?: () => void;
   onTemplateCenter?: () => void;
   onSharedKb?: () => void;
   onOpen: (view: View) => void;
@@ -852,6 +855,9 @@ export function Sidebar({
           <div className="user-menu">
             <button className="sheet-item" onClick={() => { setUserMenu(false); onPlaza(); }}>Bot 广场</button>
             <button className="sheet-item" onClick={() => { setUserMenu(false); onConnectors(); }}>连接器市场</button>
+            {onChannelCenter ? (
+              <button className="sheet-item" onClick={() => { setUserMenu(false); onChannelCenter(); }}>通道中心</button>
+            ) : null}
             {onTemplateCenter ? (
               <button className="sheet-item" onClick={() => { setUserMenu(false); onTemplateCenter(); }}>模板中心</button>
             ) : null}

@@ -290,6 +290,8 @@ func (s *Server) receiveChannelInbound(c *gin.Context) {
 		c.JSON(200, gin.H{"reply": "账号绑定成功。"})
 		return
 	}
+	chProps := propsAsMap(parseJSONRaw(deref(ch.PropertiesJSON)))
+	isGroup := in.PeerKind == "GROUP"
 	var user string
 	err = s.db.Pool.QueryRow(ctx, `SELECT user_id FROM channel_identities WHERE channel_id=$1 AND account_id=$2 AND sender_id=$3`, ch.ChannelID, in.AccountID, in.SenderID).Scan(&user)
 	if err != nil {
@@ -297,14 +299,61 @@ func (s *Server) receiveChannelInbound(c *gin.Context) {
 			writeErr(c, 503, "identity authority temporarily unavailable")
 			return
 		}
-		chProps := propsAsMap(parseJSONRaw(deref(ch.PropertiesJSON)))
-		if !boolProp(chProps, "allowUnboundDm", "allow_unbound_dm") || !s.isPublicNamespaceOwner(ctx, ch.OwnerID) {
-			c.JSON(200, gin.H{"reply": "请先在控制台 Channel 页面生成绑定码，并私聊机器人完成账号绑定。"})
-			return
-		}
 		cfg, cfgErr := s.loadChannelWorkSettings(ctx, ch.ChannelID)
 		if cfgErr != nil {
 			writeErr(c, 503, "channel settings unavailable")
+			return
+		}
+		if isGroup {
+			if cfg.Enabled {
+				c.JSON(200, gin.H{"reply": "请先为此 Channel 启用工作接待并选择 Agent 或 Team。"})
+				return
+			}
+			if !boolProp(chProps, "allowGroupChat", "allow_group_chat") {
+				c.JSON(200, gin.H{"reply": "当前机器人未开启群聊接待，请在控制台启用「允许群聊 @Bot」。"})
+				return
+			}
+			if allowedGroups := stringSliceProp(chProps, "allowedGroupIds", "allowed_group_ids"); len(allowedGroups) > 0 && !slices.Contains(allowedGroups, strings.TrimSpace(in.PeerID)) {
+				c.JSON(200, gin.H{"reply": "当前群未在机器人允许的群聊白名单内。"})
+				return
+			}
+			if !boolProp(chProps, "allowUnboundGroup", "allow_unbound_group") || !s.isPublicNamespaceOwner(ctx, ch.OwnerID) {
+				c.JSON(200, gin.H{"reply": "请先在控制台 Channel 页面生成绑定码，并私聊机器人完成账号绑定后再在群聊中 @机器人。"})
+				return
+			}
+			agentID := strings.TrimSpace(channelGroupTarget(ch, chProps, in))
+			if agentID == "" {
+				writeErr(c, 409, "chat target unavailable")
+				return
+			}
+			agent, loadErr := s.loadAgent(ctx, ch.OwnerID, agentID)
+			if loadErr != nil || agent.OwnerID != ch.OwnerID || !strings.HasPrefix(agent.OwnerID, "namespace:") {
+				var existsElsewhere bool
+				_ = s.db.Pool.QueryRow(ctx, "SELECT EXISTS(SELECT 1 FROM agents WHERE agent_id=$1 AND archived_at IS NULL)", agentID).Scan(&existsElsewhere)
+				if existsElsewhere {
+					writeErr(c, 403, "chat target forbidden")
+					return
+				}
+				writeErr(c, 409, "chat target unavailable")
+				return
+			}
+			qUserID := s.ResolveDingTalkUserForQuota(ctx, ch.ChannelID, in.SenderID)
+			if qRes, qErr := s.EvaluateTokenQuota(ctx, qUserID, agent.AgentID, "dingtalk"); qErr == nil && qRes.Blocked {
+				c.JSON(200, gin.H{"reply": qRes.Message})
+				return
+			}
+			speaker := s.lookupChannelSpeaker(ctx, "", in)
+			c.JSON(200, gin.H{
+				"chat":        true,
+				"ownerId":     agent.OwnerID,
+				"agentId":     agent.AgentID,
+				"externalKey": channelGroupExternalKey(ch, in),
+				"speaker":     speaker,
+			})
+			return
+		}
+		if !boolProp(chProps, "allowUnboundDm", "allow_unbound_dm") || !s.isPublicNamespaceOwner(ctx, ch.OwnerID) {
+			c.JSON(200, gin.H{"reply": "请先在控制台 Channel 页面生成绑定码，并私聊机器人完成账号绑定。"})
 			return
 		}
 		if cfg.Enabled || in.PeerKind != "DIRECT" {
@@ -357,17 +406,29 @@ func (s *Server) receiveChannelInbound(c *gin.Context) {
 		return
 	}
 	if !cfg.Enabled {
-		// Compatibility chat requires verified DM. Personal channels require the owner;
-		// shared/global namespace channels (e.g. Bot Plaza namespace:default:default)
-		// allow members already authorized by channelActor above, with per-user session
-		// isolation via externalKey.
 		personalAllowed := n.Kind == "personal" && user == ch.OwnerID
 		sharedAllowed := n.Kind == "global" || n.Kind == "shared"
-		if in.PeerKind != "DIRECT" || (!personalAllowed && !sharedAllowed) {
+		if isGroup {
+			if !boolProp(chProps, "allowGroupChat", "allow_group_chat") {
+				c.JSON(200, gin.H{"reply": "当前机器人未开启群聊接待，请在控制台启用「允许群聊 @Bot」。"})
+				return
+			}
+			if allowedGroups := stringSliceProp(chProps, "allowedGroupIds", "allowed_group_ids"); len(allowedGroups) > 0 && !slices.Contains(allowedGroups, strings.TrimSpace(in.PeerID)) {
+				c.JSON(200, gin.H{"reply": "当前群未在机器人允许的群聊白名单内。"})
+				return
+			}
+			if !personalAllowed && !sharedAllowed {
+				c.JSON(200, gin.H{"reply": "当前账号没有此 Channel 所属空间的工作权限。"})
+				return
+			}
+		} else if in.PeerKind != "DIRECT" || (!personalAllowed && !sharedAllowed) {
 			c.JSON(200, gin.H{"reply": "请先为此 Channel 启用工作接待并选择 Agent 或 Team。"})
 			return
 		}
 		agentID := channelLegacyTarget(ch, in)
+		if isGroup {
+			agentID = channelGroupTarget(ch, chProps, in)
+		}
 		agent, e := s.resolveAccessibleAgent(ctx, ch.OwnerID, user, agentID)
 		if errors.Is(e, errAgentAccessDenied) {
 			writeErr(c, 403, "chat target forbidden")
@@ -382,11 +443,15 @@ func (s *Server) receiveChannelInbound(c *gin.Context) {
 			return
 		}
 		speaker := s.lookupChannelSpeaker(ctx, user, in)
+		extKey := channelLegacyExternalKey(ch, in, user)
+		if isGroup {
+			extKey = channelGroupExternalKey(ch, in)
+		}
 		c.JSON(200, gin.H{
 			"chat":        true,
 			"ownerId":     agent.OwnerID,
 			"agentId":     agent.AgentID,
-			"externalKey": channelLegacyExternalKey(ch, in, user),
+			"externalKey": extKey,
 			"speaker":     speaker,
 		})
 		return
@@ -635,6 +700,21 @@ func channelLegacyExternalKey(ch channelRow, in ChannelInbound, user string) str
 	}
 	// Even MAIN belongs to the verified personal owner, never arbitrary speakers.
 	return "verified-channel:" + ch.ChannelID + ":" + user + ":" + slot
+}
+
+func channelGroupTarget(ch channelRow, chProps map[string]any, in ChannelInbound) string {
+	if in.PeerKind == "GROUP" {
+		if bindings := groupBindingsProp(chProps); len(bindings) > 0 {
+			if mapped := strings.TrimSpace(bindings[strings.TrimSpace(in.PeerID)]); mapped != "" {
+				return mapped
+			}
+		}
+	}
+	return channelLegacyTarget(ch, in)
+}
+
+func channelGroupExternalKey(ch channelRow, in ChannelInbound) string {
+	return "channel:" + ch.ChannelID + ":group:" + strings.TrimSpace(in.PeerID)
 }
 
 func channelUnboundExternalKey(ch channelRow, in ChannelInbound) string {

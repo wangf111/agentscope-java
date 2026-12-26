@@ -289,6 +289,56 @@ export const api = {
       body: JSON.stringify(body),
     }),
   scheduleRuns: (id: string) => request<any>(`/schedule/${id}/runs`),
+  scheduleDeliveryTargets: (id: string) =>
+    request<any>(`/schedule/${encodeURIComponent(id)}/delivery-targets`),
+  putScheduleDeliveryTargets: (id: string, targetIds: string[]) =>
+    request<any>(`/schedule/${encodeURIComponent(id)}/delivery-targets`, {
+      method: "PUT",
+      body: JSON.stringify({ targetIds }),
+    }),
+  scheduleDeliveryLogs: (id: string) =>
+    request<any>(`/schedule/${encodeURIComponent(id)}/delivery-logs`),
+  deliverScheduleBriefing: (id: string, body: Record<string, unknown> = {}) =>
+    request<any>(`/schedule/${encodeURIComponent(id)}/deliver-briefing`, {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
+  plazaChannels: () => request<any>("/bot-plaza/channels"),
+  createPlazaChannel: (body: Record<string, unknown>) =>
+    request<any>("/bot-plaza/channels", {
+      method: "POST",
+      body: JSON.stringify({ type: "dingtalk", ...body }),
+    }),
+  patchPlazaChannel: (channelId: string, body: Record<string, unknown>) =>
+    request<any>(`/bot-plaza/channels/${encodeURIComponent(channelId)}`, {
+      method: "PATCH",
+      body: JSON.stringify(body),
+    }),
+  deletePlazaChannel: (channelId: string) =>
+    request<any>(`/bot-plaza/channels/${encodeURIComponent(channelId)}`, {
+      method: "DELETE",
+    }),
+  dingtalkGroupTargets: (scope = "") =>
+    request<any>(`/api/dingtalk-group-targets${scope ? `?scope=${encodeURIComponent(scope)}` : ""}`),
+  createDingtalkGroupTarget: (body: Record<string, unknown>) =>
+    request<any>("/api/dingtalk-group-targets", {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
+  updateDingtalkGroupTarget: (id: string, body: Record<string, unknown>) =>
+    request<any>(`/api/dingtalk-group-targets/${encodeURIComponent(id)}`, {
+      method: "PUT",
+      body: JSON.stringify(body),
+    }),
+  deleteDingtalkGroupTarget: (id: string) =>
+    request<any>(`/api/dingtalk-group-targets/${encodeURIComponent(id)}`, {
+      method: "DELETE",
+    }),
+  testDingtalkGroupTarget: (id: string, message = "") =>
+    request<any>(`/api/dingtalk-group-targets/${encodeURIComponent(id)}/test`, {
+      method: "POST",
+      body: JSON.stringify(message ? { message } : {}),
+    }),
   scheduleRun: (id: string, runId: string) =>
     request<any>(`/schedule/${id}/runs/${runId}`),
   connectorTemplates: (includeUnpublished = false) =>

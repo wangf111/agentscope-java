@@ -222,6 +222,54 @@ function extractAllowUnboundDm(body) {
   return undefined;
 }
 
+function extractAllowGroupChat(body) {
+  const props = body?.properties && typeof body.properties === "object" ? body.properties : {};
+  for (const candidate of [props.allowGroupChat, props.allow_group_chat, body?.allowGroupChat, body?.allow_group_chat]) {
+    if (typeof candidate === "boolean") return candidate;
+  }
+  return undefined;
+}
+
+function extractAllowUnboundGroup(body) {
+  const props = body?.properties && typeof body.properties === "object" ? body.properties : {};
+  for (const candidate of [props.allowUnboundGroup, props.allow_unbound_group, body?.allowUnboundGroup, body?.allow_unbound_group]) {
+    if (typeof candidate === "boolean") return candidate;
+  }
+  return undefined;
+}
+
+function extractGroupBindings(body) {
+  const props = body?.properties && typeof body.properties === "object" ? body.properties : {};
+  const raw = props.groupBindings ?? props.group_bindings ?? body?.groupBindings ?? body?.group_bindings;
+  if (raw === undefined || raw === null || typeof raw !== "object" || Array.isArray(raw)) return undefined;
+  const out = {};
+  for (const [k, v] of Object.entries(raw)) {
+    const tk = String(k || "").trim();
+    const tv = String(v || "").trim();
+    if (tk && tv) out[tk] = tv;
+  }
+  return out;
+}
+
+function extractAllowedGroupIds(body) {
+  const props = body?.properties && typeof body.properties === "object" ? body.properties : {};
+  const raw = props.allowedGroupIds ?? props.allowed_group_ids ?? body?.allowedGroupIds ?? body?.allowed_group_ids;
+  if (raw === undefined) return undefined;
+  const list = Array.isArray(raw) ? raw : typeof raw === "string" ? raw.split(",") : [];
+  const seen = new Set();
+  const out = [];
+  for (const item of list) {
+    for (const part of String(item || "").split(",")) {
+      const trimmed = part.trim();
+      if (trimmed && !seen.has(trimmed)) {
+        seen.add(trimmed);
+        out.push(trimmed);
+      }
+    }
+  }
+  return out;
+}
+
 /** Create must store the submitted credentials. Do not substitute placeholders.
  * When robotCode is omitted or blank, default it to appKey.
  */
@@ -275,6 +323,10 @@ export function buildDingtalkCreateProperties(body) {
     appSecret: src.appSecret,
     robotCode,
     allowUnboundDm: Boolean(extractAllowUnboundDm(body)),
+    allowGroupChat: Boolean(extractAllowGroupChat(body)),
+    allowUnboundGroup: Boolean(extractAllowUnboundGroup(body)),
+    allowedGroupIds: extractAllowedGroupIds(body) ?? [],
+    groupBindings: extractGroupBindings(body) ?? {},
     progressFeedback: progress.progressFeedback ?? "card",
     showThinkingSummary: progress.showThinkingSummary ?? true,
     thinkingSummaryMaxChars: progress.thinkingSummaryMaxChars ?? 600,
@@ -309,6 +361,22 @@ export function buildDingtalkUpdateProperties(body, currentProperties = {}) {
   const allowUnboundDm = extractAllowUnboundDm(body);
   if (typeof allowUnboundDm === "boolean") {
     next.allowUnboundDm = allowUnboundDm;
+  }
+  const allowGroupChat = extractAllowGroupChat(body);
+  if (typeof allowGroupChat === "boolean") {
+    next.allowGroupChat = allowGroupChat;
+  }
+  const allowUnboundGroup = extractAllowUnboundGroup(body);
+  if (typeof allowUnboundGroup === "boolean") {
+    next.allowUnboundGroup = allowUnboundGroup;
+  }
+  const allowedGroupIds = extractAllowedGroupIds(body);
+  if (Array.isArray(allowedGroupIds)) {
+    next.allowedGroupIds = allowedGroupIds;
+  }
+  const groupBindings = extractGroupBindings(body);
+  if (groupBindings !== undefined) {
+    next.groupBindings = groupBindings;
   }
   const progress = extractProgressConfig(body);
   Object.assign(next, progress);

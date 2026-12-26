@@ -684,7 +684,11 @@ func main() {
 	collaborationEvents := realtime.NewHub()
 
 	go func() {
-		worker := &automation.Worker{Service: &automation.Service{Store: runtimeStore}, Interval: 2 * time.Second, Batch: 100}
+		autoSvc := &automation.Service{Store: runtimeStore}
+		if productSrv != nil {
+			autoSvc.OnRunFinished = productSrv.OnAutomationRunFinished
+		}
+		worker := &automation.Worker{Service: autoSvc, Interval: 2 * time.Second, Batch: 100}
 		if err := worker.Start(ctx); err != nil {
 			logger.Error(err, "automation worker stopped")
 		}
