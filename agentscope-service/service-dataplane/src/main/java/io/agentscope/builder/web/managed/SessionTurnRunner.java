@@ -25,6 +25,8 @@ import io.agentscope.builder.web.coord.CoordinationStore;
 import io.agentscope.builder.web.coord.TurnLeaseService;
 import io.agentscope.builder.web.managed.service.DeletedSessionRegistry;
 import io.agentscope.builder.web.managed.service.SessionEventLog;
+import io.agentscope.builder.web.modelcfg.ModelConfigResolver;
+import io.agentscope.builder.web.modelcfg.ResolvedModelConfig;
 import io.agentscope.builder.web.toolbus.ToolConfirmationCoordinator;
 import io.agentscope.core.agent.AgentRun;
 import io.agentscope.core.agent.RuntimeContext;
@@ -85,6 +87,7 @@ public class SessionTurnRunner {
     private final ControlPlaneClient controlPlaneClient;
     private final ToolConfirmationCoordinator confirmationCoordinator;
     private final AgentRunRegistry runRegistry;
+    private ModelConfigResolver modelConfigResolver;
     private final ConcurrentHashMap<String, AgentRun<AgentEvent>> activeTurns =
             new ConcurrentHashMap<>();
     private final ConcurrentHashMap<String, TurnLeaseService.TurnLease> activeTurnLeases =
@@ -126,6 +129,11 @@ public class SessionTurnRunner {
         this.controlPlaneClient = controlPlaneClient;
         this.confirmationCoordinator = confirmationCoordinator;
         this.runRegistry = runRegistry;
+    }
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setModelConfigResolver(ModelConfigResolver modelConfigResolver) {
+        this.modelConfigResolver = modelConfigResolver;
     }
 
     /** Runs a turn asynchronously so inbound HTTP handlers can return quickly. */
@@ -620,6 +628,11 @@ public class SessionTurnRunner {
                                         .externalSandbox(sandbox)
                                         .isolationScope(IsolationScope.SESSION)
                                         .build()));
+        if (modelConfigResolver != null) {
+            modelConfigResolver
+                    .resolve(session.agentId(), session.ownerId(), session.id())
+                    .ifPresent(cfg -> rcBuilder.put(ResolvedModelConfig.class, cfg));
+        }
         RuntimeContext rc = rcBuilder.build();
 
         SessionEventMapper.PreviewIds previewIds = new SessionEventMapper.PreviewIds();

@@ -15,6 +15,7 @@ export type View =
   | { kind: "connectors" }
   | { kind: "admin-roles" }
   | { kind: "usage" }
+  | { kind: "model-config" }
   | { kind: "bot"; agentId: string }
   | { kind: "group"; groupId: string }
   | { kind: "thread"; threadId: string };
@@ -108,6 +109,7 @@ export function Sidebar({
   onConnectors,
   onAdminRoles,
   onUsage,
+  onModelConfig,
   onOpen,
   onRefresh,
   onLogout,
@@ -119,6 +121,7 @@ export function Sidebar({
   onConnectors: () => void;
   onAdminRoles?: () => void;
   onUsage?: () => void;
+  onModelConfig?: () => void;
   onOpen: (view: View) => void;
   onRefresh: () => Promise<void>;
   onLogout: () => void;
@@ -839,6 +842,9 @@ export function Sidebar({
             <button className="sheet-item" onClick={() => { setUserMenu(false); onConnectors(); }}>连接器市场</button>
             {onUsage ? (
               <button className="sheet-item" onClick={() => { setUserMenu(false); onUsage(); }}>用量统计</button>
+            ) : null}
+            {onModelConfig ? (
+              <button className="sheet-item" onClick={() => { setUserMenu(false); onModelConfig(); }}>模型配置</button>
             ) : null}
             {allowManageRoles && onAdminRoles ? (
               <button className="sheet-item" onClick={() => { setUserMenu(false); onAdminRoles(); }}>成员与角色管理</button>

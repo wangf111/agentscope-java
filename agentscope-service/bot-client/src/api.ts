@@ -459,4 +459,58 @@ export const api = {
     const suffix = qs.toString() ? `?${qs.toString()}` : "";
     return request<any>(`/bot-plaza/usage/summary${suffix}`);
   },
+  // Model Parameter Configuration
+  listPlatformModels: (includeDisabled = false) =>
+    request<{ items: any[] }>(`/bot-plaza/models/platform${includeDisabled ? "?includeDisabled=1" : ""}`),
+  createPlatformModel: (payload: Record<string, unknown>) =>
+    request<any>("/bot-plaza/models/platform", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+  updatePlatformModel: (id: string, payload: Record<string, unknown>) =>
+    request<any>(`/bot-plaza/models/platform/${encodeURIComponent(id)}`, {
+      method: "PUT",
+      body: JSON.stringify(payload),
+    }),
+  deletePlatformModel: (id: string) =>
+    request<{ deleted: boolean; id: string }>(`/bot-plaza/models/platform/${encodeURIComponent(id)}`, {
+      method: "DELETE",
+    }),
+  listPersonalModels: () =>
+    request<{ items: any[] }>("/bot-plaza/models/personal"),
+  createPersonalModel: (payload: Record<string, unknown>) =>
+    request<any>("/bot-plaza/models/personal", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+  updatePersonalModel: (id: string, payload: Record<string, unknown>) =>
+    request<any>(`/bot-plaza/models/personal/${encodeURIComponent(id)}`, {
+      method: "PUT",
+      body: JSON.stringify(payload),
+    }),
+  deletePersonalModel: (id: string) =>
+    request<{ deleted: boolean; id: string }>(`/bot-plaza/models/personal/${encodeURIComponent(id)}`, {
+      method: "DELETE",
+    }),
+  getBotModelConfig: (agentId: string) =>
+    request<any>(`/bot-plaza/models/bots/${encodeURIComponent(agentId)}`),
+  putBotModelConfig: (agentId: string, payload: Record<string, unknown>) =>
+    request<any>(`/bot-plaza/models/bots/${encodeURIComponent(agentId)}`, {
+      method: "PUT",
+      body: JSON.stringify(payload),
+    }),
+  getConversationModelPref: (sessionId: string, agentId: string) =>
+    request<any>(
+      `/bot-plaza/models/conversations/${encodeURIComponent(sessionId)}?agentId=${encodeURIComponent(agentId)}`,
+    ),
+  putConversationModelPref: (sessionId: string, payload: Record<string, unknown>) =>
+    request<any>(`/bot-plaza/models/conversations/${encodeURIComponent(sessionId)}`, {
+      method: "PUT",
+      body: JSON.stringify(payload),
+    }),
+  deleteConversationModelPref: (sessionId: string) =>
+    request<{ reset: boolean; sessionId: string }>(
+      `/bot-plaza/models/conversations/${encodeURIComponent(sessionId)}`,
+      { method: "DELETE" },
+    ),
 };

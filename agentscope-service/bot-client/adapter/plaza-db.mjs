@@ -222,4 +222,63 @@ export class PlazaDbClient {
     if (filterAgentId) qs.set("filterAgentId", filterAgentId);
     return this.request("GET", `/usage/summary?${qs.toString()}`);
   }
+
+  // Model Parameter Configuration (Platform Catalog, Personal Models, Bot Default/Lock, Conversation Prefs)
+  listPlatformModels({ actorUserId = "", includeDisabled = false } = {}) {
+    const qs = new URLSearchParams();
+    if (actorUserId) qs.set("actorUserId", actorUserId);
+    if (includeDisabled) qs.set("includeDisabled", "1");
+    const suffix = qs.toString() ? `?${qs.toString()}` : "";
+    return this.request("GET", `/models/platform${suffix}`);
+  }
+  createPlatformModel(payload) {
+    return this.request("POST", "/models/platform", payload);
+  }
+  updatePlatformModel(id, payload) {
+    return this.request("PUT", `/models/platform/${encodeURIComponent(id)}`, payload);
+  }
+  deletePlatformModel(id, actorUserId) {
+    const qs = new URLSearchParams({ actorUserId: String(actorUserId || "") });
+    return this.request("DELETE", `/models/platform/${encodeURIComponent(id)}?${qs.toString()}`);
+  }
+
+  listPersonalModels(actorUserId) {
+    const qs = new URLSearchParams({ actorUserId: String(actorUserId || "") });
+    return this.request("GET", `/models/personal?${qs.toString()}`);
+  }
+  createPersonalModel(payload) {
+    return this.request("POST", "/models/personal", payload);
+  }
+  updatePersonalModel(id, payload) {
+    return this.request("PUT", `/models/personal/${encodeURIComponent(id)}`, payload);
+  }
+  deletePersonalModel(id, actorUserId) {
+    const qs = new URLSearchParams({ actorUserId: String(actorUserId || "") });
+    return this.request("DELETE", `/models/personal/${encodeURIComponent(id)}?${qs.toString()}`);
+  }
+
+  getBotModelConfig(agentId, actorUserId) {
+    const qs = new URLSearchParams();
+    if (actorUserId) qs.set("actorUserId", actorUserId);
+    const suffix = qs.toString() ? `?${qs.toString()}` : "";
+    return this.request("GET", `/models/bots/${encodeURIComponent(agentId)}${suffix}`);
+  }
+  putBotModelConfig(agentId, payload) {
+    return this.request("PUT", `/models/bots/${encodeURIComponent(agentId)}`, payload);
+  }
+
+  getConversationModelPref(sessionId, { actorUserId = "", agentId = "" } = {}) {
+    const qs = new URLSearchParams();
+    if (actorUserId) qs.set("actorUserId", actorUserId);
+    if (agentId) qs.set("agentId", agentId);
+    const suffix = qs.toString() ? `?${qs.toString()}` : "";
+    return this.request("GET", `/models/conversations/${encodeURIComponent(sessionId)}${suffix}`);
+  }
+  putConversationModelPref(sessionId, payload) {
+    return this.request("PUT", `/models/conversations/${encodeURIComponent(sessionId)}`, payload);
+  }
+  deleteConversationModelPref(sessionId, actorUserId) {
+    const qs = new URLSearchParams({ actorUserId: String(actorUserId || "") });
+    return this.request("DELETE", `/models/conversations/${encodeURIComponent(sessionId)}?${qs.toString()}`);
+  }
 }
