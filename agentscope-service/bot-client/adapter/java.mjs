@@ -5,6 +5,16 @@ const INTERNAL_TOKEN = process.env.BUILDER_INTERNAL_TOKEN || "compose-local-inte
 const TENANT = process.env.JAVA_TENANT || "default";
 const NAMESPACE = process.env.JAVA_NAMESPACE || "default";
 
+function realActorHeaders(realActorUserId) {
+  const actor = String(realActorUserId || "").trim();
+  if (!actor) return {};
+  const headers = { "X-Builder-Real-Actor": actor };
+  if (INTERNAL_TOKEN) {
+    headers["X-Builder-Internal-Token"] = INTERNAL_TOKEN;
+  }
+  return headers;
+}
+
 export function javaConfig() {
   return { JAVA_BASE, TENANT, NAMESPACE };
 }
@@ -378,22 +388,24 @@ export async function listConnectorTemplates(token, { includeUnpublished = false
   return Array.isArray(data?.items) ? data.items : Array.isArray(data) ? data : [];
 }
 
-export async function createConnectorTemplate(token, body) {
-  return javaFetch("/api/connectors/templates", { method: "POST", token, body });
+export async function createConnectorTemplate(token, body, { realActorUserId = "" } = {}) {
+  return javaFetch("/api/connectors/templates", { method: "POST", token, body, headers: realActorHeaders(realActorUserId) });
 }
 
-export async function updateConnectorTemplate(token, templateId, body) {
+export async function updateConnectorTemplate(token, templateId, body, { realActorUserId = "" } = {}) {
   return javaFetch(`/api/connectors/templates/${encodeURIComponent(templateId)}`, {
     method: "PUT",
     token,
     body,
+    headers: realActorHeaders(realActorUserId),
   });
 }
 
-export async function deleteConnectorTemplate(token, templateId) {
+export async function deleteConnectorTemplate(token, templateId, { realActorUserId = "" } = {}) {
   return javaFetch(`/api/connectors/templates/${encodeURIComponent(templateId)}`, {
     method: "DELETE",
     token,
+    headers: realActorHeaders(realActorUserId),
   });
 }
 
@@ -435,11 +447,12 @@ export async function listMyConnectorSubmissions(token) {
   return Array.isArray(data?.items) ? data.items : [];
 }
 
-export async function updateConnectorSubmission(token, submissionId, body) {
+export async function updateConnectorSubmission(token, submissionId, body, { realActorUserId = "" } = {}) {
   return javaFetch(`/api/connectors/submissions/${encodeURIComponent(submissionId)}`, {
     method: "PUT",
     token,
     body,
+    headers: realActorHeaders(realActorUserId),
   });
 }
 
@@ -452,19 +465,21 @@ export async function listConnectorSubmissions(token, status = "pending") {
   };
 }
 
-export async function approveConnectorSubmission(token, submissionId, body = {}) {
+export async function approveConnectorSubmission(token, submissionId, body = {}, { realActorUserId = "" } = {}) {
   return javaFetch(`/api/connectors/submissions/${encodeURIComponent(submissionId)}/approve`, {
     method: "POST",
     token,
     body,
+    headers: realActorHeaders(realActorUserId),
   });
 }
 
-export async function rejectConnectorSubmission(token, submissionId, body) {
+export async function rejectConnectorSubmission(token, submissionId, body, { realActorUserId = "" } = {}) {
   return javaFetch(`/api/connectors/submissions/${encodeURIComponent(submissionId)}/reject`, {
     method: "POST",
     token,
     body,
+    headers: realActorHeaders(realActorUserId),
   });
 }
 

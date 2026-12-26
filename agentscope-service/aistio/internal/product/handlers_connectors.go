@@ -822,6 +822,7 @@ func (s *Server) createConnectorTemplate(c *gin.Context) {
 		writeErr(c, http.StatusInternalServerError, err.Error())
 		return
 	}
+	s.recordAuditFromContext(c, s.ResolveAuditActorID(c, createdBy), "connector.template.create", "connector_template", tpl.TemplateID, "success", "api", map[string]any{"templateId": tpl.TemplateID, "name": tpl.Name, "transport": tpl.Transport, "published": tpl.Published})
 	c.JSON(http.StatusCreated, tpl.toJSON())
 }
 
@@ -901,6 +902,7 @@ func (s *Server) updateConnectorTemplate(c *gin.Context) {
 		writeErr(c, http.StatusInternalServerError, err.Error())
 		return
 	}
+	s.recordAuditFromContext(c, s.ResolveAuditActorID(c, currentUserID(c)), "connector.template.update", "connector_template", updated.TemplateID, "success", "api", map[string]any{"templateId": updated.TemplateID, "name": updated.Name, "transport": updated.Transport, "published": updated.Published})
 	c.JSON(http.StatusOK, updated.toJSON())
 }
 
@@ -928,6 +930,7 @@ func (s *Server) deleteConnectorTemplate(c *gin.Context) {
 		writeErr(c, http.StatusInternalServerError, err.Error())
 		return
 	}
+	s.recordAuditFromContext(c, s.ResolveAuditActorID(c, currentUserID(c)), "connector.template.delete", "connector_template", templateID, "success", "api", map[string]any{"templateId": templateID, "name": existing.Name})
 	c.JSON(http.StatusOK, gin.H{"deleted": true, "templateId": templateID})
 }
 
@@ -1219,6 +1222,7 @@ func (s *Server) createBotConnector(c *gin.Context) {
 		writeErr(c, http.StatusInternalServerError, err.Error())
 		return
 	}
+	s.recordAuditFromContext(c, s.ResolveAuditActorID(c, currentUserID(c)), "connector.bot.create", "agent", agentID, "success", "api", map[string]any{"agentId": agentID, "bindingId": created.BindingID, "templateId": created.TemplateID, "serverName": created.ServerName, "enabled": created.Enabled})
 	c.JSON(http.StatusCreated, s.bindingToJSON(created))
 }
 
@@ -1301,6 +1305,7 @@ func (s *Server) updateBotConnector(c *gin.Context) {
 		writeErr(c, http.StatusInternalServerError, err.Error())
 		return
 	}
+	s.recordAuditFromContext(c, s.ResolveAuditActorID(c, currentUserID(c)), "connector.bot.update", "agent", agentID, "success", "api", map[string]any{"agentId": agentID, "bindingId": updated.BindingID, "templateId": updated.TemplateID, "serverName": updated.ServerName, "enabled": updated.Enabled})
 	c.JSON(http.StatusOK, s.bindingToJSON(updated))
 }
 
@@ -1327,6 +1332,7 @@ func (s *Server) deleteBotConnector(c *gin.Context) {
 		writeErr(c, http.StatusNotFound, "connector binding not found")
 		return
 	}
+	s.recordAuditFromContext(c, s.ResolveAuditActorID(c, currentUserID(c)), "connector.bot.delete", "agent", agentID, "success", "api", map[string]any{"agentId": agentID, "bindingId": bindingID})
 	c.JSON(http.StatusOK, gin.H{"deleted": true, "bindingId": bindingID})
 }
 

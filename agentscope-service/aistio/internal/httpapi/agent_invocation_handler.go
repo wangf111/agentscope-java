@@ -31,6 +31,7 @@ import (
 	"github.com/spring-ai-alibaba/aistio/internal/asdp"
 	controlmodel "github.com/spring-ai-alibaba/aistio/internal/controlplane/model"
 	"github.com/spring-ai-alibaba/aistio/internal/conversation"
+	"github.com/spring-ai-alibaba/aistio/internal/product"
 	"github.com/spring-ai-alibaba/aistio/internal/store"
 )
 
@@ -221,6 +222,25 @@ func (s *Server) sendAgentConversationTurn(ctx context.Context, session *store.S
 	if err != nil || !binding.Enabled || binding.ArchivedAt != nil || binding.AgentID != session.AgentID {
 		return fmt.Errorf("conversation Binding is unavailable")
 	}
+	if s.product != nil {
+		fallbackUser := session.OriginRef
+		fallbackAgent := session.AgentID.String()
+		if binding.Kind == controlmodel.DataPlaneManaged {
+			var mcfg controlmodel.ManagedBindingConfiguration
+			if json.Unmarshal(binding.Configuration, &mcfg) == nil {
+				if fallbackUser == "" {
+					fallbackUser = mcfg.OwnerRef
+				}
+				if mcfg.ManagedDefinitionRef != "" {
+					fallbackAgent = mcfg.ManagedDefinitionRef
+				}
+			}
+		}
+		qUser, qAgent := s.product.LookupSessionQuotaContext(ctx, session.SessionID, fallbackUser, fallbackAgent)
+		if qErr := s.product.CheckQuotaBeforeTurn(ctx, qUser, qAgent, sourceType); qErr != nil {
+			return qErr
+		}
+	}
 	switch binding.Kind {
 	case controlmodel.DataPlaneManaged:
 		if s.product == nil {
@@ -273,6 +293,16 @@ func (s *Server) sendAgentConversationTurn(ctx context.Context, session *store.S
 }
 
 func writeConversationTurnError(c *gin.Context, err error) {
+	var qErr *product.QuotaExceededError
+	if errors.As(err, &qErr) {
+		c.JSON(http.StatusTooManyRequests, gin.H{
+			"error":  qErr.Message,
+			"detail": qErr.Message,
+			"code":   "QUOTA_EXCEEDED",
+			"quota":  qErr.Result,
+		})
+		return
+	}
 	if errors.Is(err, store.ErrConflict) {
 		c.JSON(http.StatusConflict, ErrorResponse{Error: err.Error(), Code: "conversation_turn_conflict"})
 		return

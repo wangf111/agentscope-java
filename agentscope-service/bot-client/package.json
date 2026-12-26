@@ -7,7 +7,7 @@
     "adapter": "node adapter/server.mjs",
     "dev": "vite --port 52774 --host localhost",
     "build": "tsc -b && vite build",
-    "test": "node --test adapter/events.test.mjs adapter/workspace.test.mjs adapter/sessions.test.mjs adapter/sso.test.mjs adapter/plaza-config.test.mjs adapter/bot-comm.test.mjs adapter/bot-package.test.mjs adapter/bot-portal-routes.test.mjs adapter/bot-memory.test.mjs adapter/bot-memory-routes.test.mjs adapter/enterprise-rbac.test.mjs adapter/token-usage-routes.test.mjs adapter/model-config-routes.test.mjs && node --experimental-strip-types --test menuPosition.test.ts groupAvatar.test.ts sidebarList.test.ts stickToBottom.test.ts ssoBoot.test.ts polling.test.ts floatingQuestion.test.ts toolConfirmation.test.ts desktopConfigValidation.test.ts enterpriseRoles.test.ts tokenUsage.test.ts modelConfig.test.ts",
+    "test": "node --test adapter/events.test.mjs adapter/workspace.test.mjs adapter/sessions.test.mjs adapter/sso.test.mjs adapter/plaza-config.test.mjs adapter/bot-comm.test.mjs adapter/bot-package.test.mjs adapter/bot-portal-routes.test.mjs adapter/bot-memory.test.mjs adapter/bot-memory-routes.test.mjs adapter/enterprise-rbac.test.mjs adapter/token-usage-routes.test.mjs adapter/model-config-routes.test.mjs adapter/quota-audit-routes.test.mjs && node --experimental-strip-types --test menuPosition.test.ts groupAvatar.test.ts sidebarList.test.ts stickToBottom.test.ts ssoBoot.test.ts polling.test.ts floatingQuestion.test.ts toolConfirmation.test.ts desktopConfigValidation.test.ts enterpriseRoles.test.ts tokenUsage.test.ts modelConfig.test.ts quotaAudit.test.ts",
     "preview": "vite preview --port 52774"
   },
   "dependencies": {

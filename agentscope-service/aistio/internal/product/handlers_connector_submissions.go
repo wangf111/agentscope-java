@@ -586,6 +586,7 @@ func (s *Server) approveConnectorSubmission(c *gin.Context) {
 		writeErr(c, http.StatusInternalServerError, err.Error())
 		return
 	}
+	s.recordAuditFromContext(c, s.ResolveAuditActorID(c, reviewerID), "connector.submission.approve", "connector_submission", subID, "success", "api", map[string]any{"submissionId": subID, "templateId": m.TemplateID, "name": m.Name})
 	c.JSON(http.StatusOK, gin.H{
 		"submission": updatedSub.toJSON(),
 		"template":   tpl.toJSON(),
@@ -635,5 +636,6 @@ func (s *Server) rejectConnectorSubmission(c *gin.Context) {
 		writeErr(c, http.StatusInternalServerError, err.Error())
 		return
 	}
+	s.recordAuditFromContext(c, s.ResolveAuditActorID(c, currentUserID(c)), "connector.submission.reject", "connector_submission", subID, "success", "api", map[string]any{"submissionId": subID, "note": note})
 	c.JSON(http.StatusOK, updated.toJSON())
 }

@@ -471,6 +471,11 @@ func (s *Server) plazaCreatePlatformModel(c *gin.Context) {
 		return
 	}
 
+	s.recordAuditFromContext(c, s.ResolveAuditActorID(c, actorUserID), "model.platform.create", "platform_model", id, "success", "api", map[string]any{
+		"id": id, "displayName": displayName, "protocol": protocol, "modelId": modelID,
+		"baseUrl": baseURL, "enabled": enabled, "isDefault": isDefault,
+		"maxTokensLimit": maxTokensLimit, "apiKeyConfigured": ciphertext != "",
+	})
 	c.JSON(http.StatusCreated, platformModelView{
 		ID:               id,
 		DisplayName:      displayName,
@@ -642,6 +647,11 @@ func (s *Server) plazaUpdatePlatformModel(c *gin.Context) {
 		return
 	}
 
+	s.recordAuditFromContext(c, s.ResolveAuditActorID(c, actorUserID), "model.platform.update", "platform_model", id, "success", "api", map[string]any{
+		"id": id, "displayName": displayName, "protocol": protocol, "modelId": modelID,
+		"baseUrl": baseURL, "enabled": enabled, "isDefault": isDefault,
+		"maxTokensLimit": maxTokensLimit, "apiKeyConfigured": ciphertext != "",
+	})
 	c.JSON(http.StatusOK, platformModelView{
 		ID:               id,
 		DisplayName:      displayName,
@@ -691,6 +701,7 @@ func (s *Server) plazaDeletePlatformModel(c *gin.Context) {
 		c.JSON(http.StatusNotFound, gin.H{"error": "平台模型不存在"})
 		return
 	}
+	s.recordAuditFromContext(c, s.ResolveAuditActorID(c, actorUserID), "model.platform.delete", "platform_model", id, "success", "api", map[string]any{"id": id})
 	c.JSON(http.StatusOK, gin.H{"deleted": true, "id": id})
 }
 
@@ -807,6 +818,10 @@ func (s *Server) plazaCreatePersonalModel(c *gin.Context) {
 		return
 	}
 
+	s.recordAuditFromContext(c, s.ResolveAuditActorID(c, actorUserID), "model.personal.create", "personal_model", id, "success", "api", map[string]any{
+		"id": id, "displayName": displayName, "protocol": protocol, "modelId": modelID,
+		"baseUrl": baseURL, "enabled": enabled, "apiKeyConfigured": ciphertext != "",
+	})
 	c.JSON(http.StatusCreated, personalModelView{
 		ID:               id,
 		UserID:           actorUserID,
@@ -932,6 +947,10 @@ func (s *Server) plazaUpdatePersonalModel(c *gin.Context) {
 		return
 	}
 
+	s.recordAuditFromContext(c, s.ResolveAuditActorID(c, actorUserID), "model.personal.update", "personal_model", id, "success", "api", map[string]any{
+		"id": id, "displayName": displayName, "protocol": protocol, "modelId": modelID,
+		"baseUrl": baseURL, "enabled": enabled, "apiKeyConfigured": ciphertext != "",
+	})
 	c.JSON(http.StatusOK, personalModelView{
 		ID:               id,
 		UserID:           actorUserID,
@@ -979,6 +998,7 @@ func (s *Server) plazaDeletePersonalModel(c *gin.Context) {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 		return
 	}
+	s.recordAuditFromContext(c, s.ResolveAuditActorID(c, actorUserID), "model.personal.delete", "personal_model", id, "success", "api", map[string]any{"id": id})
 	c.JSON(http.StatusOK, gin.H{"deleted": true, "id": id})
 }
 
@@ -1181,6 +1201,9 @@ func (s *Server) plazaPutBotModelConfig(c *gin.Context) {
 		return
 	}
 
+	s.recordAuditFromContext(c, s.ResolveAuditActorID(c, actorUserID), "model.bot.update", "agent", agentID, "success", "api", map[string]any{
+		"agentId": agentID, "modelSource": modelSource, "modelRefId": modelRefID, "locked": req.Locked,
+	})
 	c.JSON(http.StatusOK, gin.H{
 		"config": botModelConfigView{
 			AgentID:     agentID,

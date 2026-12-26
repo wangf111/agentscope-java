@@ -512,6 +512,7 @@ func (s *Server) enterprisePutUserRoles(c *gin.Context) {
 		return
 	}
 
+	beforeRoles, _, _ := queryEffectiveEnterpriseRoles(ctx, tx, userID)
 	beforeAdmins, err := queryEffectiveAdminSet(ctx, tx)
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
@@ -546,6 +547,12 @@ func (s *Server) enterprisePutUserRoles(c *gin.Context) {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 		return
 	}
+	auditActor := s.ResolveAuditActorID(c, grantedBy)
+	s.recordAuditFromContext(c, auditActor, "enterprise.roles.update", "user", userID, "success", "api", map[string]any{
+		"userId":      userID,
+		"beforeRoles": beforeRoles,
+		"afterRoles":  effectiveRoles,
+	})
 	c.JSON(http.StatusOK, gin.H{
 		"user_id":           userID,
 		"enterprise_roles":  effectiveRoles,

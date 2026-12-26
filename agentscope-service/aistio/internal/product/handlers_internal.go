@@ -462,6 +462,10 @@ func (s *Server) PostEndpointSessionWakeEvent(ctx context.Context, sessionID, ow
 }
 
 func (s *Server) postSessionWakePayload(ctx context.Context, sessionID, ownerID string, message map[string]any) error {
+	qUserID, qAgentID := s.LookupSessionQuotaContext(ctx, sessionID, ownerID, "")
+	if qErr := s.CheckQuotaBeforeTurn(ctx, qUserID, qAgentID, "scheduled"); qErr != nil {
+		return qErr
+	}
 	if s.cfg.DataURL == "" {
 		return fmt.Errorf("BUILDER_DATA_URL not configured")
 	}

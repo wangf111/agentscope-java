@@ -357,6 +357,57 @@ CREATE TABLE IF NOT EXISTS cp.conversation_model_prefs (
 );
 `
 
+
+const quotaAuditMigrationSQL = `
+CREATE SCHEMA IF NOT EXISTS cp;
+
+CREATE TABLE IF NOT EXISTS cp.token_quota_rules (
+    id           TEXT PRIMARY KEY,
+    scope_type   TEXT NOT NULL CHECK (scope_type IN ('global','department','user','agent')),
+    scope_id     TEXT NOT NULL DEFAULT '',
+    period       TEXT NOT NULL CHECK (period IN ('daily','monthly')),
+    limit_tokens BIGINT NOT NULL CHECK (limit_tokens > 0),
+    warn_percent INT NOT NULL DEFAULT 80 CHECK (warn_percent BETWEEN 1 AND 100),
+    action       TEXT NOT NULL DEFAULT 'warn' CHECK (action IN ('warn','block')),
+    enabled      BOOLEAN NOT NULL DEFAULT TRUE,
+    note         TEXT NOT NULL DEFAULT '',
+    created_by   TEXT NOT NULL DEFAULT '',
+    updated_by   TEXT NOT NULL DEFAULT '',
+    created_at   TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    updated_at   TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+CREATE UNIQUE INDEX IF NOT EXISTS uq_token_quota_rules_scope
+    ON cp.token_quota_rules (scope_type, scope_id, period);
+
+CREATE TABLE IF NOT EXISTS cp.admin_audit_logs (
+    id                TEXT PRIMARY KEY,
+    created_at        TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    actor_user_id     TEXT NOT NULL DEFAULT '',
+    actor_employee_no TEXT NOT NULL DEFAULT '',
+    actor_name        TEXT NOT NULL DEFAULT '',
+    actor_roles       TEXT NOT NULL DEFAULT '',
+    action            TEXT NOT NULL,
+    target_type       TEXT NOT NULL DEFAULT '',
+    target_id         TEXT NOT NULL DEFAULT '',
+    summary_json      JSONB NOT NULL DEFAULT '{}'::jsonb,
+    status            TEXT NOT NULL DEFAULT 'success' CHECK (status IN ('success','denied','blocked','failed')),
+    source            TEXT NOT NULL DEFAULT '',
+    ip_or_channel     TEXT NOT NULL DEFAULT '',
+    dedup_key         TEXT
+);
+CREATE UNIQUE INDEX IF NOT EXISTS uq_admin_audit_logs_dedup
+    ON cp.admin_audit_logs (dedup_key)
+    WHERE dedup_key IS NOT NULL AND dedup_key <> '';
+CREATE INDEX IF NOT EXISTS idx_admin_audit_logs_time
+    ON cp.admin_audit_logs (created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_admin_audit_logs_actor
+    ON cp.admin_audit_logs (actor_user_id, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_admin_audit_logs_action
+    ON cp.admin_audit_logs (action, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_admin_audit_logs_target
+    ON cp.admin_audit_logs (target_type, target_id, created_at DESC);
+`
+
 func migrate(ctx context.Context, db *DB) error {
 	log.Printf("running cp schema migration")
 	if _, err := db.Pool.Exec(ctx, migrationSQL+channelWorkMigrationSQL+oauthMigrationSQL+workspacePublicationMigration); err != nil {
@@ -382,6 +433,9 @@ func migrate(ctx context.Context, db *DB) error {
 	}
 	if _, err := db.Pool.Exec(ctx, modelConfigMigrationSQL); err != nil {
 		return fmt.Errorf("migrate model config: %w", err)
+	}
+	if _, err := db.Pool.Exec(ctx, quotaAuditMigrationSQL); err != nil {
+		return fmt.Errorf("migrate quota audit: %w", err)
 	}
 	if err := seedBuiltinConnectorTemplates(ctx, db); err != nil {
 		return fmt.Errorf("seed connector templates: %w", err)
