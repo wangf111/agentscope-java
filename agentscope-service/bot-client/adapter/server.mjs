@@ -103,6 +103,7 @@ import {
 } from "./sso.mjs";
 import { randomUUID } from "node:crypto";
 import { PlazaDbClient } from "./plaza-db.mjs";
+import { sanitizeConnectorTemplateResponse, sanitizeConnectorSubmissionResponse } from "./connector-sanitize.mjs";
 import {
   canManageBots,
   canReviewPortal,
@@ -116,6 +117,7 @@ import {
 import { handleBotPortalRoute } from "./bot-portal-routes.mjs";
 import { handleTokenUsageRoute } from "./token-usage-routes.mjs";
 import { handleModelConfigRoute } from "./model-config-routes.mjs";
+import { checkQuotaBeforeChat, handleQuotaAuditRoute } from "./quota-audit-routes.mjs";
 import { captureExplicitTurnMemories, handleBotMemoryRoute, injectMemoryContextForTurn } from "./bot-memory-routes.mjs";
 import { DispatchQueueWorker } from "./dispatch-queue.mjs";
 import { BotCommOrchestrator } from "./bot-comm.mjs";
@@ -980,6 +982,9 @@ async function handle(req, res) {
   if (await handleModelConfigRoute({ req, res, url, pathname, method, user, plazaDb, json, fail, readJson })) {
     return;
   }
+  if (await handleQuotaAuditRoute({ req, res, url, pathname, method, user, plazaDb, json, fail, readJson })) {
+    return;
+  }
 
   if (method === "GET" && pathname === "/bot-plaza/listings") {
     const q = url.searchParams.get("q") || "";
@@ -1817,6 +1822,12 @@ async function handle(req, res) {
   if (method === "POST" && (pathname === "/chat/" || pathname === "/chat")) {
     const body = await readJson(req);
     if (body.agent_id) await assertVisibleBot(user, body.agent_id);
+    const quotaCheck = await checkQuotaBeforeChat({ plazaDb, user, agentId: body.agent_id, source: "web" });
+    if (quotaCheck.blocked) {
+      const msg = quotaCheck.message || "已触发 Token 配额上限，当前对话已被拦截，请联系管理员调整配额";
+      json(res, 429, { error: msg, detail: msg, code: "QUOTA_EXCEEDED", quota: quotaCheck.result });
+      return;
+    }
     const text = (body.input?.content || [])
       .map((block) => (typeof block === "string" ? block : block?.text || ""))
       .filter(Boolean)
@@ -1829,7 +1840,7 @@ async function handle(req, res) {
     const formatted = await withPreference(user, body.agent_id, combinedInput);
     await sendTurn(user.token, session.chatId, formatted);
     store.touchInbox(user.id, "bot", body.agent_id, await agentName(user, body.agent_id), text, 0);
-    json(res, 200, { ok: true });
+    json(res, 200, quotaCheck.warning ? { ok: true, quotaWarning: quotaCheck.message || "Token 配额已接近上限" } : { ok: true });
     void waitForReply(user.token, session.sessionId, afterSeq)
       .then((reply) => captureExplicitTurnMemories({ plazaDb, user, agentId: body.agent_id, userText: text, assistantText: reply }))
       .catch(() => undefined);
@@ -1993,29 +2004,29 @@ async function handle(req, res) {
       const includeUnpublished = wantUnpublished && (canManageBots(user) || canReviewPortal(user));
       const upstreamToken = includeUnpublished && !user.is_platform_admin ? await getAistioAdminToken() : user.token;
       const items = await listConnectorTemplates(upstreamToken, { includeUnpublished });
-      json(res, 200, { items });
+      json(res, 200, { items: items.map(sanitizeConnectorTemplateResponse) });
       return;
     }
     if (method === "POST" && !templateId) {
       requireEnterpriseRole(user, "bot_admin", "admin");
       const body = await readJson(req);
       const upstreamToken = user.is_platform_admin ? user.token : await getAistioAdminToken();
-      const created = await createConnectorTemplate(upstreamToken, body);
-      json(res, 201, created);
+      const created = await createConnectorTemplate(upstreamToken, body, { realActorUserId: user.id });
+      json(res, 201, sanitizeConnectorTemplateResponse(created));
       return;
     }
     if (method === "PUT" && templateId) {
       requireEnterpriseRole(user, "bot_admin", "admin");
       const body = await readJson(req);
       const upstreamToken = user.is_platform_admin ? user.token : await getAistioAdminToken();
-      const updated = await updateConnectorTemplate(upstreamToken, templateId, body);
-      json(res, 200, updated);
+      const updated = await updateConnectorTemplate(upstreamToken, templateId, body, { realActorUserId: user.id });
+      json(res, 200, sanitizeConnectorTemplateResponse(updated));
       return;
     }
     if (method === "DELETE" && templateId) {
       requireEnterpriseRole(user, "bot_admin", "admin");
       const upstreamToken = user.is_platform_admin ? user.token : await getAistioAdminToken();
-      const deleted = await deleteConnectorTemplate(upstreamToken, templateId);
+      const deleted = await deleteConnectorTemplate(upstreamToken, templateId, { realActorUserId: user.id });
       json(res, 200, deleted);
       return;
     }
@@ -2030,18 +2041,18 @@ async function handle(req, res) {
     const body = await readJson(req);
     const upstreamToken = user.is_platform_admin ? user.token : await getAistioAdminToken();
     if (action === "approve") {
-      const result = await approveConnectorSubmission(upstreamToken, submissionId, body || {});
+      const result = await approveConnectorSubmission(upstreamToken, submissionId, body || {}, { realActorUserId: user.id });
       json(res, 200, result);
       return;
     }
-    const result = await rejectConnectorSubmission(upstreamToken, submissionId, body || {});
+    const result = await rejectConnectorSubmission(upstreamToken, submissionId, body || {}, { realActorUserId: user.id });
     json(res, 200, result);
     return;
   }
 
   if (pathname === "/bot-plaza/connectors/submissions/mine" && method === "GET") {
     const items = await listMyConnectorSubmissions(user.token);
-    json(res, 200, { items });
+    json(res, 200, { items: items.map(sanitizeConnectorSubmissionResponse) });
     return;
   }
 
@@ -2053,22 +2064,25 @@ async function handle(req, res) {
       const status = url.searchParams.get("status") || "pending";
       const upstreamToken = user.is_platform_admin ? user.token : await getAistioAdminToken();
       const data = await listConnectorSubmissions(upstreamToken, status);
-      json(res, 200, data);
+      json(res, 200, {
+        ...data,
+        items: Array.isArray(data?.items) ? data.items.map(sanitizeConnectorSubmissionResponse) : [],
+      });
       return;
     }
     if (method === "POST" && !submissionId) {
       requireEnterpriseRole(user, "bot_admin", "admin");
       const body = await readJson(req);
       const created = await createConnectorSubmission(user.token, body);
-      json(res, 201, created);
+      json(res, 201, sanitizeConnectorSubmissionResponse(created));
       return;
     }
     if (method === "PUT" && submissionId) {
       requireEnterpriseRole(user, "reviewer", "admin");
       const body = await readJson(req);
       const upstreamToken = user.is_platform_admin ? user.token : await getAistioAdminToken();
-      const updated = await updateConnectorSubmission(upstreamToken, submissionId, body);
-      json(res, 200, updated);
+      const updated = await updateConnectorSubmission(upstreamToken, submissionId, body, { realActorUserId: user.id });
+      json(res, 200, sanitizeConnectorSubmissionResponse(updated));
       return;
     }
     return fail(res, 405, "不支持的连接器提交审批操作");

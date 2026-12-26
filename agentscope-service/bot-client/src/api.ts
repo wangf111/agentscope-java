@@ -258,7 +258,7 @@ export const api = {
     }
   },
   chat: (agentId: string, sessionId: string, text: string) =>
-    request("/chat/", {
+    request<{ ok: boolean; quotaWarning?: string }>("/chat/", {
       method: "POST",
       body: JSON.stringify({
         agent_id: agentId,
@@ -513,4 +513,48 @@ export const api = {
       `/bot-plaza/models/conversations/${encodeURIComponent(sessionId)}`,
       { method: "DELETE" },
     ),
+  listQuotaRules: () =>
+    request<{ items: any[]; total: number }>("/bot-plaza/quota/rules"),
+  createQuotaRule: (payload: Record<string, unknown>) =>
+    request<any>("/bot-plaza/quota/rules", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+  updateQuotaRule: (id: string, payload: Record<string, unknown>) =>
+    request<any>(`/bot-plaza/quota/rules/${encodeURIComponent(id)}`, {
+      method: "PUT",
+      body: JSON.stringify(payload),
+    }),
+  deleteQuotaRule: (id: string) =>
+    request<{ deleted: boolean; id: string }>(`/bot-plaza/quota/rules/${encodeURIComponent(id)}`, {
+      method: "DELETE",
+    }),
+  getQuotaStatus: (agentId?: string) => {
+    const qs = agentId ? `?agentId=${encodeURIComponent(agentId)}` : "";
+    return request<any>(`/bot-plaza/quota/status${qs}`);
+  },
+  listAuditLogs: (params?: {
+    limit?: number;
+    offset?: number;
+    from?: string;
+    to?: string;
+    actor?: string;
+    action?: string;
+    targetType?: string;
+    targetId?: string;
+    status?: string;
+  }) => {
+    const qs = new URLSearchParams();
+    if (params?.limit) qs.set("limit", String(params.limit));
+    if (params?.offset !== undefined && params.offset > 0) qs.set("offset", String(params.offset));
+    if (params?.from) qs.set("from", params.from);
+    if (params?.to) qs.set("to", params.to);
+    if (params?.actor) qs.set("actor", params.actor);
+    if (params?.action) qs.set("action", params.action);
+    if (params?.targetType) qs.set("targetType", params.targetType);
+    if (params?.targetId) qs.set("targetId", params.targetId);
+    if (params?.status) qs.set("status", params.status);
+    const suffix = qs.toString() ? `?${qs.toString()}` : "";
+    return request<any>(`/bot-plaza/audit/logs${suffix}`);
+  },
 };

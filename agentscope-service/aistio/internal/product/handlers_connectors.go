@@ -111,15 +111,116 @@ type connectorTemplateRow struct {
 	UpdatedAt           int64
 }
 
+var (
+	connectorAuthSchemeRe   = regexp.MustCompile(`(?i)^\s*(bearer|basic|token)\s+(.+)$`)
+	connectorMaskedSchemeRe = regexp.MustCompile(`(?i)^\s*(bearer|basic|token)\s+\*{4,}\s*$`)
+)
+
+func isSensitiveConnectorHeaderKey(key string) bool {
+	lower := strings.ToLower(strings.TrimSpace(key))
+	if lower == "" {
+		return false
+	}
+	for _, kw := range []string{
+		"authorization",
+		"proxy-authorization",
+		"x-api-key",
+		"api-key",
+		"apikey",
+		"api_key",
+		"token",
+		"secret",
+		"password",
+		"passwd",
+		"cookie",
+		"credential",
+		"x-auth",
+		"x-access",
+	} {
+		if strings.Contains(lower, kw) {
+			return true
+		}
+	}
+	return false
+}
+
+func isPlaceholderOnlyConnectorValue(raw string) bool {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return true
+	}
+	stripped := strings.TrimSpace(connectorPlaceholderRe.ReplaceAllString(trimmed, ""))
+	return stripped == ""
+}
+
+func isMaskedConnectorHeaderValue(raw string) bool {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "****" {
+		return true
+	}
+	return connectorMaskedSchemeRe.MatchString(trimmed)
+}
+
+func maskConnectorHeaderValue(key, raw string) string {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return raw
+	}
+	if m := connectorAuthSchemeRe.FindStringSubmatch(trimmed); len(m) == 3 {
+		scheme := m[1]
+		rest := strings.TrimSpace(m[2])
+		if isPlaceholderOnlyConnectorValue(rest) {
+			return raw
+		}
+		if isSensitiveConnectorHeaderKey(key) || hardcodedSecretTokenRe.MatchString(connectorPlaceholderRe.ReplaceAllString(rest, "")) {
+			return scheme + " ****"
+		}
+		return raw
+	}
+	if isSensitiveConnectorHeaderKey(key) {
+		if isPlaceholderOnlyConnectorValue(trimmed) {
+			return raw
+		}
+		return "****"
+	}
+	stripped := connectorPlaceholderRe.ReplaceAllString(trimmed, "")
+	if hardcodedSecretTokenRe.MatchString(stripped) {
+		return "****"
+	}
+	return raw
+}
+
+func maskConnectorHeadersTemplate(headers map[string]string) map[string]string {
+	out := make(map[string]string, len(headers))
+	for k, v := range headers {
+		out[k] = maskConnectorHeaderValue(k, v)
+	}
+	return out
+}
+
+func preserveMaskedConnectorHeaders(incoming, existing map[string]string) map[string]string {
+	if incoming == nil {
+		return existing
+	}
+	if len(existing) == 0 {
+		return incoming
+	}
+	out := make(map[string]string, len(incoming))
+	for k, v := range incoming {
+		if isMaskedConnectorHeaderValue(v) {
+			if orig, ok := existing[k]; ok {
+				out[k] = orig
+				continue
+			}
+		}
+		out[k] = v
+	}
+	return out
+}
+
 func (t connectorTemplateRow) toJSON() gin.H {
-	headers := t.HeadersTemplate
-	if headers == nil {
-		headers = map[string]string{}
-	}
-	query := t.QueryParamsTemplate
-	if query == nil {
-		query = map[string]string{}
-	}
+	headers := maskConnectorHeadersTemplate(t.HeadersTemplate)
+	query := maskConnectorHeadersTemplate(t.QueryParamsTemplate)
 	schema := t.ParamsSchema
 	if schema == nil {
 		schema = []ConnectorParamSchema{}
@@ -822,6 +923,7 @@ func (s *Server) createConnectorTemplate(c *gin.Context) {
 		writeErr(c, http.StatusInternalServerError, err.Error())
 		return
 	}
+	s.recordAuditFromContext(c, s.ResolveAuditActorID(c, createdBy), "connector.template.create", "connector_template", tpl.TemplateID, "success", "api", map[string]any{"templateId": tpl.TemplateID, "name": tpl.Name, "transport": tpl.Transport, "published": tpl.Published})
 	c.JSON(http.StatusCreated, tpl.toJSON())
 }
 
@@ -855,9 +957,13 @@ func (s *Server) updateConnectorTemplate(c *gin.Context) {
 	}
 	if req.HeadersTemplate == nil {
 		req.HeadersTemplate = existing.HeadersTemplate
+	} else {
+		req.HeadersTemplate = preserveMaskedConnectorHeaders(req.HeadersTemplate, existing.HeadersTemplate)
 	}
 	if req.QueryParamsTemplate == nil {
 		req.QueryParamsTemplate = existing.QueryParamsTemplate
+	} else {
+		req.QueryParamsTemplate = preserveMaskedConnectorHeaders(req.QueryParamsTemplate, existing.QueryParamsTemplate)
 	}
 	if req.ParamsSchema == nil {
 		req.ParamsSchema = existing.ParamsSchema
@@ -901,6 +1007,7 @@ func (s *Server) updateConnectorTemplate(c *gin.Context) {
 		writeErr(c, http.StatusInternalServerError, err.Error())
 		return
 	}
+	s.recordAuditFromContext(c, s.ResolveAuditActorID(c, currentUserID(c)), "connector.template.update", "connector_template", updated.TemplateID, "success", "api", map[string]any{"templateId": updated.TemplateID, "name": updated.Name, "transport": updated.Transport, "published": updated.Published})
 	c.JSON(http.StatusOK, updated.toJSON())
 }
 
@@ -928,6 +1035,7 @@ func (s *Server) deleteConnectorTemplate(c *gin.Context) {
 		writeErr(c, http.StatusInternalServerError, err.Error())
 		return
 	}
+	s.recordAuditFromContext(c, s.ResolveAuditActorID(c, currentUserID(c)), "connector.template.delete", "connector_template", templateID, "success", "api", map[string]any{"templateId": templateID, "name": existing.Name})
 	c.JSON(http.StatusOK, gin.H{"deleted": true, "templateId": templateID})
 }
 
@@ -1219,6 +1327,7 @@ func (s *Server) createBotConnector(c *gin.Context) {
 		writeErr(c, http.StatusInternalServerError, err.Error())
 		return
 	}
+	s.recordAuditFromContext(c, s.ResolveAuditActorID(c, currentUserID(c)), "connector.bot.create", "agent", agentID, "success", "api", map[string]any{"agentId": agentID, "bindingId": created.BindingID, "templateId": created.TemplateID, "serverName": created.ServerName, "enabled": created.Enabled})
 	c.JSON(http.StatusCreated, s.bindingToJSON(created))
 }
 
@@ -1301,6 +1410,7 @@ func (s *Server) updateBotConnector(c *gin.Context) {
 		writeErr(c, http.StatusInternalServerError, err.Error())
 		return
 	}
+	s.recordAuditFromContext(c, s.ResolveAuditActorID(c, currentUserID(c)), "connector.bot.update", "agent", agentID, "success", "api", map[string]any{"agentId": agentID, "bindingId": updated.BindingID, "templateId": updated.TemplateID, "serverName": updated.ServerName, "enabled": updated.Enabled})
 	c.JSON(http.StatusOK, s.bindingToJSON(updated))
 }
 
@@ -1327,6 +1437,7 @@ func (s *Server) deleteBotConnector(c *gin.Context) {
 		writeErr(c, http.StatusNotFound, "connector binding not found")
 		return
 	}
+	s.recordAuditFromContext(c, s.ResolveAuditActorID(c, currentUserID(c)), "connector.bot.delete", "agent", agentID, "success", "api", map[string]any{"agentId": agentID, "bindingId": bindingID})
 	c.JSON(http.StatusOK, gin.H{"deleted": true, "bindingId": bindingID})
 }
 

@@ -70,14 +70,8 @@ type connectorSubmissionRow struct {
 }
 
 func (r connectorSubmissionRow) toJSON() gin.H {
-	headers := r.Manifest.HeadersTemplate
-	if headers == nil {
-		headers = map[string]string{}
-	}
-	query := r.Manifest.QueryParamsTemplate
-	if query == nil {
-		query = map[string]string{}
-	}
+	headers := maskConnectorHeadersTemplate(r.Manifest.HeadersTemplate)
+	query := maskConnectorHeadersTemplate(r.Manifest.QueryParamsTemplate)
 	schema := r.Manifest.ParamsSchema
 	if schema == nil {
 		schema = []ConnectorParamSchema{}
@@ -586,6 +580,7 @@ func (s *Server) approveConnectorSubmission(c *gin.Context) {
 		writeErr(c, http.StatusInternalServerError, err.Error())
 		return
 	}
+	s.recordAuditFromContext(c, s.ResolveAuditActorID(c, reviewerID), "connector.submission.approve", "connector_submission", subID, "success", "api", map[string]any{"submissionId": subID, "templateId": m.TemplateID, "name": m.Name})
 	c.JSON(http.StatusOK, gin.H{
 		"submission": updatedSub.toJSON(),
 		"template":   tpl.toJSON(),
@@ -635,5 +630,6 @@ func (s *Server) rejectConnectorSubmission(c *gin.Context) {
 		writeErr(c, http.StatusInternalServerError, err.Error())
 		return
 	}
+	s.recordAuditFromContext(c, s.ResolveAuditActorID(c, currentUserID(c)), "connector.submission.reject", "connector_submission", subID, "success", "api", map[string]any{"submissionId": subID, "note": note})
 	c.JSON(http.StatusOK, updated.toJSON())
 }

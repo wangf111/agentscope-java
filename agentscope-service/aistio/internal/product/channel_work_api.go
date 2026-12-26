@@ -327,6 +327,11 @@ func (s *Server) receiveChannelInbound(c *gin.Context) {
 			writeErr(c, 409, "chat target unavailable")
 			return
 		}
+		qUserID := s.ResolveDingTalkUserForQuota(ctx, ch.ChannelID, in.SenderID)
+		if qRes, qErr := s.EvaluateTokenQuota(ctx, qUserID, agent.AgentID, "dingtalk"); qErr == nil && qRes.Blocked {
+			c.JSON(200, gin.H{"reply": qRes.Message})
+			return
+		}
 		speaker := s.lookupChannelSpeaker(ctx, "", in)
 		c.JSON(200, gin.H{
 			"chat":        true,
@@ -370,6 +375,10 @@ func (s *Server) receiveChannelInbound(c *gin.Context) {
 		}
 		if e != nil {
 			writeErr(c, 409, "chat target unavailable")
+			return
+		}
+		if qRes, qErr := s.EvaluateTokenQuota(ctx, user, agent.AgentID, "dingtalk"); qErr == nil && qRes.Blocked {
+			c.JSON(200, gin.H{"reply": qRes.Message})
 			return
 		}
 		speaker := s.lookupChannelSpeaker(ctx, user, in)

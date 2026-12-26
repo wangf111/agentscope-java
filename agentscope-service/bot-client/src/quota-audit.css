@@ -1,0 +1,641 @@
+/* Token Quota Budget & Admin Audit Logs (0 inline style, 0 horizontal overflow) */
+
+.qa-page {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+  min-width: 0;
+  width: 100%;
+  overflow-y: auto;
+  overflow-x: hidden;
+  padding: 24px 28px 36px;
+  background: var(--bg, #f9fafb);
+  box-sizing: border-box;
+  gap: 18px;
+}
+
+.qa-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+  flex-wrap: wrap;
+}
+
+.qa-header-left {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+  flex: 1;
+}
+
+.qa-title-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.qa-title {
+  margin: 0;
+  font-size: 20px;
+  font-weight: 700;
+  color: var(--ink, #111827);
+  letter-spacing: -0.01em;
+}
+
+.qa-subtitle {
+  margin: 0;
+  font-size: 13px;
+  color: var(--muted, #6b7280);
+  line-height: 1.5;
+}
+
+.qa-header-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.qa-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 3px 10px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.qa-badge--admin {
+  background: #ede9fe;
+  color: #6d28d9;
+}
+
+.qa-badge--bot_admin {
+  background: #dbeafe;
+  color: #1d4ed8;
+}
+
+.qa-badge--member {
+  background: #f3f4f6;
+  color: #374151;
+}
+
+.qa-badge--scope {
+  background: #eff6ff;
+  color: #1d4ed8;
+}
+
+.qa-badge--warn {
+  background: #fef3c7;
+  color: #b45309;
+}
+
+.qa-badge--block {
+  background: #fee2e2;
+  color: #b91c1c;
+}
+
+.qa-badge--enabled {
+  background: #dcfce7;
+  color: #15803d;
+}
+
+.qa-badge--disabled {
+  background: #f3f4f6;
+  color: #6b7280;
+}
+
+.qa-badge--status-success {
+  background: #dcfce7;
+  color: #15803d;
+}
+
+.qa-badge--status-blocked {
+  background: #fee2e2;
+  color: #b91c1c;
+}
+
+.qa-badge--status-denied {
+  background: #fef3c7;
+  color: #b45309;
+}
+
+.qa-badge--status-failed {
+  background: #f3f4f6;
+  color: #4b5563;
+}
+
+.qa-tabs {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  border-bottom: 1px solid var(--border, #e5e7eb);
+  padding-bottom: 10px;
+  flex-wrap: wrap;
+}
+
+.qa-tab {
+  padding: 7px 14px;
+  border-radius: 8px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--muted, #6b7280);
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.qa-tab:hover {
+  background: #f3f4f6;
+  color: var(--ink, #111827);
+}
+
+.qa-tab--active {
+  background: var(--ink, #111827);
+  color: #ffffff;
+}
+
+.qa-btn {
+  padding: 7px 12px;
+  border-radius: 8px;
+  border: 1px solid var(--border, #d1d5db);
+  background: #ffffff;
+  color: var(--ink, #111827);
+  font-size: 13px;
+  font-weight: 500;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.qa-btn:hover:not(:disabled) {
+  background: #f3f4f6;
+}
+
+.qa-btn:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.qa-btn--primary {
+  background: var(--ink, #111827);
+  border-color: var(--ink, #111827);
+  color: #ffffff;
+}
+
+.qa-btn--primary:hover:not(:disabled) {
+  background: #1f2937;
+}
+
+.qa-btn--danger {
+  border-color: #fca5a5;
+  color: #b91c1c;
+  background: #fef2f2;
+}
+
+.qa-btn--danger:hover:not(:disabled) {
+  background: #fee2e2;
+}
+
+.qa-btn--sm {
+  padding: 4px 9px;
+  font-size: 12px;
+}
+
+.qa-banner {
+  padding: 11px 14px;
+  border-radius: 10px;
+  font-size: 13px;
+  line-height: 1.5;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.qa-banner--error {
+  background: #fef2f2;
+  border: 1px solid #fecaca;
+  color: #991b1b;
+}
+
+.qa-banner--warn {
+  background: #fffbeb;
+  border: 1px solid #fde68a;
+  color: #92400e;
+}
+
+.qa-banner--info {
+  background: #eff6ff;
+  border: 1px solid #bfdbfe;
+  color: #1e40af;
+}
+
+.qa-banner--success {
+  background: #f0fdf4;
+  border: 1px solid #bbf7d0;
+  color: #166534;
+}
+
+.qa-summary-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(190px, 1fr));
+  gap: 12px;
+  min-width: 0;
+}
+
+.qa-stat-card {
+  background: #ffffff;
+  border: 1px solid var(--border, #e5e7eb);
+  border-radius: 12px;
+  padding: 14px 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+
+.qa-stat-label {
+  font-size: 12px;
+  color: var(--muted, #6b7280);
+}
+
+.qa-stat-value {
+  font-size: 22px;
+  font-weight: 700;
+  color: var(--ink, #111827);
+  line-height: 1.2;
+}
+
+.qa-stat-hint {
+  font-size: 12px;
+  color: var(--muted, #6b7280);
+}
+
+.qa-card {
+  background: #ffffff;
+  border: 1px solid var(--border, #e5e7eb);
+  border-radius: 12px;
+  padding: 16px 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  min-width: 0;
+}
+
+.qa-card-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.qa-card-title {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 700;
+  color: var(--ink, #111827);
+}
+
+.qa-card-sub {
+  margin: 2px 0 0;
+  font-size: 12px;
+  color: var(--muted, #6b7280);
+}
+
+.qa-form-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+  gap: 12px;
+  min-width: 0;
+}
+
+.qa-field {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  min-width: 0;
+}
+
+.qa-field--wide {
+  grid-column: 1 / -1;
+}
+
+.qa-label {
+  font-size: 12px;
+  font-weight: 600;
+  color: #374151;
+}
+
+.qa-input,
+.qa-select {
+  width: 100%;
+  box-sizing: border-box;
+  padding: 7px 10px;
+  border-radius: 8px;
+  border: 1px solid var(--border, #d1d5db);
+  background: #ffffff;
+  color: var(--ink, #111827);
+  font-size: 13px;
+  min-width: 0;
+}
+
+.qa-input:focus,
+.qa-select:focus {
+  outline: 2px solid #2563eb;
+  outline-offset: 1px;
+}
+
+.qa-checkbox-row {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  color: #374151;
+  cursor: pointer;
+}
+
+.qa-form-actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.qa-progress-list {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+  gap: 12px;
+  min-width: 0;
+}
+
+.qa-progress-card {
+  border: 1px solid var(--border, #e5e7eb);
+  border-radius: 10px;
+  padding: 12px 14px;
+  background: #f9fafb;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+}
+
+.qa-progress-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.qa-progress-title {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--ink, #111827);
+  word-break: break-word;
+}
+
+.qa-progress-meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 12px;
+  color: var(--muted, #6b7280);
+  flex-wrap: wrap;
+}
+
+.qa-progress {
+  width: 100%;
+  height: 8px;
+  appearance: none;
+  -webkit-appearance: none;
+  border: none;
+  border-radius: 999px;
+  overflow: hidden;
+  background: #e5e7eb;
+  display: block;
+}
+
+.qa-progress::-webkit-progress-bar {
+  background: #e5e7eb;
+  border-radius: 999px;
+}
+
+.qa-progress--ok::-webkit-progress-value {
+  background: #2563eb;
+  border-radius: 999px;
+}
+
+.qa-progress--ok::-moz-progress-bar {
+  background: #2563eb;
+  border-radius: 999px;
+}
+
+.qa-progress--warn::-webkit-progress-value {
+  background: #d97706;
+  border-radius: 999px;
+}
+
+.qa-progress--warn::-moz-progress-bar {
+  background: #d97706;
+  border-radius: 999px;
+}
+
+.qa-progress--danger::-webkit-progress-value {
+  background: #dc2626;
+  border-radius: 999px;
+}
+
+.qa-progress--danger::-moz-progress-bar {
+  background: #dc2626;
+  border-radius: 999px;
+}
+
+.qa-table-wrap {
+  width: 100%;
+  max-width: 100%;
+  overflow-x: auto;
+  min-width: 0;
+}
+
+.qa-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 13px;
+  min-width: 0;
+}
+
+.qa-table th,
+.qa-table td {
+  padding: 10px 10px;
+  text-align: left;
+  border-bottom: 1px solid #f3f4f6;
+  vertical-align: middle;
+}
+
+.qa-table th {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--muted, #6b7280);
+  background: #f9fafb;
+  white-space: nowrap;
+}
+
+.qa-cell-progress {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 130px;
+}
+
+.qa-cell-sub {
+  font-size: 11px;
+  color: var(--muted, #6b7280);
+}
+
+.qa-cell-mono {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 12px;
+  word-break: break-all;
+}
+
+.qa-audit-time {
+  white-space: nowrap;
+  word-break: keep-all;
+}
+
+.qa-cell-summary {
+  max-width: 280px;
+  font-size: 12px;
+  color: #374151;
+  word-break: break-word;
+  line-height: 1.45;
+}
+
+.qa-actions-cell {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.qa-filter-bar {
+  display: flex;
+  align-items: flex-end;
+  gap: 10px;
+  flex-wrap: wrap;
+  min-width: 0;
+}
+
+.qa-filter-item {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 130px;
+  flex: 1 1 140px;
+  max-width: 220px;
+}
+
+.qa-filter-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.qa-pagination {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  padding-top: 4px;
+  font-size: 12px;
+  color: var(--muted, #6b7280);
+}
+
+.qa-pagination-btns {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.qa-empty {
+  padding: 24px 12px;
+  text-align: center;
+  color: var(--muted, #6b7280);
+  font-size: 13px;
+}
+
+/* Lightweight strip inside TokenUsageView */
+.qa-usage-strip {
+  background: #ffffff;
+  border: 1px solid var(--border, #e5e7eb);
+  border-radius: 12px;
+  padding: 12px 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+}
+
+.qa-usage-strip-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.qa-usage-strip-title {
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--ink, #111827);
+}
+
+/* Dismissible warning banner above chat composer */
+.qa-chat-warning {
+  margin: 0 16px 8px;
+  padding: 9px 12px;
+  border-radius: 10px;
+  background: #fffbeb;
+  border: 1px solid #fde68a;
+  color: #92400e;
+  font-size: 12px;
+  line-height: 1.45;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.qa-chat-warning-close {
+  border: none;
+  background: transparent;
+  color: #92400e;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+  padding: 2px 6px;
+}
+
+@media (max-width: 1180px) {
+  .qa-page {
+    padding: 18px 18px 28px;
+  }
+  .qa-table th,
+  .qa-table td {
+    padding: 8px 8px;
+    font-size: 12px;
+  }
+  .qa-cell-summary {
+    max-width: 210px;
+  }
+}

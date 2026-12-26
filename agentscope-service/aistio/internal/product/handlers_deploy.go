@@ -374,6 +374,13 @@ func (s *Server) triggerDeploymentWebhook(c *gin.Context) {
 }
 
 func (s *Server) fireDeployment(ctx context.Context, d deployRow, message string) (deployRow, error) {
+	if qErr := s.CheckQuotaBeforeTurn(ctx, d.OwnerID, d.AgentID, "deployment"); qErr != nil {
+		now := nowMillis()
+		_, _ = s.db.Pool.Exec(ctx,
+			"UPDATE deployments SET last_run_at=$1, last_status=$2, updated_at=$1 WHERE deployment_id=$3",
+			now, "quota_blocked", d.DeploymentID)
+		return d, qErr
+	}
 	if _, err := s.validateEnvironmentBinding(ctx, d.OwnerID, d.EnvironmentID); err != nil {
 		return d, err
 	}

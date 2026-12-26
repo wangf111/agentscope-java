@@ -16,6 +16,7 @@ export type View =
   | { kind: "admin-roles" }
   | { kind: "usage" }
   | { kind: "model-config" }
+  | { kind: "quota-audit" }
   | { kind: "bot"; agentId: string }
   | { kind: "group"; groupId: string }
   | { kind: "thread"; threadId: string };
@@ -110,6 +111,7 @@ export function Sidebar({
   onAdminRoles,
   onUsage,
   onModelConfig,
+  onQuotaAudit,
   onOpen,
   onRefresh,
   onLogout,
@@ -122,6 +124,7 @@ export function Sidebar({
   onAdminRoles?: () => void;
   onUsage?: () => void;
   onModelConfig?: () => void;
+  onQuotaAudit?: () => void;
   onOpen: (view: View) => void;
   onRefresh: () => Promise<void>;
   onLogout: () => void;
@@ -845,6 +848,9 @@ export function Sidebar({
             ) : null}
             {onModelConfig ? (
               <button className="sheet-item" onClick={() => { setUserMenu(false); onModelConfig(); }}>模型配置</button>
+            ) : null}
+            {onQuotaAudit ? (
+              <button className="sheet-item" onClick={() => { setUserMenu(false); onQuotaAudit(); }}>配额与审计</button>
             ) : null}
             {allowManageRoles && onAdminRoles ? (
               <button className="sheet-item" onClick={() => { setUserMenu(false); onAdminRoles(); }}>成员与角色管理</button>

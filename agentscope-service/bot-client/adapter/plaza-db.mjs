@@ -281,4 +281,61 @@ export class PlazaDbClient {
     const qs = new URLSearchParams({ actorUserId: String(actorUserId || "") });
     return this.request("DELETE", `/models/conversations/${encodeURIComponent(sessionId)}?${qs.toString()}`);
   }
+
+  // Token Quota Budget & Admin Audit Logs
+  listQuotaRules(actorUserId) {
+    const qs = new URLSearchParams({ actorUserId: String(actorUserId || "") });
+    return this.request("GET", `/quota/rules?${qs.toString()}`);
+  }
+  createQuotaRule(payload) {
+    return this.request("POST", "/quota/rules", payload);
+  }
+  updateQuotaRule(id, payload) {
+    return this.request("PUT", `/quota/rules/${encodeURIComponent(id)}`, payload);
+  }
+  deleteQuotaRule(id, actorUserId) {
+    const qs = new URLSearchParams({ actorUserId: String(actorUserId || "") });
+    return this.request("DELETE", `/quota/rules/${encodeURIComponent(id)}?${qs.toString()}`);
+  }
+  getQuotaStatus({ actorUserId = "", agentId = "" } = {}) {
+    const qs = new URLSearchParams();
+    if (actorUserId) qs.set("actorUserId", String(actorUserId));
+    if (agentId) qs.set("agentId", String(agentId));
+    const suffix = qs.toString() ? `?${qs.toString()}` : "";
+    return this.request("GET", `/quota/status${suffix}`);
+  }
+  checkQuota(actorUserId, agentId = "", source = "web") {
+    const qs = new URLSearchParams();
+    if (actorUserId) qs.set("actorUserId", String(actorUserId));
+    if (agentId) qs.set("agentId", String(agentId));
+    if (source) qs.set("source", String(source));
+    const suffix = qs.toString() ? `?${qs.toString()}` : "";
+    return this.request("GET", `/quota/check${suffix}`);
+  }
+  listAuditLogs({
+    actorUserId = "",
+    limit,
+    offset,
+    from = "",
+    to = "",
+    actor = "",
+    action = "",
+    targetType = "",
+    targetId = "",
+    status = "",
+  } = {}) {
+    const qs = new URLSearchParams();
+    if (actorUserId) qs.set("actorUserId", String(actorUserId));
+    if (limit !== undefined && limit !== null && String(limit) !== "") qs.set("limit", String(limit));
+    if (offset !== undefined && offset !== null && String(offset) !== "") qs.set("offset", String(offset));
+    if (from) qs.set("from", String(from));
+    if (to) qs.set("to", String(to));
+    if (actor) qs.set("actor", String(actor));
+    if (action) qs.set("action", String(action));
+    if (targetType) qs.set("targetType", String(targetType));
+    if (targetId) qs.set("targetId", String(targetId));
+    if (status) qs.set("status", String(status));
+    const suffix = qs.toString() ? `?${qs.toString()}` : "";
+    return this.request("GET", `/audit/logs${suffix}`);
+  }
 }

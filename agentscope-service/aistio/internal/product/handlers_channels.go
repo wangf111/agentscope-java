@@ -549,6 +549,7 @@ func (s *Server) createChannel(c *gin.Context) {
 	}
 	_ = s.syncAgentBindingsFromChannel(c.Request.Context(), owner, channelID, bindings)
 	ch, _ := s.loadChannel(c.Request.Context(), channelID)
+	s.recordAuditFromContext(c, s.ResolveAuditActorID(c, currentUserID(c)), "channel.create", "channel", channelID, "success", "api", map[string]any{"channelId": channelID, "type": ch.Type, "defaultAgentId": deref(ch.DefaultAgentID), "properties": maskChannelProperties(parseJSONRaw(deref(ch.PropertiesJSON)))})
 	c.JSON(http.StatusOK, ch.detailJSON(true))
 }
 
@@ -658,6 +659,7 @@ func (s *Server) updateChannel(c *gin.Context) {
 		_ = s.syncAgentBindingsFromChannel(c.Request.Context(), ch.OwnerID, channelID, bindings)
 	}
 	out, _ := s.loadChannel(c.Request.Context(), channelID)
+	s.recordAuditFromContext(c, s.ResolveAuditActorID(c, currentUserID(c)), "channel.update", "channel", channelID, "success", "api", map[string]any{"channelId": channelID, "type": out.Type, "defaultAgentId": deref(out.DefaultAgentID), "properties": maskChannelProperties(parseJSONRaw(deref(out.PropertiesJSON)))})
 	c.JSON(http.StatusOK, out.detailJSON(true))
 }
 
@@ -676,6 +678,7 @@ func (s *Server) deleteChannel(c *gin.Context) {
 	}
 	_, _ = s.db.Pool.Exec(c.Request.Context(),
 		`DELETE FROM agent_bindings WHERE owner_id=$1 AND channel_id=$2`, owner, channelID)
+	s.recordAuditFromContext(c, s.ResolveAuditActorID(c, currentUserID(c)), "channel.delete", "channel", channelID, "success", "api", map[string]any{"channelId": channelID})
 	c.Status(http.StatusNoContent)
 }
 
@@ -706,6 +709,11 @@ func (s *Server) setChannelDisabled(c *gin.Context, disabled bool) {
 		writeErr(c, http.StatusNotFound, "Channel not found: "+c.Param("channelId"))
 		return
 	}
+	chAct := "channel.enable"
+	if disabled {
+		chAct = "channel.disable"
+	}
+	s.recordAuditFromContext(c, s.ResolveAuditActorID(c, currentUserID(c)), chAct, "channel", c.Param("channelId"), "success", "api", map[string]any{"channelId": c.Param("channelId"), "disabled": disabled})
 	c.Status(http.StatusNoContent)
 }
 
@@ -743,6 +751,7 @@ func (s *Server) setChannelDefault(c *gin.Context) {
 		writeErr(c, http.StatusNotFound, "Channel not found: "+channelID)
 		return
 	}
+	s.recordAuditFromContext(c, s.ResolveAuditActorID(c, currentUserID(c)), "channel.default_agent.update", "channel", channelID, "success", "api", map[string]any{"channelId": channelID, "defaultAgentId": agentID})
 	c.Status(http.StatusNoContent)
 }
 
@@ -983,6 +992,7 @@ func (s *Server) replaceAgentBindings(c *gin.Context) {
 			`UPDATE channels SET bindings_json=$1, updated_at=$2 WHERE channel_id=$3 AND owner_id=$4`,
 			mustJSON(bindings), now, channelID, owner)
 	}
+	s.recordAuditFromContext(c, s.ResolveAuditActorID(c, currentUserID(c)), "channel.binding.replace", "agent", agentID, "success", "api", map[string]any{"agentId": agentID, "bindingCount": len(out)})
 	c.JSON(http.StatusOK, out)
 }
 
@@ -1040,6 +1050,7 @@ func (s *Server) addAgentBinding(c *gin.Context) {
 		`INSERT INTO agent_bindings (owner_id, agent_id, channel_id, binding_index, tier, payload_json, created_at)
 		 VALUES ($1,$2,$3,$4,$5,$6,$7)`,
 		owner, agentID, req.ChannelID, index, tier, mustJSON(payload), now)
+	s.recordAuditFromContext(c, s.ResolveAuditActorID(c, currentUserID(c)), "channel.binding.add", "agent", agentID, "success", "api", map[string]any{"agentId": agentID, "channelId": req.ChannelID, "tier": tier, "index": index})
 	c.JSON(http.StatusOK, bindingView(req.ChannelID, index, tier, payload))
 }
 
@@ -1098,6 +1109,7 @@ func (s *Server) updateAgentBinding(c *gin.Context) {
 		`UPDATE agent_bindings SET tier=$1, payload_json=$2
 		 WHERE owner_id=$3 AND agent_id=$4 AND channel_id=$5 AND binding_index=$6`,
 		tier, mustJSON(payload), owner, agentID, channelID, index)
+	s.recordAuditFromContext(c, s.ResolveAuditActorID(c, currentUserID(c)), "channel.binding.update", "agent", agentID, "success", "api", map[string]any{"agentId": agentID, "channelId": channelID, "tier": tier, "index": index})
 	c.JSON(http.StatusOK, bindingView(channelID, index, tier, payload))
 }
 
@@ -1139,6 +1151,7 @@ func (s *Server) deleteAgentBinding(c *gin.Context) {
 		return
 	}
 	_ = s.syncAgentBindingsFromChannel(c.Request.Context(), owner, channelID, mustJSON(bindings))
+	s.recordAuditFromContext(c, s.ResolveAuditActorID(c, currentUserID(c)), "channel.binding.delete", "agent", agentID, "success", "api", map[string]any{"agentId": agentID, "channelId": channelID, "index": index})
 	c.Status(http.StatusNoContent)
 }
 

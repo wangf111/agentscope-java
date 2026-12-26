@@ -1,6 +1,16 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { api } from "./api";
 import {
+  clampProgressPercent,
+  formatQuotaPercent,
+  formatQuotaTokens,
+  progressTone,
+  quotaActionLabel,
+  quotaPeriodLabel,
+  quotaScopeLabel,
+  type QuotaStatusResponse,
+} from "./quotaAudit";
+import {
   computeDailyBarMetrics,
   computeHorizontalBarWidth,
   formatTokensCompact,
@@ -130,6 +140,7 @@ export function TokenUsageView({ onBack }: { onBack: () => void }) {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [summary, setSummary] = useState<TokenUsageSummary | null>(null);
+  const [quotaStatus, setQuotaStatus] = useState<QuotaStatusResponse | null>(null);
   const [adminTab, setAdminTab] = useState<AdminRankTab>("department");
 
   const loadSummary = useCallback(
@@ -156,6 +167,7 @@ export function TokenUsageView({ onBack }: { onBack: () => void }) {
 
   useEffect(() => {
     loadSummary("7d");
+    void api.getQuotaStatus().then((st) => setQuotaStatus(st || null)).catch(() => undefined);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
@@ -263,6 +275,43 @@ export function TokenUsageView({ onBack }: { onBack: () => void }) {
           </span>
         ) : null}
       </div>
+
+      {quotaStatus?.myStatus?.matchedRules?.length ? (
+        <section className="qa-usage-strip">
+          <div className="qa-usage-strip-head">
+            <span className="qa-usage-strip-title">本人配额进度</span>
+            {quotaStatus.myStatus.message ? (
+              <span className={`qa-badge qa-badge--${quotaStatus.myStatus.blocked ? "block" : "warn"}`}>
+                {quotaStatus.myStatus.message}
+              </span>
+            ) : null}
+          </div>
+          <div className="qa-progress-list">
+            {quotaStatus.myStatus.matchedRules.map((m) => (
+              <div className="qa-progress-card" key={m.ruleId}>
+                <div className="qa-progress-top">
+                  <span className="qa-progress-title">
+                    {quotaPeriodLabel(m.period)} · {quotaScopeLabel(m.scopeType)}
+                  </span>
+                  <span className={`qa-badge qa-badge--${m.action}`}>{quotaActionLabel(m.action)}</span>
+                </div>
+                <progress
+                  className={`qa-progress qa-progress--${progressTone(m)}`}
+                  max={100}
+                  value={clampProgressPercent(m.usagePercent)}
+                  aria-label={`${quotaScopeLabel(m.scopeType)}配额使用率`}
+                />
+                <div className="qa-progress-meta">
+                  <span>
+                    已用 {formatQuotaTokens(m.usedTokens)} / 上限 {formatQuotaTokens(m.limitTokens)} Token
+                  </span>
+                  <span>{formatQuotaPercent(m.usagePercent)}</span>
+                </div>
+              </div>
+            ))}
+          </div>
+        </section>
+      ) : null}
 
       {validationError ? (
         <div className="tu-banner tu-banner--error" role="alert">

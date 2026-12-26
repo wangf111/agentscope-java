@@ -14,6 +14,7 @@ import { BotPlazaPortalView } from "./BotPlazaPortalView";
 import { EnterpriseRolesView } from "./EnterpriseRolesView";
 import { TokenUsageView } from "./TokenUsageView";
 import { ModelConfigView } from "./ModelConfigView";
+import { QuotaAuditView } from "./QuotaAuditView";
 import { ChatModelSwitcher } from "./ChatModelSwitcher";
 import { canManageBots, canManageRoles, canReviewPortal } from "./enterpriseRoles";
 import { DesktopSettingsModal, getDesktopBridge } from "./DesktopSettingsModal";
@@ -120,6 +121,14 @@ export default function App() {
   const [home, setHome] = useState<any>(null);
   const [view, setView] = useState<View>({ kind: "plaza" });
   const [error, setError] = useState("");
+  const prevViewRef = useRef<View>(view);
+
+  useEffect(() => {
+    if (prevViewRef.current !== view) {
+      prevViewRef.current = view;
+      setError("");
+    }
+  }, [view]);
   const [needCredential, setNeedCredential] = useState(false);
   const [navOpen, setNavOpen] = useState(false);
   const [detailOpen, setDetailOpen] = useState(false);
@@ -244,6 +253,10 @@ export default function App() {
           setView({ kind: "model-config" });
           setNavOpen(false);
         }}
+        onQuotaAudit={() => {
+          setView({ kind: "quota-audit" });
+          setNavOpen(false);
+        }}
         onOpen={(next) => {
           setView(next);
           setNavOpen(false);
@@ -300,6 +313,13 @@ export default function App() {
         ) : null}
         {view.kind === "model-config" ? (
           <ModelConfigView
+            user={home?.user}
+            bots={home?.bots || []}
+            onBack={() => setView({ kind: "plaza" })}
+          />
+        ) : null}
+        {view.kind === "quota-audit" ? (
+          <QuotaAuditView
             user={home?.user}
             bots={home?.bots || []}
             onBack={() => setView({ kind: "plaza" })}
@@ -662,6 +682,7 @@ function BotChat({
   const [messages, setMessages] = useState<any[]>([]);
   const [text, setText] = useState("");
   const [sending, setSending] = useState(false);
+  const [quotaWarning, setQuotaWarning] = useState("");
   const [running, setRunning] = useState(false);
   const [interrupting, setInterrupting] = useState(false);
   const [liveThinking, setLiveThinking] = useState("");
@@ -887,7 +908,10 @@ function BotChat({
       const fileHint = uploads.length
         ? `\n\n请处理工作区文件：\n${uploads.map((item) => item.path).join("\n")}\n交付结果请写到 outbox/。`
         : "";
-      await api.chat(agentId, detail.session_id, `${text.trim()}${fileHint}`.trim());
+      const chatRes = await api.chat(agentId, detail.session_id, `${text.trim()}${fileHint}`.trim());
+      if (chatRes?.quotaWarning) {
+        setQuotaWarning(chatRes.quotaWarning);
+      }
       setText("");
       setUploads([]);
       stick.stickNow();
@@ -1081,6 +1105,14 @@ function BotChat({
         onCollapsedChange={setConfirmPopoverCollapsed}
         onDecide={handleToolDecision}
       />
+      {quotaWarning ? (
+        <div className="qa-chat-warning" role="status">
+          <span>{quotaWarning}</span>
+          <button type="button" className="qa-chat-warning-close" onClick={() => setQuotaWarning("")}>
+            关闭
+          </button>
+        </div>
+      ) : null}
       <div className="composer">
         <div className="plus-wrap">
           <button className="icon-btn" onClick={() => setPlusOpen((value) => !value)} title="更多">＋</button>
