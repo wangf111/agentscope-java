@@ -1,4 +1,8 @@
 import {
+  canReviewPortal,
+  requireEnterpriseRole,
+} from "./enterprise-rbac.mjs";
+import {
   buildSanitizedBotPackage,
   extractMissingCredentialRequirements,
   safePackageFilename,
@@ -14,8 +18,7 @@ import {
 } from "./java.mjs";
 
 function isPortalAdmin(user) {
-  const roles = Array.isArray(user?.roles) ? user.roles : [];
-  return roles.some((r) => ["admin", "owner", "reviewer"].includes(String(r)));
+  return canReviewPortal(user);
 }
 
 async function buildPackageFromAgent(user, agentId, overrides = {}) {
@@ -158,6 +161,7 @@ export async function handleBotPortalRoute({
 
   // 3. POST /bot-plaza/portal/preview-export
   if (method === "POST" && pathname === "/bot-plaza/portal/preview-export") {
+    requireEnterpriseRole(user, "bot_admin", "admin");
     const body = await readJson(req);
     const agentId = String(body.agent_id || "").trim();
     if (!agentId) {
@@ -181,6 +185,7 @@ export async function handleBotPortalRoute({
 
   // 4. POST /bot-plaza/portal/submissions
   if (method === "POST" && pathname === "/bot-plaza/portal/submissions") {
+    requireEnterpriseRole(user, "bot_admin", "admin");
     const body = await readJson(req);
     let pkg;
     const sourceAgentId = String(body.agent_id || body.source_agent_id || "").trim();
@@ -216,7 +221,7 @@ export async function handleBotPortalRoute({
 
   // 5. POST /bot-plaza/portal/listings/direct (Admin direct publish)
   if (method === "POST" && pathname === "/bot-plaza/portal/listings/direct") {
-    requireRole(user, "admin", "owner", "reviewer");
+    requireEnterpriseRole(user, "reviewer", "admin");
     const body = await readJson(req);
     let pkg;
     const sourceAgentId = String(body.agent_id || body.source_agent_id || "").trim();
@@ -260,7 +265,7 @@ export async function handleBotPortalRoute({
   // 6. POST /bot-plaza/portal/submissions/:id/review
   const reviewMatch = pathname.match(/^\/bot-plaza\/portal\/submissions\/([^/]+)\/review$/);
   if (method === "POST" && reviewMatch) {
-    requireRole(user, "reviewer", "admin", "owner");
+    requireEnterpriseRole(user, "reviewer", "admin");
     const submissionId = decodeURIComponent(reviewMatch[1]);
     const body = await readJson(req);
     const decision = String(body.decision || "").trim().toLowerCase();
@@ -323,7 +328,7 @@ export async function handleBotPortalRoute({
   // 9. PATCH /bot-plaza/portal/listings/:id (Admin archive/update)
   const listingPatchMatch = pathname.match(/^\/bot-plaza\/portal\/listings\/([^/]+)$/);
   if (method === "PATCH" && listingPatchMatch) {
-    requireRole(user, "admin", "owner", "reviewer");
+    requireEnterpriseRole(user, "reviewer", "admin");
     const listingId = decodeURIComponent(listingPatchMatch[1]);
     const body = await readJson(req);
     const updated = await plazaDb.patchPortalListing(listingId, body);

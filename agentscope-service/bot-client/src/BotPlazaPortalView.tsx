@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState, type ChangeEvent } from "react";
 import { api, getToken } from "./api";
+import { canManageBots, canReviewPortal } from "./enterpriseRoles";
 
 type PortalTab = "catalog" | "mine" | "review";
 
@@ -200,8 +201,8 @@ export function BotPlazaPortalView({
   onRefresh: () => void | Promise<void>;
   desktopImportSignal?: { seq: number; rawText: string; fileName?: string } | null;
 }) {
-  const roles: string[] = home?.user?.roles || [];
-  const isAdmin = roles.some((r) => ["admin", "owner", "reviewer"].includes(r));
+  const isBotAdmin = canManageBots(home?.user);
+  const isAdmin = canReviewPortal(home?.user);
   const myBots: any[] = home?.bots || [];
 
   const [tab, setTab] = useState<PortalTab>("catalog");
@@ -529,13 +530,15 @@ export function BotPlazaPortalView({
           >
             导入 .agentscope-bot.json
           </button>
-          <button
-            type="button"
-            className="bp-btn bp-btn-primary"
-            onClick={() => openSubmitModal("submit")}
-          >
-            提交我的 Bot
-          </button>
+          {isBotAdmin ? (
+            <button
+              type="button"
+              className="bp-btn bp-btn-primary"
+              onClick={() => openSubmitModal("submit")}
+            >
+              提交我的 Bot
+            </button>
+          ) : null}
           {isAdmin ? (
             <button
               type="button"
@@ -577,15 +580,17 @@ export function BotPlazaPortalView({
           >
             广场目录
           </button>
-          <button
-            type="button"
-            role="tab"
-            aria-selected={tab === "mine"}
-            className={`bp-tab ${tab === "mine" ? "active" : ""}`}
-            onClick={() => switchTab("mine")}
-          >
-            我的提交
-          </button>
+          {isBotAdmin ? (
+            <button
+              type="button"
+              role="tab"
+              aria-selected={tab === "mine"}
+              className={`bp-tab ${tab === "mine" ? "active" : ""}`}
+              onClick={() => switchTab("mine")}
+            >
+              我的提交
+            </button>
+          ) : null}
           {isAdmin ? (
             <button
               type="button"

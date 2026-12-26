@@ -24,11 +24,17 @@ const emptyParam = (): ParamField => ({
 
 export function ConnectorMarketplaceView({
   isAdmin,
+  canManageTemplates,
+  canReview,
   onBack,
 }: {
   isAdmin: boolean;
+  canManageTemplates?: boolean;
+  canReview?: boolean;
   onBack: () => void;
 }) {
+  const allowTemplates = canManageTemplates ?? isAdmin;
+  const allowReview = canReview ?? isAdmin;
   const [activeTab, setActiveTab] = useState<"browse" | "mine" | "admin">("browse");
   const [pendingCount, setPendingCount] = useState(0);
   const [templates, setTemplates] = useState<any[]>([]);
@@ -61,9 +67,9 @@ export function ConnectorMarketplaceView({
     setLoading(true);
     setError("");
     try {
-      const data = await api.connectorTemplates(isAdmin);
+      const data = await api.connectorTemplates(allowTemplates || allowReview);
       setTemplates(Array.isArray(data?.items) ? data.items : []);
-      if (isAdmin) {
+      if (allowReview) {
         try {
           const subRes = await api.connectorSubmissions("pending");
           if (typeof subRes?.pendingCount === "number") {
@@ -82,7 +88,7 @@ export function ConnectorMarketplaceView({
 
   useEffect(() => {
     void load();
-  }, [isAdmin]);
+  }, [allowTemplates, allowReview]);
 
   useEffect(() => {
     if (!detailTpl) return;
@@ -199,7 +205,7 @@ export function ConnectorMarketplaceView({
           <p>浏览、提交与审批远程 MCP 连接器模板；在任意 Bot 详情右侧栏即可一键选配、填参与启停。</p>
         </div>
         <div className="cm-header-actions">
-          {isAdmin && activeTab === "browse" && (
+          {allowTemplates && activeTab === "browse" && (
             <button
               type="button"
               className="cm-btn cm-btn-primary"
@@ -222,14 +228,16 @@ export function ConnectorMarketplaceView({
         >
           浏览市场
         </button>
-        <button
-          type="button"
-          className={`cm-tab ${activeTab === "mine" ? "active" : ""}`}
-          onClick={() => setActiveTab("mine")}
-        >
-          我的提交
-        </button>
-        {isAdmin && (
+        {allowTemplates && (
+          <button
+            type="button"
+            className={`cm-tab ${activeTab === "mine" ? "active" : ""}`}
+            onClick={() => setActiveTab("mine")}
+          >
+            我的提交
+          </button>
+        )}
+        {allowReview && (
           <button
             type="button"
             className={`cm-tab ${activeTab === "admin" ? "active" : ""}`}
@@ -241,11 +249,11 @@ export function ConnectorMarketplaceView({
         )}
       </nav>
 
-      {activeTab === "mine" && (
+      {activeTab === "mine" && allowTemplates && (
         <ConnectorApprovalPanel mode="mine" onApproved={() => void load()} />
       )}
 
-      {activeTab === "admin" && isAdmin && (
+      {activeTab === "admin" && allowReview && (
         <ConnectorApprovalPanel
           mode="admin"
           onApproved={() => void load()}
@@ -258,7 +266,7 @@ export function ConnectorMarketplaceView({
           {error && <div className="cm-banner cm-banner-error" role="alert">{error}</div>}
           {notice && <div className="cm-banner cm-banner-success">{notice}</div>}
 
-          {showCreate && isAdmin && (
+          {showCreate && allowTemplates && (
             <section className="cm-panel">
               <div className="cm-panel-head">
                 <h3>管理员直接上架连接器模板</h3>
@@ -567,7 +575,7 @@ export function ConnectorMarketplaceView({
                         >
                           查看详情
                         </button>
-                        {isAdmin && (
+                        {allowTemplates && (
                           <button
                             type="button"
                             className="cm-btn cm-btn-sm"
@@ -576,7 +584,7 @@ export function ConnectorMarketplaceView({
                             {tpl.published ? "下架" : "重新上架"}
                           </button>
                         )}
-                        {isAdmin && !tpl.builtin && !isConfirming && (
+                        {allowTemplates && !tpl.builtin && !isConfirming && (
                           <button
                             type="button"
                             className="cm-btn cm-btn-sm cm-btn-danger"

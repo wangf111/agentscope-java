@@ -4,13 +4,76 @@ import fs from "node:fs";
 const DEFAULT_AUTH_URI = "https://testbgi-iam.genomics.cn/esc-sso/oauth2.0/authorize";
 const DEFAULT_TOKEN_URI = "https://testbgi-iam.genomics.cn/esc-sso/oauth2.0/accessToken";
 const DEFAULT_PROFILE_URI = "https://testbgi-iam.genomics.cn/esc-sso/oauth2.0/profile";
-const USER_NAME_PATHS = [["id"], ["attributes", "account_no"], ["userName"]];
+
+const USER_NAME_PATHS = [
+  ["id"],
+  ["attributes", "account_no"],
+  ["userName"],
+  ["username"],
+  ["attributes", "username"],
+  ["attributes", "employeeNo"],
+];
+
+const EMPLOYEE_NO_PATHS = [
+  ["attributes", "account_no"],
+  ["attributes", "employeeNo"],
+  ["attributes", "jobNumber"],
+  ["attributes", "workNo"],
+  ["employeeNo"],
+  ["jobNumber"],
+  ["workNo"],
+  ["id"],
+];
+
 const REAL_NAME_PATHS = [
   ["attributes", "realName"],
   ["attributes", "cn"],
   ["attributes", "displayName"],
   ["attributes", "name"],
   ["realName"],
+  ["displayName"],
+  ["name"],
+];
+
+const EMAIL_PATHS = [
+  ["attributes", "email"],
+  ["attributes", "mail"],
+  ["email"],
+  ["mail"],
+];
+
+const DEPARTMENT_PATHS = [
+  ["attributes", "department"],
+  ["attributes", "deptName"],
+  ["attributes", "orgName"],
+  ["attributes", "departmentName"],
+  ["department"],
+  ["deptName"],
+  ["orgName"],
+  ["departmentName"],
+];
+
+const DINGTALK_UNION_ID_PATHS = [
+  ["attributes", "dingtalkUnionId"],
+  ["attributes", "dingtalk_union_id"],
+  ["attributes", "unionId"],
+  ["dingtalkUnionId"],
+  ["dingtalk_union_id"],
+];
+
+const DINGTALK_STAFF_ID_PATHS = [
+  ["attributes", "dingtalkStaffId"],
+  ["attributes", "dingtalk_staff_id"],
+  ["attributes", "staffId"],
+  ["dingtalkStaffId"],
+  ["dingtalk_staff_id"],
+];
+
+const EXTERNAL_SUB_PATHS = [
+  ["id"],
+  ["sub"],
+  ["attributes", "account_no"],
+  ["userName"],
 ];
 
 function textAt(root, path) {
@@ -20,8 +83,7 @@ function textAt(root, path) {
     current = current[segment];
   }
   if (current == null || typeof current === "object") return "";
-  const text = String(current).trim();
-  return text;
+  return String(current).trim();
 }
 
 function firstText(root, paths) {
@@ -46,13 +108,11 @@ export function loadUmsConfig() {
     profileUri: process.env.OAUTH2_UMS_USER_INFO_URI || DEFAULT_PROFILE_URI,
     publicBase: (process.env.BOT_PUBLIC_BASE || "http://localhost:52774").replace(/\/$/, ""),
   };
-  if (!config.clientId || !config.clientSecret) {
-    const localYml = "D:/git_info_all/bgi-data-platform/ai-platform/src/main/resources/application-dev.yml";
-    if (fs.existsSync(localYml)) {
-      const text = fs.readFileSync(localYml, "utf8");
-      config.clientId = config.clientId || readYamlValue(text, "client-id");
-      config.clientSecret = config.clientSecret || readYamlValue(text, "client-secret");
-    }
+  const explicitFile = String(process.env.SSO_CONFIG_FILE || "").trim();
+  if ((!config.clientId || !config.clientSecret) && explicitFile && fs.existsSync(explicitFile)) {
+    const text = fs.readFileSync(explicitFile, "utf8");
+    config.clientId = config.clientId || readYamlValue(text, "client-id");
+    config.clientSecret = config.clientSecret || readYamlValue(text, "client-secret");
   }
   config.redirectUri =
     process.env.OAUTH2_UMS_REDIRECT_URI || `${config.publicBase}/bot-plaza/auth/sso/callback`;
@@ -66,7 +126,13 @@ export function extractUmsProfile(body) {
   }
   return {
     username,
+    employeeNo: firstText(body, EMPLOYEE_NO_PATHS) || username,
     displayName: firstText(body, REAL_NAME_PATHS) || username,
+    email: firstText(body, EMAIL_PATHS),
+    department: firstText(body, DEPARTMENT_PATHS),
+    dingtalkUnionId: firstText(body, DINGTALK_UNION_ID_PATHS),
+    dingtalkStaffId: firstText(body, DINGTALK_STAFF_ID_PATHS),
+    externalSub: firstText(body, EXTERNAL_SUB_PATHS) || username,
   };
 }
 

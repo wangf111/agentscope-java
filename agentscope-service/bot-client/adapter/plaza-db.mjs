@@ -186,4 +186,27 @@ export class PlazaDbClient {
   rollbackEvolutionVersion(agentId, payload) {
     return this.request("POST", `/evolution/${encodeURIComponent(agentId)}/rollback`, payload);
   }
+
+  // Enterprise SSO Profiles, Encrypted Credentials & 4-Tier RBAC
+  upsertEnterpriseProfile(payload) {
+    return this.request("POST", "/enterprise/profiles/upsert", payload);
+  }
+  listEnterpriseUsers() {
+    return this.request("GET", "/enterprise/users");
+  }
+  getEnterpriseUser(userId) {
+    return this.request("GET", `/enterprise/users/${encodeURIComponent(userId)}`);
+  }
+  putEnterpriseUserRoles(userId, roles, grantedBy = "") {
+    return this.request("PUT", `/enterprise/users/${encodeURIComponent(userId)}/roles`, {
+      roles,
+      granted_by: grantedBy,
+    });
+  }
+  getEnterpriseSsoCredential(userId) {
+    return this.request("GET", `/enterprise/sso-credentials/${encodeURIComponent(userId)}`);
+  }
+  putEnterpriseSsoCredential(userId, secret) {
+    return this.request("PUT", `/enterprise/sso-credentials/${encodeURIComponent(userId)}`, { secret });
+  }
 }

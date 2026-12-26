@@ -48,6 +48,8 @@ function emptyState() {
     sessions: {},
     schedules: {},
     ssoAccounts: {},
+    enterpriseProfiles: {},
+    enterpriseRoles: {},
   };
 }
 
@@ -62,6 +64,8 @@ export class PlazaStore {
     }
     if (!this.state.templates?.length) this.state.templates = emptyState().templates;
     if (!this.state.ssoAccounts) this.state.ssoAccounts = {};
+    if (!this.state.enterpriseProfiles) this.state.enterpriseProfiles = {};
+    if (!this.state.enterpriseRoles) this.state.enterpriseRoles = {};
     if (this.persistToDisk) this.save();
   }
 
@@ -105,6 +109,50 @@ export class PlazaStore {
     this.state.ssoAccounts = this.state.ssoAccounts || {};
     this.state.ssoAccounts[username] = password;
     this.save();
+  }
+
+  upsertEnterpriseProfile(profile) {
+    const uid = profile.user_id || profile.userId;
+    if (!uid) return null;
+    this.state.enterpriseProfiles = this.state.enterpriseProfiles || {};
+    const cur = this.state.enterpriseProfiles[uid] || {};
+    const next = {
+      user_id: uid,
+      provider: profile.provider || cur.provider || "bgi_iam",
+      external_sub: profile.external_sub || cur.external_sub || "",
+      employee_no: profile.employee_no || cur.employee_no || "",
+      display_name: profile.display_name || cur.display_name || "",
+      email: profile.email || cur.email || "",
+      department: profile.department || cur.department || "",
+      dingtalk_union_id: profile.dingtalk_union_id || cur.dingtalk_union_id || "",
+      dingtalk_staff_id: profile.dingtalk_staff_id || cur.dingtalk_staff_id || "",
+      first_login_at: cur.first_login_at || now(),
+      last_login_at: now(),
+      updated_at: now(),
+    };
+    this.state.enterpriseProfiles[uid] = next;
+    this.state.enterpriseRoles = this.state.enterpriseRoles || {};
+    if (!Array.isArray(this.state.enterpriseRoles[uid]) || !this.state.enterpriseRoles[uid].length) {
+      this.state.enterpriseRoles[uid] = ["member"];
+    }
+    this.save();
+    return next;
+  }
+
+  getEnterpriseProfile(userId) {
+    return this.state.enterpriseProfiles?.[userId] || null;
+  }
+
+  getEnterpriseRoles(userId) {
+    const roles = this.state.enterpriseRoles?.[userId];
+    return Array.isArray(roles) && roles.length ? [...roles] : ["member"];
+  }
+
+  setEnterpriseRoles(userId, roles) {
+    this.state.enterpriseRoles = this.state.enterpriseRoles || {};
+    this.state.enterpriseRoles[userId] = [...roles];
+    this.save();
+    return this.state.enterpriseRoles[userId];
   }
 
   setPrimary(userId, agentId) {
