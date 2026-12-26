@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import {
   createDingtalkBriefingControlClient,
   handleDingtalkBriefingRoute,
+  handlePlazaChannelCreate,
 } from "./dingtalk-briefing-routes.mjs";
 import {
   buildDingtalkCreateProperties,
@@ -119,5 +120,92 @@ describe("dingtalk briefing control client & routes", () => {
     assert.equal((await runRoute("POST", "/schedule/auto-1/deliver-briefing", { taskName: "早报" })).out.status, 200);
     assert.equal((await runRoute("GET", "/unrelated")).handled, false);
     assert.equal(calls.length, 9);
+  });
+});
+
+describe("POST /bot-plaza/channels (handlePlazaChannelCreate)", () => {
+  const adminUser = { userId: "u-admin", token: "tok-adm", enterprise_roles: ["admin"] };
+  const memberUser = { userId: "u-mem", token: "tok-mem", enterprise_roles: ["member"] };
+
+  it("creates dingtalk channel with forcedDisabled=true, group fields, and redacted secrets", async () => {
+    let sentPayload = null;
+    let out = null;
+    await handlePlazaChannelCreate({
+      req: {},
+      res: {},
+      user: adminUser,
+      readJson: async () => ({
+        channelId: "ding-qa-new",
+        defaultAgentId: "ag-pub-1",
+        properties: {
+          appKey: "dingkey_123",
+          appSecret: "super_secret_xyz",
+          allowGroupChat: true,
+          allowUnboundGroup: false,
+          allowedGroupIds: "cid-1, cid-2",
+        },
+      }),
+      json: (_res, status, data) => { out = { status, data }; },
+      createChannel: async (_tok, payload) => {
+        sentPayload = payload;
+        return { channelId: payload.channelId, disabled: payload.disabled, properties: payload.properties };
+      },
+    });
+    assert.equal(out.status, 201);
+    assert.equal(sentPayload.disabled, true);
+    assert.equal(sentPayload.properties.allowGroupChat, true);
+    assert.equal(sentPayload.properties.allowUnboundGroup, false);
+    assert.deepEqual(sentPayload.properties.allowedGroupIds, ["cid-1", "cid-2"]);
+    assert.ok(!JSON.stringify(out.data).includes("super_secret_xyz"), "response must redact appSecret");
+  });
+
+  it("rejects missing dingtalk credentials with 400", async () => {
+    await assert.rejects(
+      () => handlePlazaChannelCreate({
+        req: {},
+        res: {},
+        user: adminUser,
+        readJson: async () => ({ channelId: "ding-bad", properties: { appKey: "only-key" } }),
+        json: () => {},
+        createChannel: async () => ({}),
+      }),
+      (err) => err && err.status === 400,
+    );
+  });
+
+  it("forwards upstream 403 when private bot requests allowUnboundGroup=true", async () => {
+    await assert.rejects(
+      () => handlePlazaChannelCreate({
+        req: {},
+        res: {},
+        user: adminUser,
+        readJson: async () => ({
+          channelId: "ding-priv",
+          defaultAgentId: "ag-priv",
+          properties: { appKey: "k", appSecret: "s", allowGroupChat: true, allowUnboundGroup: true },
+        }),
+        json: () => {},
+        createChannel: async () => {
+          const e = new Error("私有 Bot 不允许开启未绑定群成员免绑接待");
+          e.status = 403;
+          throw e;
+        },
+      }),
+      (err) => err && err.status === 403,
+    );
+  });
+
+  it("rejects non-admin member with 403", async () => {
+    await assert.rejects(
+      () => handlePlazaChannelCreate({
+        req: {},
+        res: {},
+        user: memberUser,
+        readJson: async () => ({}),
+        json: () => {},
+        createChannel: async () => ({}),
+      }),
+      (err) => err && err.status === 403,
+    );
   });
 });

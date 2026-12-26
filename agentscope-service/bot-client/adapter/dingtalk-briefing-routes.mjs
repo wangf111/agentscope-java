@@ -1,4 +1,6 @@
 import { resolveControlBase } from "./java.mjs";
+import { buildDingtalkCreateProperties, forcedDisabled, redactSecretsDeep } from "./plaza-config.mjs";
+import { requireEnterpriseRole } from "./enterprise-rbac.mjs";
 
 export function createDingtalkBriefingControlClient(options = {}) {
   const fetchImpl = options.fetchImpl || fetch;
@@ -182,4 +184,19 @@ export async function handleDingtalkBriefingRoute({
   }
 
   return false;
+}
+
+export async function handlePlazaChannelCreate({ req, res, user, readJson, json, createChannel }) {
+  requireEnterpriseRole(user, "bot_admin", "admin");
+  const body = await readJson(req);
+  const type = String(body.type || "dingtalk").trim() || "dingtalk";
+  const properties = type === "dingtalk" ? buildDingtalkCreateProperties(body) : (body.properties || {});
+  const created = await createChannel(user.token, {
+    channelId: body.channel_id || body.channelId || undefined,
+    type,
+    defaultAgentId: body.default_agent_id ?? body.defaultAgentId ?? "",
+    disabled: forcedDisabled(),
+    properties,
+  });
+  json(res, 201, redactSecretsDeep({ channel: created, ...created }));
 }

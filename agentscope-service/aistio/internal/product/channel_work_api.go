@@ -310,7 +310,7 @@ func (s *Server) receiveChannelInbound(c *gin.Context) {
 				return
 			}
 			if !boolProp(chProps, "allowGroupChat", "allow_group_chat") {
-				c.JSON(200, gin.H{"reply": "当前机器人未开启群聊接待，请在控制台启用「允许群聊 @Bot」。"})
+				c.JSON(200, gin.H{"reply": "当前机器人未开启群聊工作接待，请在控制台启用「允许群聊 @Bot」。"})
 				return
 			}
 			if allowedGroups := stringSliceProp(chProps, "allowedGroupIds", "allowed_group_ids"); len(allowedGroups) > 0 && !slices.Contains(allowedGroups, strings.TrimSpace(in.PeerID)) {
@@ -410,7 +410,7 @@ func (s *Server) receiveChannelInbound(c *gin.Context) {
 		sharedAllowed := n.Kind == "global" || n.Kind == "shared"
 		if isGroup {
 			if !boolProp(chProps, "allowGroupChat", "allow_group_chat") {
-				c.JSON(200, gin.H{"reply": "当前机器人未开启群聊接待，请在控制台启用「允许群聊 @Bot」。"})
+				c.JSON(200, gin.H{"reply": "当前机器人未开启群聊工作接待，请在控制台启用「允许群聊 @Bot」。"})
 				return
 			}
 			if allowedGroups := stringSliceProp(chProps, "allowedGroupIds", "allowed_group_ids"); len(allowedGroups) > 0 && !slices.Contains(allowedGroups, strings.TrimSpace(in.PeerID)) {

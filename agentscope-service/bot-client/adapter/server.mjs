@@ -71,6 +71,7 @@ import {
   buildCronAutomationBody,
   buildDingtalkCreateProperties,
   buildDingtalkUpdateProperties,
+  forcedDisabled,
   channelsForAgent,
   filterSchedulesByAgent,
   mapAutomationRun,
@@ -119,7 +120,7 @@ import { handleTokenUsageRoute } from "./token-usage-routes.mjs";
 import { handleModelConfigRoute } from "./model-config-routes.mjs";
 import { checkQuotaBeforeChat, handleQuotaAuditRoute } from "./quota-audit-routes.mjs";
 import { createTemplatesKbControlClient, handleTemplatesKbRoute } from "./templates-kb-routes.mjs";
-import { createDingtalkBriefingControlClient, handleDingtalkBriefingRoute } from "./dingtalk-briefing-routes.mjs";
+import { createDingtalkBriefingControlClient, handleDingtalkBriefingRoute, handlePlazaChannelCreate } from "./dingtalk-briefing-routes.mjs";
 import { injectSharedKnowledgeContextForTurn } from "./shared-kb-store.mjs";
 import { createDesktopReleaseManager } from "./desktop-releases.mjs";
 import { captureExplicitTurnMemories, handleBotMemoryRoute, injectMemoryContextForTurn } from "./bot-memory-routes.mjs";
@@ -1031,18 +1032,7 @@ async function handle(req, res) {
     return;
   }
   if (pathname === "/bot-plaza/channels" && method === "POST") {
-    requireEnterpriseRole(user, "bot_admin", "admin");
-    const body = await readJson(req);
-    const type = String(body.type || "dingtalk").trim() || "dingtalk";
-    const properties = type === "dingtalk" ? buildDingtalkCreateProperties(body) : (body.properties || {});
-    const created = await createChannel(user.token, {
-      channelId: body.channel_id || body.channelId || undefined,
-      type,
-      defaultAgentId: body.default_agent_id ?? body.defaultAgentId ?? "",
-      disabled: forcedDisabled(),
-      properties,
-    });
-    json(res, 201, redactSecretsDeep({ channel: created, ...created }));
+    await handlePlazaChannelCreate({ req, res, user, readJson, json, createChannel });
     return;
   }
   const plazaChMatch = pathname.match(/^\/bot-plaza\/channels\/([^/]+)$/);

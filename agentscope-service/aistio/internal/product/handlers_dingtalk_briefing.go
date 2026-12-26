@@ -32,8 +32,10 @@ import (
 	"unicode/utf8"
 
 	"github.com/gin-gonic/gin"
+	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	controlmodel "github.com/spring-ai-alibaba/aistio/internal/controlplane/model"
+	"github.com/spring-ai-alibaba/aistio/internal/store"
 )
 
 const dingtalkBriefingMigrationSQL = `
@@ -402,11 +404,74 @@ func (s *Server) loadDingTalkGroupTarget(ctx context.Context, id string) (dingta
 	return r, err
 }
 
+func refuseBriefingRedirect(_ *http.Request, _ []*http.Request) error {
+	return errors.New("禁止 Webhook HTTP 重定向（SSRF 防护）")
+}
+
 func (s *Server) briefingClient() *http.Client {
 	if s.briefingHTTPClient != nil {
-		return s.briefingHTTPClient
+		c := *s.briefingHTTPClient
+		if c.CheckRedirect == nil {
+			c.CheckRedirect = refuseBriefingRedirect
+		}
+		return &c
 	}
-	return &http.Client{Timeout: dingtalkBriefingTimeout}
+	return &http.Client{
+		Timeout:       dingtalkBriefingTimeout,
+		CheckRedirect: refuseBriefingRedirect,
+	}
+}
+
+// requireAccessibleAutomation enforces that automationID exists (not archived)
+// and that actor is either admin or the automation's creator.
+func (s *Server) requireAccessibleAutomation(ctx context.Context, actor templateKBActor, automationID string, write bool) (int, error) {
+	id, err := uuid.Parse(strings.TrimSpace(automationID))
+	if err != nil {
+		return http.StatusNotFound, errors.New("定时任务不存在")
+	}
+	var createdByRef string
+	var found bool
+	if s.channelWork != nil && s.channelWork.Store != nil {
+		rule, loadErr := s.channelWork.Store.Collaboration().GetAutomation(ctx, id)
+		if loadErr != nil {
+			if errors.Is(loadErr, store.ErrNotFound) {
+				return http.StatusNotFound, errors.New("定时任务不存在")
+			}
+			return http.StatusInternalServerError, errors.New("读取定时任务失败")
+		}
+		if rule.ArchivedAt != nil {
+			return http.StatusNotFound, errors.New("定时任务不存在")
+		}
+		createdByRef = strings.TrimSpace(rule.CreatedBy.Ref)
+		found = true
+	}
+	if !found {
+		var archivedAt *time.Time
+		qErr := s.db.Pool.QueryRow(ctx, `
+			SELECT COALESCE(created_by_ref, ''), archived_at
+			FROM public.automations WHERE id = $1
+		`, id).Scan(&createdByRef, &archivedAt)
+		if qErr != nil {
+			if errors.Is(qErr, pgx.ErrNoRows) {
+				return http.StatusNotFound, errors.New("定时任务不存在")
+			}
+			return http.StatusInternalServerError, errors.New("读取定时任务失败")
+		}
+		if archivedAt != nil {
+			return http.StatusNotFound, errors.New("定时任务不存在")
+		}
+		createdByRef = strings.TrimSpace(createdByRef)
+	}
+	if write && actor.Tier == "viewer" {
+		return http.StatusForbidden, errors.New("只读成员（viewer）无权配置或触发定时简报推群")
+	}
+	if actor.Tier == "admin" {
+		return http.StatusOK, nil
+	}
+	if createdByRef != "" && createdByRef == actor.UserID {
+		return http.StatusOK, nil
+	}
+	return http.StatusForbidden, errors.New("无权访问或修改他人的定时任务推群配置")
 }
 
 func (s *Server) deliverWebhookTarget(ctx context.Context, target dingtalkGroupTargetRow, title, markdown string) (int, error) {
@@ -1089,6 +1154,10 @@ func (s *Server) plazaListAutomationDeliveryTargets(c *gin.Context) {
 		c.JSON(status, gin.H{"error": err.Error()})
 		return
 	}
+	if aStatus, aErr := s.requireAccessibleAutomation(c.Request.Context(), actor, automationID, false); aErr != nil {
+		c.JSON(aStatus, gin.H{"error": aErr.Error()})
+		return
+	}
 	rows, err := s.db.Pool.Query(c.Request.Context(), `
 		SELECT b.automation_id, b.target_id, b.enabled, b.created_by, b.created_at,
 		       t.id, t.name, t.scope, t.department, t.owner_user_id, t.target_type,
@@ -1142,9 +1211,9 @@ func (s *Server) plazaPutAutomationDeliveryTargets(c *gin.Context) {
 		c.JSON(status, gin.H{"error": err.Error()})
 		return
 	}
-	if actor.Tier == "viewer" {
-		s.recordAuditFromContext(c, actor.UserID, "automation_delivery.bind", "automation", automationID, "denied", "api", map[string]any{"reason": "viewer forbidden"})
-		c.JSON(http.StatusForbidden, gin.H{"error": "只读成员（viewer）无权配置定时简报推群目标"})
+	if aStatus, aErr := s.requireAccessibleAutomation(c.Request.Context(), actor, automationID, true); aErr != nil {
+		s.recordAuditFromContext(c, actor.UserID, "automation_delivery.bind", "automation", automationID, "denied", "api", map[string]any{"reason": aErr.Error()})
+		c.JSON(aStatus, gin.H{"error": aErr.Error()})
 		return
 	}
 
@@ -1202,8 +1271,13 @@ func (s *Server) plazaPutAutomationDeliveryTargets(c *gin.Context) {
 
 func (s *Server) plazaListAutomationDeliveryLogs(c *gin.Context) {
 	automationID := strings.TrimSpace(c.Param("id"))
-	if _, status, err := s.resolveTemplateKBActor(c.Request.Context(), c, ""); err != nil {
+	actor, status, err := s.resolveTemplateKBActor(c.Request.Context(), c, "")
+	if err != nil {
 		c.JSON(status, gin.H{"error": err.Error()})
+		return
+	}
+	if aStatus, aErr := s.requireAccessibleAutomation(c.Request.Context(), actor, automationID, false); aErr != nil {
+		c.JSON(aStatus, gin.H{"error": aErr.Error()})
 		return
 	}
 	rows, err := s.db.Pool.Query(c.Request.Context(), `
@@ -1255,8 +1329,9 @@ func (s *Server) plazaDeliverAutomationBriefing(c *gin.Context) {
 		c.JSON(status, gin.H{"error": err.Error()})
 		return
 	}
-	if actor.Tier == "viewer" {
-		c.JSON(http.StatusForbidden, gin.H{"error": "只读成员（viewer）无权触发简报推群"})
+	if aStatus, aErr := s.requireAccessibleAutomation(c.Request.Context(), actor, automationID, true); aErr != nil {
+		s.recordAuditFromContext(c, actor.UserID, "automation_delivery.trigger", "automation", automationID, "denied", "api", map[string]any{"reason": aErr.Error()})
+		c.JSON(aStatus, gin.H{"error": aErr.Error()})
 		return
 	}
 	taskName := strings.TrimSpace(body.TaskName)

@@ -130,17 +130,47 @@ func TestDingTalkGroupChatPolicyAndIsolation(t *testing.T) {
 	db, st := openTestBriefingDB(t)
 	ctx := t.Context()
 
-	pubOwner := "namespace:default:dtgrp-" + uuid.NewString()[:6]
-	otherOwner := "namespace:default:dtgrp-other-" + uuid.NewString()[:6]
 	alice := shortID("u-alice-")
 	bob := shortID("u-bob-")
 
-	pubNS := &model.Namespace{Name: "dtgrp-pub", Tenant: "default", Kind: "shared", Members: map[string][]string{alice: {"owner"}, bob: {"member"}}}
-	otherNS := &model.Namespace{Name: "dtgrp-other", Tenant: "default", Kind: "shared", Members: map[string][]string{bob: {"owner"}}}
-	alicePersonalNS := &model.Namespace{Name: alice, Tenant: "default", Kind: "personal", Members: map[string][]string{alice: {"owner"}}}
+	pubNS, err := st.Access().PutNamespace(ctx, &model.Namespace{
+		Tenant:      "dtgrp-test",
+		Name:        shortID("pub-"),
+		Kind:        "shared",
+		Owner:       alice,
+		DisplayName: "Public Group Test",
+		Members:     map[string][]string{bob: {"member"}},
+	}, 0, alice)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pubOwner := "namespace:" + pubNS.Tenant + ":" + pubNS.Name
+
+	otherNS, err := st.Access().PutNamespace(ctx, &model.Namespace{
+		Tenant:      "dtgrp-test",
+		Name:        shortID("other-"),
+		Kind:        "shared",
+		Owner:       bob,
+		DisplayName: "Other Group Test",
+	}, 0, bob)
+	if err != nil {
+		t.Fatal(err)
+	}
+	otherOwner := "namespace:" + otherNS.Tenant + ":" + otherNS.Name
+
+	alicePersonalNS, err := st.Access().PutNamespace(ctx, &model.Namespace{
+		Tenant:      "personal",
+		Name:        alice,
+		Kind:        "personal",
+		Owner:       alice,
+		DisplayName: "Alice Personal",
+	}, 0, alice)
+	if err != nil {
+		t.Fatal(err)
+	}
 
 	for _, u := range []string{alice, bob} {
-		if _, err := db.Pool.Exec(ctx, "INSERT INTO users(user_id,username,password_hash,display_name,created_at,updated_at) VALUES($1,$1,'h',$1,1,1)", u); err != nil {
+		if _, err := db.Pool.Exec(ctx, "INSERT INTO users(user_id,username,display_name,password_hash,created_at) VALUES($1,$1,$1,'unused',0)", u); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -302,18 +332,47 @@ func TestDingTalkGroupChatPolicyAndIsolation(t *testing.T) {
 }
 
 func TestDingTalkBriefingTargets_RBAC_Encryption_Delivery_And_TimeoutIsolation(t *testing.T) {
-	db, _ := openTestBriefingDB(t)
+	db, st := openTestBriefingDB(t)
 	ctx := t.Context()
 
 	adminID := shortID("u-dt-adm-")
 	botAdminID := shortID("u-dt-badm-")
 	memberID := shortID("u-dt-mem-")
 	viewerID := shortID("u-dt-view-")
-	for _, row := range [][3]string{{adminID, "admin", "研究院"}, {botAdminID, "bot_admin", "生信部"}, {memberID, "member", "生信部"}, {viewerID, "viewer", "生信部"}} {
-		if _, err := db.Pool.Exec(ctx, "INSERT INTO users(user_id,username,password_hash,display_name,role,department,created_at,updated_at) VALUES($1,$1,'h',$1,$2,$3,1,1)", row[0], row[1], row[2]); err != nil {
+	for _, row := range [][3]string{
+		{adminID, "admin", "研究院"},
+		{botAdminID, "bot_admin", "生信部"},
+		{memberID, "member", "生信部"},
+		{viewerID, "viewer", "生信部"},
+	} {
+		if _, err := db.Pool.Exec(ctx, "INSERT INTO users(user_id,username,display_name,password_hash,created_at) VALUES($1,$1,$1,'unused',0) ON CONFLICT DO NOTHING", row[0]); err != nil {
 			t.Fatal(err)
 		}
-		_, _ = db.Pool.Exec(ctx, "INSERT INTO cp.user_roles(user_id,role_code) VALUES($1,$2) ON CONFLICT DO NOTHING", row[0], row[1])
+		if _, err := db.Pool.Exec(ctx, "INSERT INTO cp.enterprise_user_roles(user_id,role) VALUES($1,$2) ON CONFLICT DO NOTHING", row[0], row[1]); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := db.Pool.Exec(ctx, "INSERT INTO cp.enterprise_user_profiles(user_id,provider,external_sub,employee_no,display_name,department) VALUES($1,'test',$1,'E1',$1,$2) ON CONFLICT (user_id) DO UPDATE SET department=EXCLUDED.department", row[0], row[2]); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	// Seed two real automations in PG (one owned by adminID, one owned by memberID)
+	adminAutoID := uuid.New()
+	memberAutoID := uuid.New()
+	for _, pair := range []struct {
+		id    uuid.UUID
+		owner string
+		name  string
+	}{
+		{adminAutoID, adminID, shortID("超管每日数据质检-")},
+		{memberAutoID, memberID, shortID("成员个人巡检-")}, 
+	} {
+		if _, err := db.Pool.Exec(ctx, `
+			INSERT INTO public.automations (id, tenant, namespace, name, description, enabled, trigger_type, trigger_config, action_type, action_config, created_by_type, created_by_ref)
+			VALUES ($1, 'default', 'default', $2, 'test', true, 'cron', '{}'::jsonb, 'create_issue', '{}'::jsonb, 'human', $3)
+		`, pair.id, pair.name, pair.owner); err != nil {
+			t.Fatalf("seed automation: %v", err)
+		}
 	}
 
 	var webhookHits atomic.Int32
@@ -330,13 +389,16 @@ func TestDingTalkBriefingTargets_RBAC_Encryption_Delivery_And_TimeoutIsolation(t
 	}))
 	defer mockWebhook.Close()
 
+	cfg := DefaultConfig()
+	cfg.InternalToken = "test-internal-tok"
 	s := &Server{
 		db:                         db,
-		cfg:                        DefaultConfig(),
+		cfg:                        cfg,
 		vaultKey:                   vaultKey("briefing-test-key", "jwt-secret"),
 		briefingHTTPClient:         mockWebhook.Client(),
 		briefingWebhookURLOverride: mockWebhook.URL + "/robot/send",
 	}
+	s.SetChannelWorkRuntime(&ChannelWorkRuntime{Store: st})
 
 	gin.SetMode(gin.TestMode)
 	r := gin.New()
@@ -354,6 +416,7 @@ func TestDingTalkBriefingTargets_RBAC_Encryption_Delivery_And_TimeoutIsolation(t
 		req := httptest.NewRequest(method, "/api/internal/plaza"+path, reader)
 		req.Header.Set("Content-Type", "application/json")
 		if actor != "" {
+			req.Header.Set("X-Builder-Internal-Token", "test-internal-tok")
 			req.Header.Set("X-Builder-Real-Actor", actor)
 		}
 		w := httptest.NewRecorder()
@@ -413,33 +476,87 @@ func TestDingTalkBriefingTargets_RBAC_Encryption_Delivery_And_TimeoutIsolation(t
 		t.Fatalf("test push failed: code=%d hits=%d sign=%q body=%s", w.Code, webhookHits.Load(), receivedSign, receivedBody)
 	}
 
-	// 5. Bind target to automation & deliver briefing
-	autoID := "auto_" + uuid.NewString()[:8]
-	w = doReq("PUT", "/automations/"+autoID+"/delivery-targets", memberID, map[string]any{"targetIds": []string{created.Item.ID}})
-	if w.Code != 200 || !strings.Contains(w.Body.String(), created.Item.ID) {
-		t.Fatalf("bind delivery targets failed: %d %s", w.Code, w.Body.String())
+	// 5. D3: Non-existent automation MUST return 404 on ALL 4 delivery endpoints
+	missingID := "00000000-0000-0000-0000-000000000000"
+	for _, tc := range []struct {
+		method string
+		path   string
+		body   any
+	}{
+		{"GET", "/automations/" + missingID + "/delivery-targets", nil},
+		{"PUT", "/automations/" + missingID + "/delivery-targets", map[string]any{"targetIds": []string{created.Item.ID}}},
+		{"GET", "/automations/" + missingID + "/delivery-logs", nil},
+		{"POST", "/automations/" + missingID + "/deliver-briefing", map[string]any{"taskName": "x", "body": "y"}},
+	} {
+		w = doReq(tc.method, tc.path, adminID, tc.body)
+		if w.Code != 404 {
+			t.Fatalf("expected 404 for non-existent automation %s %s, got %d: %s", tc.method, tc.path, w.Code, w.Body.String())
+		}
 	}
-	w = doReq("POST", "/automations/"+autoID+"/deliver-briefing", memberID, map[string]any{
+
+	// 6. Admin binds target to adminAutoID; member binds target to memberAutoID
+	w = doReq("PUT", "/automations/"+adminAutoID.String()+"/delivery-targets", adminID, map[string]any{"targetIds": []string{created.Item.ID}})
+	if w.Code != 200 || !strings.Contains(w.Body.String(), created.Item.ID) {
+		t.Fatalf("admin bind delivery targets failed: %d %s", w.Code, w.Body.String())
+	}
+
+	// 7. D3: Member MUST NOT read/modify/clear/trigger/view logs on admin's automation (all 403, bindings untouched!)
+	for _, tc := range []struct {
+		method string
+		path   string
+		body   any
+	}{
+		{"GET", "/automations/" + adminAutoID.String() + "/delivery-targets", nil},
+		{"PUT", "/automations/" + adminAutoID.String() + "/delivery-targets", map[string]any{"targetIds": []string{}}},
+		{"GET", "/automations/" + adminAutoID.String() + "/delivery-logs", nil},
+		{"POST", "/automations/" + adminAutoID.String() + "/deliver-briefing", map[string]any{"taskName": "越权触发", "body": "恶意"}},
+	} {
+		w = doReq(tc.method, tc.path, memberID, tc.body)
+		if w.Code != 403 {
+			t.Fatalf("expected 403 for cross-user %s %s, got %d: %s", tc.method, tc.path, w.Code, w.Body.String())
+		}
+	}
+	// Confirm admin's binding is still intact after member's rejected clear attempt
+	w = doReq("GET", "/automations/"+adminAutoID.String()+"/delivery-targets", adminID, nil)
+	if w.Code != 200 || !strings.Contains(w.Body.String(), created.Item.ID) {
+		t.Fatalf("admin binding was unexpectedly altered: %d %s", w.Code, w.Body.String())
+	}
+
+	// 8. Member CAN bind and deliver on own automation (memberAutoID)
+	w = doReq("PUT", "/automations/"+memberAutoID.String()+"/delivery-targets", memberID, map[string]any{"targetIds": []string{created.Item.ID}})
+	if w.Code != 200 || !strings.Contains(w.Body.String(), created.Item.ID) {
+		t.Fatalf("member bind own automation failed: %d %s", w.Code, w.Body.String())
+	}
+	w = doReq("POST", "/automations/"+memberAutoID.String()+"/deliver-briefing", memberID, map[string]any{
 		"runId": "run-001", "taskName": "每日数据质检", "status": "completed", "body": "今日 12 项流水线全部通过。", "async": false,
 	})
 	if w.Code != 200 || webhookHits.Load() != 2 {
 		t.Fatalf("deliver briefing failed: code=%d hits=%d", w.Code, webhookHits.Load())
 	}
-
-	// 6. Query delivery logs
-	w = doReq("GET", "/automations/"+autoID+"/delivery-logs", memberID, nil)
+	w = doReq("GET", "/automations/"+memberAutoID.String()+"/delivery-logs", memberID, nil)
 	if w.Code != 200 || !strings.Contains(w.Body.String(), `"status":"sent"`) {
 		t.Fatalf("expected sent log in delivery-logs, got %d: %s", w.Code, w.Body.String())
 	}
 
-	// 7. Failure isolation: failing endpoint records failed log without returning error
+	// 9. SSRF redirect hardening: 302 redirect must be refused
+	redirSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, "http://127.0.0.1:9999/secret", http.StatusFound)
+	}))
+	defer redirSrv.Close()
+	s.briefingWebhookURLOverride = redirSrv.URL + "/robot/send"
+	redirLogs, err := s.DeliverAutomationBriefing(ctx, memberAutoID.String(), "run-redir", "重定向测试", "completed", "body", time.Now())
+	if err != nil || len(redirLogs) != 1 || redirLogs[0].Status != "failed" || !strings.Contains(redirLogs[0].ErrorMessage, "重定向") {
+		t.Fatalf("expected redirect blocked in delivery log, got err=%v logs=%+v", err, redirLogs)
+	}
+
+	// 10. Failure/timeout isolation: failing endpoint records failed log without returning error
 	failServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusBadGateway)
 		_, _ = w.Write([]byte("upstream down"))
 	}))
 	defer failServer.Close()
 	s.briefingWebhookURLOverride = failServer.URL + "/robot/send"
-	logs, err := s.DeliverAutomationBriefing(ctx, autoID, "run-002", "每日数据质检", "completed", "容错测试", time.Now())
+	logs, err := s.DeliverAutomationBriefing(ctx, memberAutoID.String(), "run-002", "每日数据质检", "completed", "容错测试", time.Now())
 	if err != nil {
 		t.Fatalf("DeliverAutomationBriefing must not fail caller on downstream error: %v", err)
 	}
@@ -447,7 +564,31 @@ func TestDingTalkBriefingTargets_RBAC_Encryption_Delivery_And_TimeoutIsolation(t
 		t.Fatalf("expected 1 failed log with HTTP 502, got %+v", logs)
 	}
 
-	// 8. Verify audit logs recorded
+	// 10b. Slow endpoint async isolation: async=true returns 202 immediately without blocking on slow webhook
+	slowDone := make(chan struct{})
+	slowServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		select {
+		case <-time.After(1200 * time.Millisecond):
+		case <-slowDone:
+		}
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte(`{"errcode":0,"errmsg":"ok"}`))
+	}))
+	defer func() {
+		close(slowDone)
+		slowServer.Close()
+	}()
+	s.briefingWebhookURLOverride = slowServer.URL + "/robot/send"
+	start := time.Now()
+	w = doReq("POST", "/automations/"+memberAutoID.String()+"/deliver-briefing", memberID, map[string]any{
+		"runId": "run-slow", "taskName": "慢端点异步隔离", "status": "completed", "body": "异步返回验证", "async": true,
+	})
+	elapsed := time.Since(start)
+	if w.Code != 202 || elapsed > 500*time.Millisecond {
+		t.Fatalf("expected async 202 within 500ms, got code=%d elapsed=%v body=%s", w.Code, elapsed, w.Body.String())
+	}
+
+	// 11. Verify audit logs recorded
 	var auditCount int
 	if err := db.Pool.QueryRow(ctx, "SELECT COUNT(*) FROM cp.admin_audit_logs WHERE action LIKE 'dingtalk_target.%' OR action LIKE 'automation_delivery.%'").Scan(&auditCount); err != nil {
 		t.Fatal(err)

@@ -5,6 +5,7 @@ import {
   defaultVisualSchedule,
   describeScheduleHuman,
   parseCronToVisual,
+  formatBeijingDateTime,
 } from "./src/scheduleCron.ts";
 
 describe("scheduleCron visual <-> 5-field cron", () => {
@@ -75,5 +76,12 @@ describe("scheduleCron visual <-> 5-field cron", () => {
     assert.equal(parsed.customCron, complex);
     assert.equal(buildCronFromVisual(parsed), complex);
     assert.equal(describeScheduleHuman(complex, "UTC"), "自定义计划（*/15 9-18 * 1-6 1-5 · UTC）");
+  });
+});
+
+describe("formatBeijingDateTime", () => {
+  it("formats UTC ISO timestamps as Asia/Shanghai Beijing time", () => {
+    assert.equal(formatBeijingDateTime("2026-12-26T17:15:18Z"), "2026-12-27 01:15:18（北京时间）");
+    assert.equal(formatBeijingDateTime(""), "—");
   });
 });

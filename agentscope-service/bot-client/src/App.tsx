@@ -14,7 +14,7 @@ import {
 } from "./toolConfirmation";
 import { ChannelCenterView } from "./ChannelCenterView";
 import { VisualSchedulePicker } from "./VisualSchedulePicker";
-import { buildCronFromVisual, defaultVisualSchedule, describeScheduleHuman, type VisualScheduleConfig } from "./scheduleCron";
+import { buildCronFromVisual, defaultVisualSchedule, describeScheduleHuman, formatBeijingDateTime, type VisualScheduleConfig } from "./scheduleCron";
 import { progressModeLabel } from "./components/DingTalkProgressFields";
 import { ConnectorMarketplaceView } from "./ConnectorMarketplaceView";
 import { BotPlazaPortalView } from "./BotPlazaPortalView";
@@ -2031,7 +2031,7 @@ function Detail({
                                   <span className={`cc-badge ${log.status === "sent" ? "cc-badge--green" : "cc-badge--red"}`}>
                                     {log.status === "sent" ? "已发送" : "失败"} · HTTP {log.httpStatus || "—"}
                                   </span>
-                                  <span className="cc-hint">{log.targetName || log.targetId} · {log.createdAt || ""}</span>
+                                  <span className="cc-hint">{log.targetName || log.targetId} · {formatBeijingDateTime(log.createdAt)}</span>
                                 </div>
                                 {log.errorMessage ? <div className="error">{log.errorMessage}</div> : null}
                               </div>

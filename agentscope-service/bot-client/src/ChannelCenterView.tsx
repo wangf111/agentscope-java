@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { api } from "./api";
+import { getEnterpriseRoles, type EnterpriseUserLike } from "./enterpriseRoles";
 import { DingTalkProgressFields, type DingTalkProgressValue } from "./components/DingTalkProgressFields";
 import "./channel-center.css";
 
@@ -96,6 +97,24 @@ function scopeLabel(scope: string): string {
   return "个人专属";
 }
 
+export function canManageDingtalkTarget(
+  user: EnterpriseUserLike | null | undefined,
+  target: { scope?: string; ownerUserId?: string; department?: string },
+): boolean {
+  if (!user) return false;
+  const roles = getEnterpriseRoles(user);
+  if (roles.includes("admin")) return true;
+  const uid = String(user.id || user.user_id || "");
+  if (target.scope === "personal") {
+    return Boolean(uid && target.ownerUserId && uid === target.ownerUserId);
+  }
+  if (target.scope === "department" && roles.includes("bot_admin")) {
+    const userDept = String(user.department || "").trim();
+    const targetDept = String(target.department || "").trim();
+    return !targetDept || (Boolean(userDept) && userDept === targetDept);
+  }
+  return false;
+}
 export function ChannelCenterView({
   home,
   initialTab = "channels",
@@ -857,6 +876,8 @@ export function ChannelCenterView({
                         >
                           {testingTargetId === t.id ? "推送中…" : "测试推群"}
                         </button>
+                        {canManageDingtalkTarget(home?.user, t) ? (
+                          <>
                         <button
                           type="button"
                           className="soft-btn"
@@ -913,6 +934,8 @@ export function ChannelCenterView({
                             删除
                           </button>
                         )}
+                          </>
+                        ) : null}
                       </div>
                     </div>
                     {receipt ? (
