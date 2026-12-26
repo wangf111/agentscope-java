@@ -311,7 +311,7 @@ it("buildDingtalkCreateProperties defaults and forwards progressFeedback fields"
   const def = buildDingtalkCreateProperties({
     properties: { appKey: "ak-1", appSecret: "as-1" },
   });
-  assert.equal(def.progressFeedback, "receipt");
+  assert.equal(def.progressFeedback, "card");
   assert.equal(def.showThinkingSummary, true);
   assert.equal(def.thinkingSummaryMaxChars, 600);
   assert.equal(def.aiCardContentKey, "content");

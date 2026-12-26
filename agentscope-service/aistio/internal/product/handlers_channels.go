@@ -349,7 +349,7 @@ func normalizeDingTalkProperties(typ string, props map[string]any) map[string]an
 		}
 		delete(out, "progress_feedback")
 	}
-	mode := "receipt"
+	mode := "card"
 	if raw, ok := out["progressFeedback"]; ok && raw != nil {
 		if s, ok := raw.(string); ok {
 			trimmed := strings.ToLower(strings.TrimSpace(s))

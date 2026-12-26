@@ -15,6 +15,7 @@
  */
 package io.agentscope.builder.web.managed;
 
+import com.fasterxml.jackson.databind.ObjectMapper;
 import io.agentscope.builder.web.auth.InternalTokenAuthFilter;
 import java.time.Duration;
 import java.util.LinkedHashMap;
@@ -22,6 +23,7 @@ import java.util.List;
 import java.util.Map;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.core.ParameterizedTypeReference;
@@ -39,15 +41,10 @@ import reactor.core.scheduler.Schedulers;
  *       (or creates and version-pins) the session for the channel conversation;
  *   <li>{@code POST /api/sessions/{id}/events} on the <b>data plane</b> posts the user message,
  *       which schedules the harness turn asynchronously;
- *   <li>{@code GET /api/sessions/{id}/events?after=seq} on the <b>data plane</b> is polled until
- *       the turn reaches a terminal status, and the last {@code agent.message} text is returned
- *       as the channel reply.
+ *   <li>{@code GET /api/sessions/{id}/events/stream} on the <b>data plane</b> is subscribed over
+ *       SSE for real-time token/thinking/tool deltas, seamlessly falling back to persisted {@code
+ *       GET /api/sessions/{id}/events?after=seq} polling if the stream disconnects or fails.
  * </ol>
- *
- * <p>All calls authenticate with the shared internal token; the acting owner is carried in
- * {@code X-Builder-Internal-User} so the receiving plane attributes the operation to the channel
- * tenant. The bridge performs blocking polls on {@code boundedElastic} — one in-flight turn per
- * channel conversation, so contention stays bounded by inbound message rate.
  */
 @Component
 public class ManagedSessionChannelBridge {
@@ -59,6 +56,7 @@ public class ManagedSessionChannelBridge {
 
     private final WebClient controlPlane;
     private final WebClient dataPlane;
+    private final DataPlaneSessionEventStreamClient eventStreamClient;
     private final long replyTimeoutMs;
     private final long pollIntervalMs;
 
@@ -67,31 +65,33 @@ public class ManagedSessionChannelBridge {
             @Qualifier("dataPlaneWebClient") WebClient dataPlane,
             @Value("${builder.scheduler.reply-timeout-ms:120000}") long replyTimeoutMs,
             @Value("${builder.scheduler.poll-interval-ms:1000}") long pollIntervalMs) {
+        this(
+                controlPlane,
+                dataPlane,
+                new DataPlaneSessionEventStreamClient(dataPlane, new ObjectMapper()),
+                replyTimeoutMs,
+                pollIntervalMs);
+    }
+
+    @Autowired
+    public ManagedSessionChannelBridge(
+            @Qualifier("controlPlaneWebClient") WebClient controlPlane,
+            @Qualifier("dataPlaneWebClient") WebClient dataPlane,
+            DataPlaneSessionEventStreamClient eventStreamClient,
+            @Value("${builder.scheduler.reply-timeout-ms:120000}") long replyTimeoutMs,
+            @Value("${builder.scheduler.poll-interval-ms:1000}") long pollIntervalMs) {
         this.controlPlane = controlPlane;
         this.dataPlane = dataPlane;
+        this.eventStreamClient = eventStreamClient;
         this.replyTimeoutMs = replyTimeoutMs;
         this.pollIntervalMs = pollIntervalMs;
     }
 
-    /**
-     * Posts {@code text} as a user message on the found-or-created managed session and waits for
-     * the turn to finish, returning the assistant reply text.
-     *
-     * @param ownerId Builder tenant that owns the channel / agent (not the IM peer)
-     * @param agentId target managed agent id
-     * @param externalKey stable conversation key ({@link ChannelExternalKeys})
-     * @param text user message text
-     */
     public Mono<String> dispatchAndAwaitReply(
             String ownerId, String agentId, String externalKey, String text) {
         return dispatchAndAwaitReply(ownerId, agentId, externalKey, text, null);
     }
 
-    /**
-     * Posts {@code text} as a user message (keeping {@code payload.text} verbatim and attaching
-     * optional structured {@code speaker} metadata for model context injection) and waits for the
-     * assistant reply.
-     */
     @FunctionalInterface
     public interface EventListener {
         void onEvent(String eventType, Map<String, Object> payload);
@@ -136,7 +136,6 @@ public class ManagedSessionChannelBridge {
         return awaitReply(ownerId, session.id(), after, listener);
     }
 
-    /** Resolves the active session for the conversation, creating one on first contact. */
     private ManagedSessionDto findOrCreateSession(
             String ownerId, String agentId, String externalKey) {
         Map<String, Object> body = new LinkedHashMap<>();
@@ -155,10 +154,6 @@ public class ManagedSessionChannelBridge {
                 .block(Duration.ofSeconds(30));
     }
 
-    /**
-     * Posts the user message; returns the highest persisted event sequence so the reply poll can
-     * start strictly after the inbound events.
-     */
     private long postUserMessage(
             String ownerId, String sessionId, String text, Map<String, Object> speaker) {
         Map<String, Object> payload = new LinkedHashMap<>();
@@ -194,13 +189,45 @@ public class ManagedSessionChannelBridge {
     }
 
     /**
-     * Polls the persisted event log until the turn terminates. Returns the last {@code
-     * agent.message} text seen, or a fallback notice when the turn ends without one.
+     * Subscribes to data-plane SSE for real-time deltas and persisted events until the turn
+     * terminates; seamlessly falls back to persisted event polling if SSE disconnects or fails.
      */
     private String awaitReply(
             String ownerId, String sessionId, long after, EventListener listener) {
         long deadline = System.currentTimeMillis() + replyTimeoutMs;
         String reply = null;
+
+        if (eventStreamClient != null) {
+            long remainingMs = Math.max(500L, deadline - System.currentTimeMillis());
+            DataPlaneSessionEventStreamClient.StreamResult streamResult =
+                    eventStreamClient.streamUntilTerminal(
+                            ownerId, sessionId, after, remainingMs, listener);
+            after = Math.max(after, streamResult.lastSeq());
+            if (streamResult.reply() != null && !streamResult.reply().isBlank()) {
+                reply = streamResult.reply();
+            }
+            if (streamResult.completedNormally()) {
+                return finishReply(streamResult.terminalType(), reply);
+            }
+            log.warn(
+                    "Data-plane SSE stream ended before terminal event (session={}, lastSeq={},"
+                            + " reason={}), falling back to event polling",
+                    sessionId,
+                    after,
+                    streamResult.fallbackReason());
+        }
+
+        return pollUntilTerminal(ownerId, sessionId, after, reply, deadline, listener);
+    }
+
+    private String pollUntilTerminal(
+            String ownerId,
+            String sessionId,
+            long after,
+            String initialReply,
+            long deadline,
+            EventListener listener) {
+        String reply = initialReply;
         while (System.currentTimeMillis() < deadline) {
             List<SessionEventDto> events;
             final long afterSeq = after;

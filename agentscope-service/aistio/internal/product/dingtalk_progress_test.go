@@ -11,8 +11,8 @@ func TestNormalizeAndValidateDingTalkProgressProperties(t *testing.T) {
 		"appKey":    "ak-1",
 		"appSecret": "as-1",
 	})
-	if p["progressFeedback"] != "receipt" {
-		t.Fatalf("expected default progressFeedback=receipt, got %v", p["progressFeedback"])
+	if p["progressFeedback"] != "card" {
+		t.Fatalf("expected default progressFeedback=card, got %v", p["progressFeedback"])
 	}
 	if p["showThinkingSummary"] != true {
 		t.Fatalf("expected default showThinkingSummary=true, got %v", p["showThinkingSummary"])

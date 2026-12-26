@@ -1006,7 +1006,7 @@ function Detail({
   const [dingRobotCode, setDingRobotCode] = useState("");
   const [dingAllowUnboundDm, setDingAllowUnboundDm] = useState(false);
   const [dingProgress, setDingProgress] = useState<DingTalkProgressValue>({
-    progressFeedback: "receipt",
+    progressFeedback: "card",
     showThinkingSummary: true,
     thinkingSummaryMaxChars: 600,
     aiCardTemplateId: "",

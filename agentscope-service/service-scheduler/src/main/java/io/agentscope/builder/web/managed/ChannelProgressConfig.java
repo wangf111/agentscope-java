@@ -22,6 +22,10 @@ import java.util.Map;
 /**
  * Per-channel progress feedback and thinking summary configuration resolved from {@link
  * ChannelConfigEntry#getProperties()}.
+ *
+ * <p>DingTalk defaults to {@link Mode#CARD} (single AI card in-place streaming when {@code
+ * aiCardTemplateId} and credentials are present; silently degrades to a single final reply bubble
+ * otherwise — never sends a separate "已收到，正在思考…" receipt bubble).
  */
 public record ChannelProgressConfig(
         Mode mode,
@@ -29,6 +33,7 @@ public record ChannelProgressConfig(
         int thinkingSummaryMaxChars,
         String aiCardTemplateId,
         String aiCardContentKey,
+        int aiCardMaxChars,
         String apiBase,
         String appKey,
         String appSecret,
@@ -36,16 +41,20 @@ public record ChannelProgressConfig(
 
     public enum Mode {
         OFF,
+        /** Legacy value kept for backwards-compatible parsing; degrades to single final reply. */
         RECEIPT,
         CARD
     }
 
-    public static final Mode DEFAULT_MODE = Mode.RECEIPT;
+    public static final Mode DEFAULT_MODE = Mode.CARD;
     public static final boolean DEFAULT_SHOW_THINKING_SUMMARY = true;
     public static final int DEFAULT_THINKING_SUMMARY_MAX_CHARS = 600;
     public static final int MIN_THINKING_SUMMARY_MAX_CHARS = 100;
     public static final int MAX_THINKING_SUMMARY_MAX_CHARS = 2000;
     public static final String DEFAULT_AI_CARD_CONTENT_KEY = "content";
+    public static final int DEFAULT_AI_CARD_MAX_CHARS = 3000;
+    public static final int MIN_AI_CARD_MAX_CHARS = 500;
+    public static final int MAX_AI_CARD_MAX_CHARS = 12000;
     public static final String DEFAULT_DINGTALK_API_BASE = "https://api.dingtalk.com";
 
     public static ChannelProgressConfig disabled() {
@@ -55,6 +64,7 @@ public record ChannelProgressConfig(
                 DEFAULT_THINKING_SUMMARY_MAX_CHARS,
                 "",
                 DEFAULT_AI_CARD_CONTENT_KEY,
+                DEFAULT_AI_CARD_MAX_CHARS,
                 DEFAULT_DINGTALK_API_BASE,
                 "",
                 "",
@@ -89,6 +99,13 @@ public record ChannelProgressConfig(
         if (contentKey.isEmpty()) {
             contentKey = DEFAULT_AI_CARD_CONTENT_KEY;
         }
+        int cardMaxChars =
+                clampCardMaxChars(
+                        parseInt(
+                                props,
+                                DEFAULT_AI_CARD_MAX_CHARS,
+                                "aiCardMaxChars",
+                                "ai_card_max_chars"));
         String apiBase = firstNonBlank(props, "apiBase", "api_base");
         if (apiBase.isEmpty()) {
             apiBase = DEFAULT_DINGTALK_API_BASE;
@@ -108,6 +125,7 @@ public record ChannelProgressConfig(
                 maxChars,
                 templateId,
                 contentKey,
+                cardMaxChars,
                 apiBase,
                 appKey,
                 appSecret,
@@ -143,6 +161,16 @@ public record ChannelProgressConfig(
         }
         if (value > MAX_THINKING_SUMMARY_MAX_CHARS) {
             return MAX_THINKING_SUMMARY_MAX_CHARS;
+        }
+        return value;
+    }
+
+    public static int clampCardMaxChars(int value) {
+        if (value < MIN_AI_CARD_MAX_CHARS) {
+            return MIN_AI_CARD_MAX_CHARS;
+        }
+        if (value > MAX_AI_CARD_MAX_CHARS) {
+            return MAX_AI_CARD_MAX_CHARS;
         }
         return value;
     }

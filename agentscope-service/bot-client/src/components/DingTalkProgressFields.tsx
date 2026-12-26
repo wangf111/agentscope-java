@@ -11,9 +11,8 @@ export interface DingTalkProgressValue {
 }
 
 export function normalizeProgressValue(props: any): DingTalkProgressValue {
-  const rawMode = String(props?.progressFeedback || "receipt").toLowerCase();
-  const mode: ProgressFeedbackMode =
-    rawMode === "off" || rawMode === "card" ? rawMode : "receipt";
+  const rawMode = String(props?.progressFeedback || "card").toLowerCase();
+  const mode: ProgressFeedbackMode = rawMode === "off" ? "off" : "card";
   const showThinking =
     typeof props?.showThinkingSummary === "boolean" ? props.showThinkingSummary : true;
   const maxCharsNum = Number(props?.thinkingSummaryMaxChars);
@@ -34,13 +33,11 @@ export function normalizeProgressValue(props: any): DingTalkProgressValue {
 }
 
 export function progressModeLabel(mode?: string): string {
-  switch (String(mode || "receipt").toLowerCase()) {
-    case "card":
-      return "AI 卡片流式";
+  switch (String(mode || "card").toLowerCase()) {
     case "off":
-      return "关闭进度反馈";
+      return "关闭思考展示（仅单条回复）";
     default:
-      return "即时回执 + 思考摘要";
+      return "单卡片流式（无模板时静默单条回复）";
   }
 }
 
@@ -53,6 +50,7 @@ export function DingTalkProgressFields({
   onChange: (next: DingTalkProgressValue) => void;
   idPrefix?: string;
 }) {
+  const selectValue: ProgressFeedbackMode = value.progressFeedback === "off" ? "off" : "card";
   return (
     <div className="bc-section">
       <div className="cm-field">
@@ -63,7 +61,7 @@ export function DingTalkProgressFields({
           id={`${idPrefix}-progress-mode`}
           aria-label={idPrefix + "-回复进度与思考展示"}
           className="cm-select"
-          value={value.progressFeedback}
+          value={selectValue}
           onChange={(e) =>
             onChange({
               ...value,
@@ -71,22 +69,21 @@ export function DingTalkProgressFields({
             })
           }
         >
-          <option value="receipt">即时回执 + 思考摘要（推荐）</option>
-          <option value="card">AI 卡片流式更新</option>
-          <option value="off">关闭</option>
+          <option value="card">单卡片实时流式（默认，无模板时静默单条回复）</option>
+          <option value="off">关闭思考与进度展示（仅单条回复）</option>
         </select>
       </div>
 
-      {value.progressFeedback !== "off" ? (
+      {selectValue !== "off" ? (
         <>
           <label className="cm-check-label">
             <input
               type="checkbox"
-              aria-label={idPrefix + "-在回复中附带思考摘要与工具步骤"}
+              aria-label={idPrefix + "-在卡片或回复中展示中文思考摘要与工具步骤"}
               checked={value.showThinkingSummary}
               onChange={(e) => onChange({ ...value, showThinkingSummary: e.target.checked })}
             />
-            附带思考摘要与工具步骤
+            展示中文思考摘要与工具步骤（自动隐藏英文思维链）
           </label>
           <div className="cm-field">
             <label className="cm-label" htmlFor={`${idPrefix}-max-chars`}>
@@ -107,32 +104,27 @@ export function DingTalkProgressFields({
               }}
             />
           </div>
-        </>
-      ) : null}
-
-      {value.progressFeedback === "card" ? (
-        <>
           <div className="cm-field">
             <label className="cm-label" htmlFor={`${idPrefix}-card-tpl`}>
-              AI 卡片模板 ID
+              AI 卡片模板 ID（选填）
             </label>
             <input
               id={`${idPrefix}-card-tpl`}
               className="cm-input"
               aria-label={idPrefix + "-AI 卡片模板 ID"}
-              placeholder="如 xxx.schema"
+              placeholder="企业自建并发布的模板 ID，如 xxx.schema；留空则仅发单条最终回复"
               value={value.aiCardTemplateId}
               onChange={(e) => onChange({ ...value, aiCardTemplateId: e.target.value })}
             />
           </div>
           <div className="cm-field">
             <label className="cm-label" htmlFor={`${idPrefix}-card-key`}>
-              内容字段名
+              流式内容字段名
             </label>
             <input
               id={`${idPrefix}-card-key`}
               className="cm-input"
-              aria-label={idPrefix + "-内容字段名"}
+              aria-label={idPrefix + "-流式内容字段名"}
               placeholder="默认 content"
               value={value.aiCardContentKey}
               onChange={(e) => onChange({ ...value, aiCardContentKey: e.target.value })}

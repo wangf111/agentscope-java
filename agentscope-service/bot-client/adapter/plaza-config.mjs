@@ -275,7 +275,7 @@ export function buildDingtalkCreateProperties(body) {
     appSecret: src.appSecret,
     robotCode,
     allowUnboundDm: Boolean(extractAllowUnboundDm(body)),
-    progressFeedback: progress.progressFeedback ?? "receipt",
+    progressFeedback: progress.progressFeedback ?? "card",
     showThinkingSummary: progress.showThinkingSummary ?? true,
     thinkingSummaryMaxChars: progress.thinkingSummaryMaxChars ?? 600,
     ...(progress.aiCardTemplateId ? { aiCardTemplateId: progress.aiCardTemplateId } : {}),

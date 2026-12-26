@@ -124,6 +124,16 @@ public class ChannelWorkBridge {
                                                         message.getTextContent(),
                                                         result.speaker(),
                                                         progress::onEvent))
+                                        .onErrorResume(
+                                                err ->
+                                                        Mono.fromRunnable(
+                                                                        () ->
+                                                                                progress
+                                                                                        .onTurnError(
+                                                                                                err))
+                                                                .subscribeOn(
+                                                                        Schedulers.boundedElastic())
+                                                                .then(Mono.error(err)))
                                         .flatMap(
                                                 rawReply ->
                                                         Mono.fromCallable(

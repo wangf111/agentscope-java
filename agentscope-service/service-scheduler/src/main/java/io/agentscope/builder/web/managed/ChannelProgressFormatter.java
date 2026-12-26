@@ -21,8 +21,12 @@ import java.util.Map;
 import java.util.regex.Pattern;
 
 /**
- * Pure formatter and sanitizer for DingTalk progress receipts, thinking summaries, tool step
- * labels, and AI card markdown payloads.
+ * Pure formatter and sanitizer for DingTalk AI Card single-card streaming Markdown and degraded
+ * single-reply fallback messages.
+ *
+ * <p>Formatting follows DingTalk's official Markdown subset (blockquotes {@code > } + muted
+ * footnote {@code <font sizeToken=... colorTokenV2=...>} tags; no {@code <details>}) and filters
+ * out pure English/non-Chinese chain-of-thought so users see clean Chinese progress labels instead.
  *
  * <p>Security invariant: tool step extraction NEVER reads or outputs tool arguments ({@code
  * input}/{@code arguments}/{@code params}/{@code output}). Only tool name and execution state are
@@ -30,9 +34,16 @@ import java.util.regex.Pattern;
  */
 public final class ChannelProgressFormatter {
 
-    public static final String RECEIPT_TEXT = "已收到，正在思考…";
-    public static final int MAX_CARD_STREAMING_CHARS = 4000;
-    public static final int MAX_CARD_FINAL_CHARS = 16000;
+    public static final String FOOTNOTE_OPEN =
+            "<font sizeToken=common_footnote_text_style__font_size"
+                    + " colorTokenV2=common_level2_base_color>";
+    public static final String FOOTNOTE_CLOSE = "</font>";
+    public static final String THINKING_STAGE_TEXT = "思考中…";
+    public static final String INITIAL_CARD_TEXT = footnoteQuote(THINKING_STAGE_TEXT);
+    public static final String ERROR_FALLBACK_TEXT = "处理过程中遇到异常，请稍后重试。";
+    public static final int DEFAULT_CARD_MAX_CHARS =
+            ChannelProgressConfig.DEFAULT_AI_CARD_MAX_CHARS;
+    private static final String TRUNCATION_NOTICE = "\n\n" + footnoteQuote("（内容较长，已按钉钉单卡上限截断）");
     private static final int MAX_TOOL_NAME_CHARS = 80;
 
     private static final Pattern BEARER_PATTERN =
@@ -54,6 +65,26 @@ public final class ChannelProgressFormatter {
         public ToolStep withStatus(ToolStatus nextStatus) {
             return new ToolStep(id, name, nextStatus);
         }
+    }
+
+    public static String footnoteQuote(String text) {
+        String safe = text == null ? "" : text.replace("\r", " ").replace("\n", " ").trim();
+        return "> " + FOOTNOTE_OPEN + safe + FOOTNOTE_CLOSE;
+    }
+
+    /** Returns true when {@code text} contains at least one CJK Han character. */
+    public static boolean containsChinese(String text) {
+        if (text == null || text.isEmpty()) {
+            return false;
+        }
+        for (int i = 0; i < text.length(); ) {
+            int cp = text.codePointAt(i);
+            if (Character.UnicodeScript.of(cp) == Character.UnicodeScript.HAN) {
+                return true;
+            }
+            i += Character.charCount(cp);
+        }
+        return false;
     }
 
     /** Extracts tool call identifier without touching any input/arguments fields. */
@@ -149,100 +180,220 @@ public final class ChannelProgressFormatter {
         return normalized.substring(0, limit) + "…";
     }
 
-    /** Formats the final DingTalk reply for {@code receipt} (or degraded {@code card}) mode. */
+    /**
+     * Formats a single final reply for degraded mode (missing template / 403 / legacy {@code
+     * receipt}). Filters out pure English thinking chains and never exposes tool inputs.
+     */
     public static String formatFinalReply(
             String finalText,
             String thinkingText,
             List<ToolStep> tools,
             boolean showThinkingSummary,
             int maxChars) {
-        String answer = finalText == null ? "" : finalText;
+        String answer = finalText == null ? "" : finalText.trim();
         if (!showThinkingSummary) {
             return answer;
         }
-        String header = buildThinkingAndToolsQuote(thinkingText, tools, maxChars);
-        if (header.isEmpty()) {
+        String quote = buildProgressQuote(thinkingText, tools, false, true, maxChars, true);
+        if (quote.isEmpty()) {
             return answer;
         }
         if (answer.isBlank()) {
-            return header;
+            return quote;
         }
-        return header + "\n\n" + answer;
+        return quote + "\n\n" + answer;
     }
 
-    /** Formats intermediate or final Markdown content for DingTalk AI Card streaming updates. */
+    /**
+     * Formats intermediate or finalized Markdown content for DingTalk AI Card streaming updates
+     * ({@code PUT /v1.0/card/streaming} with {@code isFull=true}).
+     *
+     * <p>Guarantees non-empty output and enforces {@code cardMaxChars} (default 3000) with
+     * Markdown-safe truncation.
+     */
     public static String formatCardMarkdown(
             String thinkingText,
             List<ToolStep> tools,
-            String finalText,
+            boolean activeToolPending,
+            String answerText,
             boolean finalized,
             boolean showThinkingSummary,
-            int maxChars) {
+            int thinkingMaxChars,
+            int cardMaxChars) {
+        int limit = Math.max(200, cardMaxChars);
+        String answer = answerText == null ? "" : answerText.trim();
+        String quote =
+                buildProgressQuote(
+                        thinkingText,
+                        tools,
+                        activeToolPending,
+                        showThinkingSummary,
+                        thinkingMaxChars,
+                        finalized);
+
         if (finalized) {
-            String full =
-                    formatFinalReply(finalText, thinkingText, tools, showThinkingSummary, maxChars);
-            if (full.length() > MAX_CARD_FINAL_CHARS) {
-                return full.substring(0, MAX_CARD_FINAL_CHARS) + "…";
+            if (answer.isEmpty() && quote.isEmpty()) {
+                return enforceCardLengthLimit(footnoteQuote("已完成"), limit);
             }
-            return full;
+            return combineAndEnforceLimit(quote, answer, limit);
         }
-        StringBuilder sb = new StringBuilder();
-        sb.append(RECEIPT_TEXT);
-        if (showThinkingSummary) {
-            String quote = buildThinkingAndToolsQuote(thinkingText, tools, maxChars);
-            if (!quote.isEmpty()) {
-                sb.append("\n\n").append(quote);
-            }
-        } else if (tools != null && !tools.isEmpty()) {
-            sb.append("\n\n").append(buildToolsQuote(tools));
+
+        if (quote.isEmpty() && answer.isEmpty()) {
+            return enforceCardLengthLimit(INITIAL_CARD_TEXT, limit);
         }
-        String out = sb.toString();
-        if (out.length() > MAX_CARD_STREAMING_CHARS) {
-            return out.substring(0, MAX_CARD_STREAMING_CHARS) + "…";
+        if (answer.isEmpty()) {
+            return enforceCardLengthLimit(quote, limit);
         }
-        return out;
+        return combineAndEnforceLimit(quote, answer, limit);
     }
 
-    private static String buildThinkingAndToolsQuote(
-            String thinkingText, List<ToolStep> tools, int maxChars) {
-        String summary = truncateSummary(thinkingText, maxChars);
-        boolean hasThinking = !summary.isEmpty();
+    /** Convenience overload with default 3000-char card cap and {@code activeToolPending=false}. */
+    public static String formatCardMarkdown(
+            String thinkingText,
+            List<ToolStep> tools,
+            String answerText,
+            boolean finalized,
+            boolean showThinkingSummary,
+            int thinkingMaxChars) {
+        return formatCardMarkdown(
+                thinkingText,
+                tools,
+                false,
+                answerText,
+                finalized,
+                showThinkingSummary,
+                thinkingMaxChars,
+                DEFAULT_CARD_MAX_CHARS);
+    }
+
+    /** Formats a guaranteed non-empty error card payload for {@code isError=true} finalization. */
+    public static String formatErrorCardMarkdown(
+            String partialAnswer, String reason, int cardMaxChars) {
+        int limit = Math.max(200, cardMaxChars);
+        String cleanReason = sanitizeText(reason == null ? "" : reason).trim();
+        String errorQuote =
+                cleanReason.isEmpty()
+                        ? footnoteQuote(ERROR_FALLBACK_TEXT)
+                        : footnoteQuote("处理异常：" + truncateSummary(cleanReason, 160));
+        String partial = partialAnswer == null ? "" : partialAnswer.trim();
+        if (partial.isEmpty()) {
+            return enforceCardLengthLimit(errorQuote + "\n\n" + ERROR_FALLBACK_TEXT, limit);
+        }
+        return combineAndEnforceLimit(errorQuote, partial, limit);
+    }
+
+    private static String combineAndEnforceLimit(String quote, String answer, int maxChars) {
+        String q = quote == null ? "" : quote.trim();
+        String a = answer == null ? "" : answer.trim();
+        if (q.isEmpty()) {
+            return enforceCardLengthLimit(a, maxChars);
+        }
+        if (a.isEmpty()) {
+            return enforceCardLengthLimit(q, maxChars);
+        }
+        String combined = q + "\n\n" + a;
+        if (combined.length() <= maxChars) {
+            return combined;
+        }
+        if (a.length() <= maxChars) {
+            return a;
+        }
+        return enforceCardLengthLimit(a, maxChars);
+    }
+
+    /**
+     * Enforces {@code maxChars} while keeping Markdown syntactically intact (closes any open
+     * fenced code block, avoids cutting mid-{@code <font>} tag) and never returns an empty string.
+     */
+    public static String enforceCardLengthLimit(String markdown, int maxChars) {
+        int limit = Math.max(200, maxChars);
+        String text = markdown == null ? "" : markdown.trim();
+        if (text.isEmpty()) {
+            return INITIAL_CARD_TEXT;
+        }
+        if (text.length() <= limit) {
+            return text;
+        }
+        String notice = TRUNCATION_NOTICE;
+        int fenceReserve = 4;
+        int budget = Math.max(1, limit - notice.length() - fenceReserve);
+        String prefix = text.substring(0, Math.min(budget, text.length()));
+
+        int lastFontOpen = prefix.lastIndexOf("<font");
+        int lastFontClose = prefix.lastIndexOf(FOOTNOTE_CLOSE);
+        if (lastFontOpen > lastFontClose) {
+            int lineStart = prefix.lastIndexOf('\n', lastFontOpen);
+            prefix = lineStart > 0 ? prefix.substring(0, lineStart) : "";
+        }
+
+        int lastNewline = prefix.lastIndexOf('\n');
+        if (lastNewline > prefix.length() * 3 / 4) {
+            prefix = prefix.substring(0, lastNewline);
+        }
+        prefix = prefix.stripTrailing();
+
+        if (countTripleBackticks(prefix) % 2 == 1) {
+            prefix = prefix + "\n```";
+        }
+        String result = prefix.isEmpty() ? notice.trim() : prefix + notice;
+        if (result.length() > limit) {
+            int hardBudget = Math.max(1, limit - 1);
+            return text.substring(0, hardBudget) + "…";
+        }
+        return result;
+    }
+
+    private static int countTripleBackticks(String s) {
+        int count = 0;
+        int idx = 0;
+        while ((idx = s.indexOf("```", idx)) >= 0) {
+            count++;
+            idx += 3;
+        }
+        return count;
+    }
+
+    private static String buildProgressQuote(
+            String thinkingText,
+            List<ToolStep> tools,
+            boolean activeToolPending,
+            boolean showThinkingSummary,
+            int thinkingMaxChars,
+            boolean finalized) {
+        StringBuilder sb = new StringBuilder();
+        boolean hasThinkingRaw = thinkingText != null && !thinkingText.isBlank();
+        boolean hasChineseThinking = hasThinkingRaw && containsChinese(thinkingText);
         boolean hasTools = tools != null && !tools.isEmpty();
-        if (!hasThinking && !hasTools) {
-            return "";
-        }
-        StringBuilder sb = new StringBuilder();
-        if (hasThinking) {
-            sb.append("> **思考过程**\n");
-            for (String line : summary.split("\n", -1)) {
-                sb.append("> ").append(line).append("\n");
-            }
-        }
-        if (hasTools) {
-            if (hasThinking) {
-                sb.append(">\n");
-            }
-            sb.append(buildToolsQuote(tools));
-        }
-        return sb.toString().trim();
-    }
 
-    private static String buildToolsQuote(List<ToolStep> tools) {
-        StringBuilder sb = new StringBuilder();
-        sb.append("> **工具调用**\n");
-        for (ToolStep step : tools) {
-            String statusLabel =
-                    switch (step.status()) {
-                        case RUNNING -> "调用中";
-                        case COMPLETED -> "已完成";
-                        case FAILED -> "执行失败";
-                    };
-            sb.append("> - `")
-                    .append(sanitizeToolName(step.name()))
-                    .append("`（")
-                    .append(statusLabel)
-                    .append("）\n");
+        if (showThinkingSummary && hasChineseThinking) {
+            String summary = truncateSummary(thinkingText, thinkingMaxChars);
+            if (!summary.isEmpty()) {
+                sb.append(footnoteQuote(finalized ? "思考过程" : "思考中")).append("\n");
+                for (String line : summary.split("\n", -1)) {
+                    if (!line.isBlank()) {
+                        sb.append(footnoteQuote(line)).append("\n");
+                    }
+                }
+            }
+        } else if (!finalized && !hasTools && !activeToolPending) {
+            sb.append(footnoteQuote(THINKING_STAGE_TEXT)).append("\n");
         }
+
+        if (hasTools) {
+            for (ToolStep step : tools) {
+                String safeName = sanitizeToolName(step.name());
+                String label =
+                        switch (step.status()) {
+                            case RUNNING -> "正在调用 `" + safeName + "` 工具…";
+                            case COMPLETED -> "已调用 `" + safeName + "` 工具";
+                            case FAILED -> "调用 `" + safeName + "` 工具失败";
+                        };
+                sb.append(footnoteQuote(label)).append("\n");
+            }
+        } else if (activeToolPending && !finalized) {
+            sb.append(footnoteQuote("正在调用工具…")).append("\n");
+        }
+
         return sb.toString().trim();
     }
 }
