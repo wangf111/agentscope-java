@@ -19,7 +19,9 @@ import (
 	"fmt"
 	"github.com/jackc/pgx/v5"
 	"hash/fnv"
+	"log"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -34,7 +36,12 @@ func init() {
 // Store is the PostgreSQL implementation of store.Store.
 type Store struct {
 	pool      *pgxpool.Pool
+	lockPool  *pgxpool.Pool
+	eventHub  *eventHub
 	retention store.RetentionConfig
+
+	lastQueryEmptyAcquires atomic.Int64
+	lastLockEmptyAcquires  atomic.Int64
 
 	sessions          *sessionRepo
 	turns             *turnRepo
@@ -86,10 +93,38 @@ func Open(ctx context.Context, cfg store.Config) (store.Store, error) {
 		return nil, fmt.Errorf("postgres: ping: %w", err)
 	}
 
-	s := &Store{pool: pool, retention: cfg.Retention}
+	// Dedicated advisory-lock pool so long-held session locks never starve
+	// short-lived query traffic on Store.pool.
+	lockCfg := poolCfg.Copy()
+	lockMax := cfg.LockMaxOpenConns
+	if lockMax <= 0 {
+		lockMax = 16
+	}
+	lockCfg.MaxConns = int32(lockMax)
+	lockCfg.MinConns = 0
+	lockPool, err := pgxpool.NewWithConfig(ctx, lockCfg)
+	if err != nil {
+		pool.Close()
+		return nil, fmt.Errorf("postgres: connect lock pool: %w", err)
+	}
+	if err := lockPool.Ping(ctx); err != nil {
+		lockPool.Close()
+		pool.Close()
+		return nil, fmt.Errorf("postgres: ping lock pool: %w", err)
+	}
+
+	// Dedicated single-connection LISTEN hub shared by all SSE WaitForNew callers.
+	hub, err := newEventHub(ctx, poolCfg.ConnConfig.Copy(), sessionEventNotifyChannel)
+	if err != nil {
+		lockPool.Close()
+		pool.Close()
+		return nil, fmt.Errorf("postgres: start event hub: %w", err)
+	}
+
+	s := &Store{pool: pool, lockPool: lockPool, eventHub: hub, retention: cfg.Retention}
 	s.sessions = &sessionRepo{pool: pool}
 	s.turns = &turnRepo{pool: pool}
-	s.events = &eventRepo{pool: pool}
+	s.events = &eventRepo{pool: pool, hub: hub}
 	s.contexts = &contextRepo{pool: pool}
 	s.metrics = &metricsRepo{pool: pool}
 	s.transcriptIndex = &transcriptIndexRepo{pool: pool}
@@ -144,7 +179,15 @@ func (s *Store) Ping(ctx context.Context) error {
 }
 
 func (s *Store) Close() error {
-	s.pool.Close()
+	if s.eventHub != nil {
+		s.eventHub.Close()
+	}
+	if s.lockPool != nil {
+		s.lockPool.Close()
+	}
+	if s.pool != nil {
+		s.pool.Close()
+	}
 	return nil
 }
 
@@ -168,7 +211,18 @@ func (s *Store) WithSessionLock(ctx context.Context, sessionKey string, fn func(
 	if fn == nil {
 		return nil
 	}
-	conn, err := s.pool.Acquire(ctx)
+	lockPool := s.lockPool
+	if lockPool == nil {
+		lockPool = s.pool
+	}
+	acquireStart := time.Now()
+	conn, err := lockPool.Acquire(ctx)
+	acquireElapsed := time.Since(acquireStart)
+	if acquireElapsed > slowLockAcquireWarnThreshold {
+		log.Printf("WARN postgres WithSessionLock slow pool acquire: session_key=%s elapsed_ms=%d err=%v",
+			sessionKey, acquireElapsed.Milliseconds(), err)
+	}
+	s.checkPoolPressure()
 	if err != nil {
 		return fmt.Errorf("postgres session lock acquire: %w", err)
 	}

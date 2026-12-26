@@ -1,7 +1,12 @@
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
-import App from "./App";
+import "./tokens.css";
 import "./styles.css";
+import "./connectors.css";
+import "./bot-portal.css";
+import "./bot-memory.css";
+import "./desktop-settings.css";
+import App from "./App";
 
 createRoot(document.getElementById("root")!).render(
   <StrictMode>

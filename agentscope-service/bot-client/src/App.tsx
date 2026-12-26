@@ -1,7 +1,15 @@
+import { BotMemoryEvolutionPanel } from "./BotMemoryEvolutionPanel";
+import { ToolConfirmationCard, type ToolConfirmationBlock } from "./components/ToolConfirmationCard";
+import { DingTalkProgressFields, type DingTalkProgressValue, normalizeProgressValue, progressModeLabel } from "./components/DingTalkProgressFields";
+import { ConnectorMarketplaceView } from "./ConnectorMarketplaceView";
+import { BotPlazaPortalView } from "./BotPlazaPortalView";
+import { DesktopSettingsModal, getDesktopBridge } from "./DesktopSettingsModal";
+import { BotConnectorsSection } from "./BotConnectorsSection";
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { api, clearToken, getToken, setToken } from "./api";
 import bgiSsoLogo from "./assets/bgi-sso-logo.png";
 import { claimSsoTicket, sharedSsoBoot } from "./ssoBoot";
+import { startSerialPolling } from "./polling";
 import { ForkMcpAppHost, toolBlocks } from "./ForkMcpAppHost";
 import { groupFaces } from "./groupAvatar";
 import { GroupAvatar, Sidebar, type View } from "./Sidebar";
@@ -9,6 +17,14 @@ import { useStickToBottom } from "./stickToBottom";
 
 function initials(name: string): string {
   return (name || "?").slice(0, 1);
+}
+
+function confirmationBlocks(content: unknown): ToolConfirmationBlock[] {
+  if (!Array.isArray(content)) return [];
+  return content.filter(
+    (block): block is ToolConfirmationBlock =>
+      Boolean(block && typeof block === "object" && (block as any).type === "tool_confirmation" && (block as any).toolUseId),
+  );
 }
 
 function textOf(content: unknown): string {
@@ -94,6 +110,33 @@ export default function App() {
   const [needCredential, setNeedCredential] = useState(false);
   const [navOpen, setNavOpen] = useState(false);
   const [detailOpen, setDetailOpen] = useState(false);
+  const desktopBridge = getDesktopBridge();
+  const [desktopSettingsOpen, setDesktopSettingsOpen] = useState(false);
+  const [desktopImportSignal, setDesktopImportSignal] = useState<{
+    seq: number;
+    rawText: string;
+    fileName?: string;
+  } | null>(null);
+
+  useEffect(() => {
+    if (!desktopBridge) return;
+    return desktopBridge.onNavigate((payload) => {
+      if (payload.action === "open-plaza") {
+        setView({ kind: "plaza" });
+        setNavOpen(false);
+      } else if (payload.action === "open-desktop-settings") {
+        setDesktopSettingsOpen(true);
+      } else if (payload.action === "import-bot-package" && payload.rawText) {
+        setView({ kind: "plaza" });
+        setNavOpen(false);
+        setDesktopImportSignal({
+          seq: Date.now(),
+          rawText: payload.rawText,
+          fileName: payload.fileName,
+        });
+      }
+    });
+  }, [desktopBridge]);
 
   async function refresh(openPrimary = false) {
     const data = await api.home();
@@ -137,21 +180,29 @@ export default function App() {
 
   useEffect(() => {
     if (!user) return;
-    const timer = setInterval(() => refresh().catch(() => undefined), 5000);
-    return () => clearInterval(timer);
+    return startSerialPolling(() => refresh().catch(() => undefined), 5000);
   }, [user]);
 
   if (!ready) return <div className="login-wrap">加载中…</div>;
   if (!user) {
     return (
-      <Login
-        initialError={error}
-        onDone={async () => {
-          setNavOpen(false);
-          setDetailOpen(false);
-          await refresh(true);
-        }}
-      />
+      <>
+        <Login
+          initialError={error}
+          onDesktopSettings={desktopBridge ? () => setDesktopSettingsOpen(true) : undefined}
+          onDone={async () => {
+            setNavOpen(false);
+            setDetailOpen(false);
+            await refresh(true);
+          }}
+        />
+        {desktopBridge ? (
+          <DesktopSettingsModal
+            open={desktopSettingsOpen}
+            onClose={() => setDesktopSettingsOpen(false)}
+          />
+        ) : null}
+      </>
     );
   }
 
@@ -162,6 +213,10 @@ export default function App() {
         view={view}
         onPlaza={() => {
           setView({ kind: "plaza" });
+          setNavOpen(false);
+        }}
+        onConnectors={() => {
+          setView({ kind: "connectors" });
           setNavOpen(false);
         }}
         onOpen={(next) => {
@@ -175,6 +230,7 @@ export default function App() {
           setNavOpen(false);
           setDetailOpen(false);
         }}
+        onDesktopSettings={desktopBridge ? () => setDesktopSettingsOpen(true) : undefined}
       />
       <main className="chat">
         <div className="mobile-bar">
@@ -184,10 +240,17 @@ export default function App() {
         {error ? <div className="error" style={{ padding: 12 }}>{error}</div> : null}
         {needCredential ? <CredentialSetup onSaved={() => refresh()} /> : null}
         {view.kind === "plaza" ? (
-          <Plaza
+          <BotPlazaPortalView
             home={home}
             onOpenBot={(agentId) => setView({ kind: "bot", agentId })}
             onRefresh={() => refresh()}
+            desktopImportSignal={desktopImportSignal}
+          />
+        ) : null}
+        {view.kind === "connectors" ? (
+          <ConnectorMarketplaceView
+            isAdmin={Boolean(home?.user?.roles?.includes("admin"))}
+            onBack={() => setView({ kind: "plaza" })}
           />
         ) : null}
         {view.kind === "bot" ? (
@@ -197,6 +260,7 @@ export default function App() {
             home={home}
             onError={setError}
             onRefresh={() => refresh()}
+            onOpenBot={(targetId) => setView({ kind: "bot", agentId: targetId })}
           />
         ) : null}
         {view.kind === "group" ? <GroupChat groupId={view.groupId} home={home} /> : null}
@@ -218,6 +282,23 @@ export default function App() {
           onClick={() => {
             setNavOpen(false);
             setDetailOpen(false);
+          }}
+        />
+      ) : null}
+      {desktopBridge ? (
+        <DesktopSettingsModal
+          open={desktopSettingsOpen}
+          onClose={() => setDesktopSettingsOpen(false)}
+          onOpenPlaza={() => {
+            setDesktopSettingsOpen(false);
+            setView({ kind: "plaza" });
+            setNavOpen(false);
+          }}
+          onImportPackage={(pkg) => {
+            setDesktopSettingsOpen(false);
+            setView({ kind: "plaza" });
+            setNavOpen(false);
+            setDesktopImportSignal({ seq: Date.now(), ...pkg });
           }}
         />
       ) : null}
@@ -282,7 +363,7 @@ function CredentialSetup({ onSaved }: { onSaved: () => void }) {
   );
 }
 
-function Login({ onDone, initialError = "" }: { onDone: () => Promise<void>; initialError?: string }) {
+function Login({ onDone, initialError = "", onDesktopSettings }: { onDone: () => Promise<void>; initialError?: string; onDesktopSettings?: () => void }) {
   const [username, setUsername] = useState("admin");
   const [password, setPassword] = useState("admin");
   const [displayName, setDisplayName] = useState("");
@@ -341,6 +422,15 @@ function Login({ onDone, initialError = "" }: { onDone: () => Promise<void>; ini
         >
           {registering ? "已有账号，去登录" : "没有账号，去注册"}
         </button>
+        {onDesktopSettings ? (
+          <button
+            type="button"
+            className="desktop-login-entry"
+            onClick={onDesktopSettings}
+          >
+            桌面设置与更新
+          </button>
+        ) : null}
       </form>
     </div>
   );
@@ -468,16 +558,40 @@ function Plaza({
   );
 }
 
+function handoffStatusMeta(item: any): { label: string; tone: string } {
+  const st = String(item?.status || (item?.reply || item?.reply_content ? "replied" : "pending"));
+  if (st === "replied") return { label: "已回复", tone: "done" };
+  if (st === "running") return { label: "处理中", tone: "running" };
+  if (st === "silent_unread") return { label: "已静默留存（待对方下次处理时读取）", tone: "silent" };
+  if (st === "read") return { label: "对方已读取", tone: "done" };
+  if (st === "failed") return { label: "失败", tone: "failed" };
+  return { label: "待处理", tone: "pending" };
+}
+
+function renderWithMentions(content: string) {
+  const text = String(content || "");
+  const parts = text.split(/(@[\w\u4e00-\u9fa5._-]+)/g);
+  return parts.map((part, idx) =>
+    part.startsWith("@") && part.length > 1 ? (
+      <span className="mention-tag" key={idx}>{part}</span>
+    ) : (
+      <span key={idx}>{part}</span>
+    ),
+  );
+}
+
 function BotChat({
   agentId,
   home,
   onError,
   onRefresh,
+  onOpenBot,
 }: {
   agentId: string;
   home: any;
   onError: (value: string) => void;
   onRefresh: () => Promise<void>;
+  onOpenBot?: (agentId: string) => void;
 }) {
   const [detail, setDetail] = useState<any>(null);
   const [messages, setMessages] = useState<any[]>([]);
@@ -488,6 +602,7 @@ function BotChat({
   const [liveThinking, setLiveThinking] = useState("");
   const [liveText, setLiveText] = useState("");
   const [liveTool, setLiveTool] = useState("");
+  const [liveConfirmations, setLiveConfirmations] = useState<ToolConfirmationBlock[]>([]);
   const [plusOpen, setPlusOpen] = useState(false);
   const [renaming, setRenaming] = useState(false);
   const [renameValue, setRenameValue] = useState("");
@@ -555,11 +670,11 @@ function BotChat({
     setLiveThinking("");
     setLiveText("");
     setLiveTool("");
+    setLiveConfirmations([]);
     setBusy(false);
     api.readInbox("bot", agentId).catch(() => undefined);
     load(true).catch((err) => onError(String(err)));
-    const timer = setInterval(() => load(false).catch(() => undefined), 4000);
-    return () => clearInterval(timer);
+    return startSerialPolling(() => load(false).catch(() => undefined), 4000);
   }, [agentId]);
 
   useEffect(() => {
@@ -587,6 +702,39 @@ function BotChat({
             } else if (type === "TOOL_CALL_START") {
               setBusy(true);
               setLiveTool(`正在调用 ${event.tool_call_name || event.name || "工具"}`);
+            } else if (type === "tool_confirmation_required") {
+              setBusy(true);
+              setLiveTool("");
+              const toolUseId = String(event.toolUseId || event.tool_use_id || "");
+              if (toolUseId) {
+                setLiveConfirmations((prev) => {
+                  const nextItem: ToolConfirmationBlock = {
+                    type: "tool_confirmation",
+                    toolUseId,
+                    toolName: String(event.toolName || "工具"),
+                    toolInput: event.toolInput ?? {},
+                    status: "pending",
+                  };
+                  const idx = prev.findIndex((c) => c.toolUseId === toolUseId);
+                  if (idx >= 0) {
+                    const copy = [...prev];
+                    copy[idx] = { ...copy[idx], ...nextItem, status: copy[idx].status };
+                    return copy;
+                  }
+                  return [...prev, nextItem];
+                });
+              }
+            } else if (type === "tool_confirmation_resolved") {
+              const toolUseId = String(event.toolUseId || event.tool_use_id || "");
+              const nextStatus: "approved" | "rejected" = event.allow ? "approved" : "rejected";
+              const denyMsg = String(event.denyMessage || "");
+              setLiveConfirmations((prev) =>
+                prev.map((c) =>
+                  !toolUseId || c.toolUseId === toolUseId
+                    ? { ...c, status: nextStatus, denyMessage: denyMsg || c.denyMessage }
+                    : c,
+                ),
+              );
             } else if (type === "TOOL_RESULT_END") {
               setLiveTool("");
             } else if (type === "REPLY_END") {
@@ -596,6 +744,7 @@ function BotChat({
               await load(false).catch(() => undefined);
               setLiveThinking("");
               setLiveText("");
+              setLiveConfirmations([]);
               await onRefresh().catch(() => undefined);
             }
           }
@@ -624,6 +773,7 @@ function BotChat({
     setLiveThinking("");
     setLiveText("");
     setLiveTool("");
+    setLiveConfirmations([]);
     try {
       const fileHint = uploads.length
         ? `\n\n请处理工作区文件：\n${uploads.map((item) => item.path).join("\n")}\n交付结果请写到 outbox/。`
@@ -640,6 +790,35 @@ function BotChat({
     } finally {
       setSending(false);
     }
+  }
+
+  async function handleToolDecision(toolUseId: string, allow: boolean, denyMessage?: string) {
+    if (!detail?.session_id) throw new Error("会话尚未就绪");
+    await api.confirmTool(agentId, detail.session_id, {
+      tool_use_id: toolUseId,
+      allow,
+      ...(denyMessage ? { denyMessage } : {}),
+    });
+    const nextStatus: "approved" | "rejected" = allow ? "approved" : "rejected";
+    setLiveConfirmations((prev) =>
+      prev.map((c) =>
+        c.toolUseId === toolUseId
+          ? { ...c, status: nextStatus, denyMessage: allow ? "" : denyMessage || "用户终止了该工具调用" }
+          : c,
+      ),
+    );
+    setMessages((prev) =>
+      prev.map((msg) => ({
+        ...msg,
+        content: Array.isArray(msg.content)
+          ? msg.content.map((block: any) =>
+              block?.type === "tool_confirmation" && block.toolUseId === toolUseId
+                ? { ...block, status: nextStatus, denyMessage: allow ? "" : denyMessage || "用户终止了该工具调用" }
+                : block,
+            )
+          : msg.content,
+      })),
+    );
   }
 
   async function stop() {
@@ -694,6 +873,13 @@ function BotChat({
               ) : (
                 <div className="bot-stack">
                   <BotBubble content={msg.content} />
+                  {confirmationBlocks(msg.content).map((conf) => (
+                    <ToolConfirmationCard
+                      key={`${msg.id || index}-conf-${conf.toolUseId}`}
+                      item={conf}
+                      onDecide={handleToolDecision}
+                    />
+                  ))}
                   {toolBlocks(msg.content).map((tool, toolIndex) => (
                     <ForkMcpAppHost
                       key={`${msg.id || index}-${tool.toolName}-${toolIndex}`}
@@ -714,29 +900,59 @@ function BotChat({
             const outgoing = item.from_bot_id === agentId;
             const otherId = outgoing ? item.to_bot_id : item.from_bot_id;
             const other = home?.bots?.find((bot: any) => bot.agent_id === otherId);
+            const meta = handoffStatusMeta(item);
+            const replyText = item.reply_content || item.reply || "";
+            const summaryText = item.summary || item.task || "";
             return (
-              <div className="handoff" key={item.id}>
-                <div className="handoff-title">
-                  {outgoing ? "已发消息给" : "收到来自"}
-                  <Avatar name={other?.name || otherId} url={other?.avatar_url} />
-                  <strong>{other?.name || otherId}</strong>
+              <button
+                type="button"
+                className="handoff handoff-card"
+                key={item.id || item.ask_id}
+                onClick={() => onOpenBot && otherId && onOpenBot(otherId)}
+              >
+                <div className="handoff-head">
+                  <div className="handoff-title">
+                    {outgoing ? "已发消息给" : "收到来自"}
+                    <Avatar name={other?.name || otherId} url={other?.avatar_url} />
+                    <strong>{other?.name || otherId}</strong>
+                  </div>
+                  <span className={`handoff-badge tone-${meta.tone}`}>{meta.label}</span>
                 </div>
-                <div className="muted">{item.task}</div>
-                {item.reply ? <div className="handoff-reply">{outgoing ? "对方回复：" : "已回复："}{item.reply}</div> : <div className="muted">对方处理中…</div>}
-              </div>
+                <div className="handoff-summary">{summaryText}</div>
+                {replyText ? (
+                  <div className="handoff-reply">{outgoing ? "对方回复：" : "已回复："}{replyText}</div>
+                ) : null}
+              </button>
             );
           })}
-        {running || liveThinking || liveText ? (
-          <div className="row">
-            <Avatar name={detail?.name || "B"} url={detail?.profile?.avatar_url} />
-            <BotBubble
-              liveThinking={liveThinking}
-              liveText={liveText}
-              liveTool={liveTool}
-              running={running}
-            />
-          </div>
-        ) : null}
+        {running || liveThinking || liveText || liveConfirmations.length ? (() => {
+          const persistedIds = new Set(
+            messages.flatMap((m) => confirmationBlocks(m.content).map((c) => c.toolUseId)),
+          );
+          const visibleLiveConfs = liveConfirmations.filter((c) => !persistedIds.has(c.toolUseId));
+          return (
+            <div className="row">
+              <Avatar name={detail?.name || "B"} url={detail?.profile?.avatar_url} />
+              <div className="bot-stack">
+                {running || liveThinking || liveText ? (
+                  <BotBubble
+                    liveThinking={liveThinking}
+                    liveText={liveText}
+                    liveTool={liveTool}
+                    running={running}
+                  />
+                ) : null}
+                {visibleLiveConfs.map((conf) => (
+                  <ToolConfirmationCard
+                    key={`live-conf-${conf.toolUseId}`}
+                    item={conf}
+                    onDecide={handleToolDecision}
+                  />
+                ))}
+              </div>
+            </div>
+          );
+        })() : null}
         </div>
       </div>
       <div className="composer">
@@ -794,6 +1010,13 @@ function BotChat({
 
 function GroupChat({ groupId, home }: { groupId: string; home: any }) {
   const [data, setData] = useState<any>(null);
+  const [runningBots, setRunningBots] = useState<Array<{ bot_id: string; name: string }>>([]);
+  const [roundState, setRoundState] = useState<{ round_hops: number; max_hops: number; halted: boolean }>({
+    round_hops: 0,
+    max_hops: 6,
+    halted: false,
+  });
+  const [stopping, setStopping] = useState(false);
   const [text, setText] = useState("");
   const [error, setError] = useState("");
   const stick = useStickToBottom(
@@ -802,7 +1025,14 @@ function GroupChat({ groupId, home }: { groupId: string; home: any }) {
   );
 
   async function load() {
-    setData(await api.group(groupId));
+    const next = await api.group(groupId);
+    setData(next);
+    setRunningBots(next?.running_bots || []);
+    setRoundState({
+      round_hops: Number(next?.group?.round_hops || 0),
+      max_hops: Number(next?.group?.max_hops || 6),
+      halted: Boolean(next?.group?.halted),
+    });
   }
 
   const bots = (data?.members || []).filter((member: any) => member.member_type === "bot");
@@ -820,33 +1050,138 @@ function GroupChat({ groupId, home }: { groupId: string; home: any }) {
   useEffect(() => {
     api.readInbox("group", groupId).catch(() => undefined);
     load().catch((err) => setError(String(err)));
-    const timer = setInterval(() => load().catch(() => undefined), 3000);
-    return () => clearInterval(timer);
+    let es: EventSource | null = null;
+    let stopFallback: (() => void) | null = null;
+    try {
+      es = new EventSource(api.groupStreamUrl(groupId));
+      es.addEventListener("message", (evt: MessageEvent) => {
+        try {
+          const msg = JSON.parse(evt.data);
+          setData((prev: any) => {
+            if (!prev) return prev;
+            const exists = (prev.messages || []).some((m: any) => m.id === msg.id);
+            if (exists) return prev;
+            return { ...prev, messages: [...(prev.messages || []), msg] };
+          });
+        } catch {
+          // ignore malformed event
+        }
+      });
+      es.addEventListener("status", (evt: MessageEvent) => {
+        try {
+          const payload = JSON.parse(evt.data);
+          setRunningBots(payload.running_bots || []);
+        } catch {
+          // ignore
+        }
+      });
+      es.addEventListener("round", (evt: MessageEvent) => {
+        try {
+          const payload = JSON.parse(evt.data);
+          setRoundState({
+            round_hops: Number(payload.round_hops || 0),
+            max_hops: Number(payload.max_hops || 6),
+            halted: Boolean(payload.halted),
+          });
+        } catch {
+          // ignore
+        }
+      });
+    } catch {
+      stopFallback = startSerialPolling(() => load().catch(() => undefined), 3000);
+    }
+
+    return () => {
+      es?.close();
+      stopFallback?.();
+    };
   }, [groupId]);
+
+  async function handleSend() {
+    if (!text.trim()) return;
+    setError("");
+    try {
+      const next = await api.sendGroup(groupId, text.trim(), mentionIds(text));
+      setText("");
+      setMentionOpen(false);
+      setData(next);
+      setRoundState({
+        round_hops: Number(next?.group?.round_hops || 0),
+        max_hops: Number(next?.group?.max_hops || 6),
+        halted: Boolean(next?.group?.halted),
+      });
+      stick.stickNow();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "发送失败");
+    }
+  }
+
+  async function handleStopAll() {
+    setStopping(true);
+    setError("");
+    try {
+      await api.stopGroup(groupId);
+      setRunningBots([]);
+      setRoundState((prev) => ({ ...prev, halted: true }));
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "停止失败");
+    } finally {
+      setStopping(false);
+    }
+  }
 
   return (
     <>
       <div className="chat-top group-chat-top">
-        <GroupAvatar faces={groupFaces({ members: data?.members }, home?.bots || [])} />
-        <strong>{data?.group?.name || "工作群"}</strong>
+        <div className="group-top-title">
+          <GroupAvatar faces={groupFaces({ members: data?.members }, home?.bots || [])} />
+          <strong>{data?.group?.name || "工作群"}</strong>
+          <span className={`group-round-badge${roundState.halted ? " halted" : ""}`}>
+            {roundState.halted ? "已停止" : `接力 ${roundState.round_hops}/${roundState.max_hops}`}
+          </span>
+        </div>
+        <div className="group-top-actions">
+          {runningBots.length > 0 ? (
+            <div className="group-status-bar">
+              <span className="status-dot" />
+              <span>{runningBots.map((b) => b.name).join("、")} 正在思考…</span>
+            </div>
+          ) : null}
+          <button
+            type="button"
+            className="group-stop-btn"
+            disabled={stopping}
+            onClick={handleStopAll}
+          >
+            {stopping ? "停止中…" : "停止全部"}
+          </button>
+        </div>
       </div>
-      {error ? <div className="error" style={{ padding: "0 28px" }}>{error}</div> : null}
+      {error ? <div className="error error-padded">{error}</div> : null}
       <div className="messages" ref={stick.ref} onScroll={stick.onScroll}>
         <div className="messages-inner" ref={stick.innerRef}>
-        {(data?.messages || []).length ? (data?.messages || []).map((msg: any) => (
-          <div className={`row${msg.sender_type === "user" ? " me" : ""}`} key={msg.id}>
-            {msg.sender_type !== "user" ? (
-              <Avatar
-                name={msg.sender_name}
-                url={home?.bots?.find((bot: any) => bot.agent_id === msg.sender_id)?.avatar_url}
-              />
-            ) : null}
-            <div>
-              {msg.sender_type !== "user" ? <div className="sender-name">{msg.sender_name}</div> : null}
-              <div className={`bubble ${msg.sender_type === "user" ? "me" : "bot"}`}>{msg.content}</div>
+        {(data?.messages || []).length ? (data?.messages || []).map((msg: any) =>
+          msg.sender_type === "system" ? (
+            <div className="system-notice-row" key={msg.id}>
+              <span className="system-notice-pill">{msg.content}</span>
             </div>
-          </div>
-        )) : <div className="empty">工作群还没有消息，发一条试试。输入 @ 可以点名 Bot。</div>}
+          ) : (
+            <div className={`row${msg.sender_type === "user" ? " me" : ""}`} key={msg.id}>
+              {msg.sender_type !== "user" ? (
+                <Avatar
+                  name={msg.sender_name}
+                  url={home?.bots?.find((bot: any) => bot.agent_id === msg.sender_id)?.avatar_url}
+                />
+              ) : null}
+              <div>
+                {msg.sender_type !== "user" ? <div className="sender-name">{msg.sender_name}</div> : null}
+                <div className={`bubble ${msg.sender_type === "user" ? "me" : "bot"}`}>
+                  {renderWithMentions(msg.content)}
+                </div>
+              </div>
+            </div>
+          ),
+        ) : <div className="empty">工作群还没有消息，发一条试试。输入 @ 可以点名 Bot。</div>}
         </div>
       </div>
       <div className="composer">
@@ -875,36 +1210,11 @@ function GroupChat({ groupId, home }: { groupId: string; home: any }) {
             setText(e.target.value);
             setMentionOpen(e.target.value.endsWith("@"));
           }}
-          onKeyDown={async (e) => {
-            if (e.key !== "Enter" || !text.trim()) return;
-            try {
-              await api.sendGroup(groupId, text.trim(), mentionIds(text));
-              setText("");
-              setMentionOpen(false);
-              stick.stickNow();
-              await load();
-              stick.stickNow();
-            } catch (err) {
-              setError(err instanceof Error ? err.message : "发送失败");
-            }
+          onKeyDown={(e) => {
+            if (e.key === "Enter") void handleSend();
           }}
         />
-        <button
-          className="send"
-          onClick={async () => {
-            if (!text.trim()) return;
-            try {
-              await api.sendGroup(groupId, text.trim(), mentionIds(text));
-              setText("");
-              setMentionOpen(false);
-              stick.stickNow();
-              await load();
-              stick.stickNow();
-            } catch (err) {
-              setError(err instanceof Error ? err.message : "发送失败");
-            }
-          }}
-        >➤</button>
+        <button type="button" className="send" onClick={() => void handleSend()}>➤</button>
       </div>
     </>
   );
@@ -925,14 +1235,13 @@ function ThreadView({ threadId, home }: { threadId: string; home: any }) {
         return next;
       }).catch(() => undefined);
     load();
-    const timer = setInterval(() => {
-      load().then((next) => {
-        if ((next?.messages || []).length >= 2) clearInterval(timer);
-      });
+    const stopPolling = startSerialPolling(async () => {
+      const next = await load();
+      if ((next?.messages || []).length >= 2) return false;
     }, 2000);
     return () => {
       stopped = true;
-      clearInterval(timer);
+      stopPolling();
     };
   }, [threadId]);
   return (
@@ -977,14 +1286,55 @@ function Detail({
   const [exampleTask, setExampleTask] = useState("");
   const [scheduleError, setScheduleError] = useState("");
   const [schedules, setSchedules] = useState<any[]>([]);
+  const [scheduleName, setScheduleName] = useState("例行任务");
+  const [scheduleCron, setScheduleCron] = useState("0 9 * * 1-5");
+  const [scheduleTz, setScheduleTz] = useState("Asia/Shanghai");
+  const [scheduleRuns, setScheduleRuns] = useState<Record<string, any[]>>({});
+  const [expandedRunId, setExpandedRunId] = useState("");
+  const [mcpServers, setMcpServers] = useState<any[]>([]);
+  const [mcpName, setMcpName] = useState("demo-mcp");
+  const [mcpUrl, setMcpUrl] = useState("https://mcp.example.local/sse");
+  const [mcpError, setMcpError] = useState("");
+  const [channels, setChannels] = useState<any[]>([]);
+  const [channelError, setChannelError] = useState("");
+  const [dingAppKey, setDingAppKey] = useState("");
+  const [dingAppSecret, setDingAppSecret] = useState("");
+  const [dingRobotCode, setDingRobotCode] = useState("");
+  const [dingAllowUnboundDm, setDingAllowUnboundDm] = useState(false);
+  const [dingProgress, setDingProgress] = useState<DingTalkProgressValue>({
+    progressFeedback: "card",
+    showThinkingSummary: true,
+    thinkingSummaryMaxChars: 600,
+    aiCardTemplateId: "",
+    aiCardContentKey: "content",
+  });
+  const [channelEdits, setChannelEdits] = useState<Record<string, { appKey: string; appSecret: string; robotCode: string; useAppKeyAsRobotCode: boolean; allowUnboundDm?: boolean; progress?: DingTalkProgressValue }>>({});
   const [artifactPreview, setArtifactPreview] = useState("");
   const [artifactName, setArtifactName] = useState("");
   const [renaming, setRenaming] = useState(false);
   const [renameValue, setRenameValue] = useState("");
 
-  async function loadSchedules() {
-    const data = await api.schedules();
+  async function loadSchedules(agentId?: string) {
+    const data = await api.schedules(agentId || (view.kind === "bot" ? view.agentId : ""));
     setSchedules(data.schedules || data.items || []);
+  }
+
+  async function loadMcp(agentId: string) {
+    const data = await api.botMcp(agentId);
+    setMcpServers(data.mcp_servers || []);
+  }
+
+  async function loadChannels(agentId: string) {
+    const data = await api.botChannels(agentId);
+    setChannels(data.channels || data.items || []);
+  }
+
+  async function loadBotConfig(agentId: string) {
+    await Promise.all([
+      loadSchedules(agentId),
+      loadMcp(agentId).catch(() => setMcpServers([])),
+      loadChannels(agentId).catch(() => setChannels([])),
+    ]);
   }
 
   useEffect(() => {
@@ -997,9 +1347,13 @@ function Detail({
         setRules(data.profile?.rules || "");
         setExampleTask(data.profile?.example_task || "");
       }).catch(() => undefined);
+      loadBotConfig(view.agentId).catch(() => undefined);
+    } else {
+      setSchedules([]);
+      setMcpServers([]);
+      setChannels([]);
     }
     if (view.kind === "group") api.group(view.groupId).then(setGroup).catch(() => undefined);
-    loadSchedules().catch(() => undefined);
   }, [view]);
 
   useEffect(() => {
@@ -1009,12 +1363,12 @@ function Detail({
 
   useEffect(() => {
     if (view.kind !== "bot") return;
-    const timer = setInterval(() => {
-      api.bot(view.agentId).then((data) => {
+    return startSerialPolling(
+      () => api.bot(view.agentId).then((data) => {
         setDetail(data);
-      }).catch(() => undefined);
-    }, 2500);
-    return () => clearInterval(timer);
+      }).catch(() => undefined),
+      2500,
+    );
   }, [view]);
 
   const title = view.kind === "bot" ? detail?.name : view.kind === "group" ? group?.group?.name : "Bot 广场";
@@ -1031,32 +1385,41 @@ function Detail({
 
   async function addSchedule() {
     setScheduleError("");
-    if (view.kind !== "bot" || !detail?.session_id) {
-      setScheduleError("请先保存模型凭证，再添加例行任务。");
+    if (view.kind !== "bot") {
+      setScheduleError("请先打开一个 Bot。");
       return;
     }
-    const creds = await api.credentials();
-    const first = (creds.credentials || [])[0];
-    if (!first) {
-      setScheduleError("请先保存模型凭证，再添加例行任务。");
+    const cron = scheduleCron.trim();
+    const timezone = scheduleTz.trim() || "Asia/Shanghai";
+    if (!cron) {
+      setScheduleError("请填写 cron 表达式。");
       return;
     }
-    await api.createSchedule({
-      name: `${detail.name} 例行任务`,
-      description: "客户端创建的例行任务",
-      cron_expression: "*/30 9-21 * * *",
-      timezone: "Asia/Shanghai",
-      agent_id: view.agentId,
-      chat_model_config: {
-        type: first.data?.type || "moonshot_credential",
-        credential_id: first.id,
-        model: CREDENTIAL_PRESETS[first.data?.type || "moonshot_credential"]?.model || "qwen-plus",
-        parameters: {},
-      },
-      enabled: true,
-      stateful: true,
-    });
-    await loadSchedules();
+    try {
+      await api.previewSchedule(cron, timezone);
+    } catch (error: any) {
+      setScheduleError(error?.message || "cron 表达式无效");
+      return;
+    }
+    try {
+      await api.createSchedule({
+        name: scheduleName.trim() || `${detail?.name || "Bot"} 例行任务`,
+        description: "Bot 广场自定义定时任务（验收用，建议创建后停用）",
+        cron_expression: cron,
+        timezone,
+        agent_id: view.agentId,
+        enabled: false,
+      });
+      await loadSchedules(view.agentId);
+      setScheduleError("");
+    } catch (error: any) {
+      setScheduleError(error?.message || "创建定时任务失败");
+    }
+  }
+
+  async function refreshRuns(scheduleId: string) {
+    const data = await api.scheduleRuns(scheduleId);
+    setScheduleRuns((prev) => ({ ...prev, [scheduleId]: data.runs || data.items || [] }));
   }
 
   return (
@@ -1134,39 +1497,344 @@ function Detail({
               </div>
             ) : null}
             <div className="block">
-              <h3>例行任务</h3>
-              {(schedules || [])
-                .filter((item) => view.kind !== "bot" || item.agent_id === view.agentId)
-                .map((item) => {
-                  const enabled = item.data?.enabled !== false;
-                  return (
-                    <div key={item.id} className="schedule-row">
+              <h3>定时任务</h3>
+              <div className="muted">按当前 Bot 过滤（execution.assigneeRef）。验收请用自定义 cron，创建后保持停用，或手动触发一次查看运行记录。</div>
+              {(schedules || []).map((item) => {
+                const enabled = item.data?.enabled !== false && item.enabled !== false;
+                const runs = scheduleRuns[item.id] || [];
+                return (
+                  <div key={item.id} className="config-card">
+                    <div className="schedule-row">
                       <div>
                         <div>{item.data?.name || item.name}</div>
-                        <div className="muted">{item.data?.cron_expression || "定时任务"} · {enabled ? "运行中" : "已关闭"}</div>
+                        <div className="muted">{item.data?.cron_expression || "—"} · {item.data?.timezone || "Asia/Shanghai"} · {enabled ? "运行中" : "已停用"}</div>
                       </div>
-                      <button
-                        className={`switch${enabled ? " on" : ""}`}
-                        onClick={async () => {
-                          await api.patchSchedule(item.id, { enabled: !enabled });
-                          await loadSchedules();
-                        }}
-                      />
+                      <div className="row-actions">
+                        <button
+                          className={`switch${enabled ? " on" : ""}`}
+                          title={enabled ? "停用" : "启用"}
+                          onClick={async () => {
+                            await api.patchSchedule(item.id, { enabled: !enabled });
+                            await loadSchedules(view.kind === "bot" ? view.agentId : "");
+                          }}
+                        />
+                        <button
+                          className="soft-btn"
+                          onClick={async () => {
+                            setScheduleError("");
+                            try {
+                              await api.triggerSchedule(item.id, { test: true });
+                              await refreshRuns(item.id);
+                            } catch (error: any) {
+                              setScheduleError(error?.message || "手动触发失败");
+                            }
+                          }}
+                        >
+                          手动触发
+                        </button>
+                        <button
+                          className="soft-btn"
+                          onClick={async () => {
+                            await refreshRuns(item.id);
+                          }}
+                        >
+                          运行记录
+                        </button>
+                        <button
+                          className="soft-btn danger"
+                          onClick={async () => {
+                            await api.deleteSchedule(item.id);
+                            await loadSchedules(view.kind === "bot" ? view.agentId : "");
+                          }}
+                        >
+                          删除
+                        </button>
+                      </div>
                     </div>
-                  );
-                })}
+                    {runs.length ? (
+                      <div className="run-list">
+                        {runs.map((run: any) => (
+                          <button
+                            key={run.id}
+                            className="run-row"
+                            onClick={() => setExpandedRunId(expandedRunId === run.id ? "" : run.id)}
+                          >
+                            <span>{run.status || "unknown"}</span>
+                            <span className="muted">{run.source || ""} · {run.created_at || run.started_at || ""}</span>
+                            {expandedRunId === run.id && run.output ? (
+                              <pre className="run-output">{String(run.output).slice(0, 1200)}</pre>
+                            ) : null}
+                          </button>
+                        ))}
+                      </div>
+                    ) : null}
+                  </div>
+                );
+              })}
               {view.kind === "bot" ? (
-                <button className="soft-btn" onClick={addSchedule}>添加每 30 分钟任务</button>
+                <div className="config-form">
+                  <input className="field" value={scheduleName} onChange={(e) => setScheduleName(e.target.value)} placeholder="任务名称" />
+                  <input className="field" value={scheduleCron} onChange={(e) => setScheduleCron(e.target.value)} placeholder="cron，例如 0 9 * * 1-5" />
+                  <input className="field" value={scheduleTz} onChange={(e) => setScheduleTz(e.target.value)} placeholder="时区 Asia/Shanghai" />
+                  <button className="soft-btn" onClick={addSchedule}>新建定时任务（默认停用）</button>
+                </div>
               ) : (
-                <div className="muted">打开一个 Bot 后可以设置例行任务。</div>
+                <div className="muted">打开一个 Bot 后可以设置定时任务。</div>
               )}
               {scheduleError ? <div className="error">{scheduleError}</div> : null}
             </div>
             <div className="block">
-              <h3>建议</h3>
               {view.kind === "bot" ? (
-                <button className="soft-btn" onClick={addSchedule}>创建例行任务</button>
+                <BotConnectorsSection
+                  agentId={view.agentId}
+                  mcpServers={mcpServers}
+                  setMcpServers={setMcpServers}
+                  mcpName={mcpName}
+                  setMcpName={setMcpName}
+                  mcpUrl={mcpUrl}
+                  setMcpUrl={setMcpUrl}
+                  mcpError={mcpError}
+                  setMcpError={setMcpError}
+                />
+              ) : (
+                <>
+                  <h3>连接器（MCP）</h3>
+                  <div className="muted">打开一个 Bot 后可从连接器市场选配、填参与启停。</div>
+                </>
+              )}
+            </div>
+            <div className="block">
+              <h3>即时通讯（钉钉）</h3>
+              <div className="muted">保存到新建的停用钉钉渠道，并绑定当前 Bot。App Secret 不会回显明文。</div>
+              {(channels || []).map((channel: any) => {
+                const edit = channelEdits[channel.channel_id] || { appKey: "", appSecret: "", robotCode: "", useAppKeyAsRobotCode: false };
+                const editAllowUnboundDm = edit.allowUnboundDm ?? Boolean(channel.properties?.allowUnboundDm);
+                const editProgress = edit.progress ?? normalizeProgressValue(channel.properties);
+                const secretMask = channel.properties?.appSecret ? "********" : "未保存";
+                return (
+                <div key={channel.channel_id} className="config-card">
+                  <div className="schedule-row">
+                    <div>
+                      <div>{channel.channel_id}</div>
+                      <div className="muted">{channel.type} · {channel.disabled !== false ? "已停用" : "启用"} · {channel.started ? "已启动" : "未启动"} · {channel.properties?.allowUnboundDm ? "全员免绑定" : "需绑定账号"} · 默认 Agent {channel.default_agent_id || "—"}</div>
+                      <div className="muted">App Secret {secretMask} · 进度反馈：{progressModeLabel(channel.properties?.progressFeedback)}</div>
+                    </div>
+                    <div className="row-actions">
+                      <button
+                        className="soft-btn"
+                        onClick={async () => {
+                          if (view.kind !== "bot") return;
+                          setChannelError("");
+                          try {
+                            await api.patchBotChannel(view.agentId, channel.channel_id, { default_agent_id: null });
+                            await loadChannels(view.agentId);
+                          } catch (error: any) {
+                            setChannelError(error?.message || "解绑失败");
+                          }
+                        }}
+                      >
+                        解绑
+                      </button>
+                      <button
+                        className="soft-btn danger"
+                        onClick={async () => {
+                          if (view.kind !== "bot") return;
+                          setChannelError("");
+                          try {
+                            await api.deleteBotChannel(view.agentId, channel.channel_id);
+                            await loadChannels(view.agentId);
+                          } catch (error: any) {
+                            setChannelError(error?.message || "删除失败");
+                          }
+                        }}
+                      >
+                        删除
+                      </button>
+                    </div>
+                  </div>
+                  <div className="cred-bar">
+                    <input
+                      aria-label="更新 App Key"
+                      placeholder="App Key，留空则不改"
+                      value={edit.appKey}
+                      onChange={(event) => setChannelEdits((prev) => ({ ...prev, [channel.channel_id]: { ...edit, appKey: event.target.value } }))}
+                    />
+                    <input
+                      aria-label="更新 App Secret"
+                      type="password"
+                      placeholder="App Secret，留空则不改"
+                      value={edit.appSecret}
+                      autoComplete="new-password"
+                      onChange={(event) => setChannelEdits((prev) => ({ ...prev, [channel.channel_id]: { ...edit, appSecret: event.target.value } }))}
+                    />
+                    <input
+                      aria-label="更新 Robot Code"
+                      placeholder={edit.useAppKeyAsRobotCode ? "将恢复为 App Key" : "Robot Code，留空则不改"}
+                      disabled={edit.useAppKeyAsRobotCode}
+                      value={edit.useAppKeyAsRobotCode ? "" : edit.robotCode}
+                      onChange={(event) => setChannelEdits((prev) => ({ ...prev, [channel.channel_id]: { ...edit, robotCode: event.target.value } }))}
+                    />
+                    <label className="muted" style={{ display: "inline-flex", alignItems: "center", gap: 4, fontSize: 12 }}>
+                      <input
+                        type="checkbox"
+                        aria-label="使用 App Key 作为 Robot Code"
+                        checked={edit.useAppKeyAsRobotCode}
+                        onChange={(event) =>
+                          setChannelEdits((prev) => ({
+                            ...prev,
+                            [channel.channel_id]: {
+                              ...edit,
+                              useAppKeyAsRobotCode: event.target.checked,
+                              robotCode: event.target.checked ? "" : edit.robotCode,
+                            },
+                          }))
+                        }
+                      />
+                      使用 App Key 作为 Robot Code
+                    </label>
+                    <label className="muted" style={{ display: "inline-flex", alignItems: "center", gap: 4, fontSize: 12 }}>
+                      <input
+                        type="checkbox"
+                        aria-label="更新全员免绑定（免 /bind 直接私聊）"
+                        checked={editAllowUnboundDm}
+                        onChange={(event) =>
+                          setChannelEdits((prev) => ({
+                            ...prev,
+                            [channel.channel_id]: {
+                              ...edit,
+                              allowUnboundDm: event.target.checked,
+                            },
+                          }))
+                        }
+                      />
+                      全员免绑定（免 /bind 直接私聊）
+                    </label>
+                    <DingTalkProgressFields
+                      idPrefix={"edit-" + channel.channel_id}
+                      value={editProgress}
+                      onChange={(next) =>
+                        setChannelEdits((prev) => ({
+                          ...prev,
+                          [channel.channel_id]: { ...edit, progress: next },
+                        }))
+                      }
+                    />
+                    <button
+                      className="soft-btn"
+                      onClick={async () => {
+                        if (view.kind !== "bot") return;
+                        setChannelError("");
+                        try {
+                          const properties: Record<string, string | boolean | number> = {
+                            allowUnboundDm: editAllowUnboundDm,
+                            progressFeedback: editProgress.progressFeedback,
+                            showThinkingSummary: editProgress.showThinkingSummary,
+                            thinkingSummaryMaxChars: Math.max(100, Math.min(2000, Math.round(editProgress.thinkingSummaryMaxChars || 600))),
+                            aiCardTemplateId: editProgress.aiCardTemplateId.trim(),
+                            aiCardContentKey: editProgress.aiCardContentKey.trim() || "content",
+                          };
+                          if (edit.appKey.trim()) properties.appKey = edit.appKey.trim();
+                          if (edit.appSecret && edit.appSecret !== "********") properties.appSecret = edit.appSecret;
+                          if (!edit.useAppKeyAsRobotCode && edit.robotCode.trim()) properties.robotCode = edit.robotCode.trim();
+                          await api.patchBotChannel(view.agentId, channel.channel_id, {
+                            properties,
+                            robot_code_same_as_app_key: edit.useAppKeyAsRobotCode || undefined,
+                            disabled: true,
+                          });
+                          setChannelEdits((prev) => ({
+                            ...prev,
+                            [channel.channel_id]: { appKey: "", appSecret: "", robotCode: "", useAppKeyAsRobotCode: false, allowUnboundDm: undefined, progress: undefined },
+                          }));
+                          await loadChannels(view.agentId);
+                        } catch (error: any) {
+                          setChannelError(error?.message || "更新钉钉凭据失败");
+                        }
+                      }}
+                    >
+                      保存凭据（保持停用）
+                    </button>
+                  </div>
+                </div>
+                );
+              })}
+              {view.kind === "bot" ? (
+                <div className="cred-bar">
+                  <input
+                    aria-label="App Key"
+                    placeholder="App Key"
+                    value={dingAppKey}
+                    onChange={(event) => setDingAppKey(event.target.value)}
+                  />
+                  <input
+                    aria-label="App Secret"
+                    type="password"
+                    placeholder="App Secret"
+                    value={dingAppSecret}
+                    autoComplete="new-password"
+                    onChange={(event) => setDingAppSecret(event.target.value)}
+                  />
+                  <input
+                    aria-label="Robot Code"
+                    placeholder="Robot Code（留空默认使用 App Key）"
+                    value={dingRobotCode}
+                    onChange={(event) => setDingRobotCode(event.target.value)}
+                  />
+                  <label className="muted" style={{ display: "inline-flex", alignItems: "center", gap: 4, fontSize: 12 }}>
+                    <input
+                      type="checkbox"
+                      aria-label="全员免绑定（免 /bind 直接私聊）"
+                      checked={dingAllowUnboundDm}
+                      onChange={(event) => setDingAllowUnboundDm(event.target.checked)}
+                    />
+                    全员免绑定（免 /bind 直接私聊）
+                  </label>
+                  <DingTalkProgressFields
+                    idPrefix="create-ding"
+                    value={dingProgress}
+                    onChange={setDingProgress}
+                  />
+                  <button
+                    className="soft-btn"
+                    onClick={async () => {
+                      setChannelError("");
+                      if (!dingAppKey.trim() || !dingAppSecret) {
+                        setChannelError("请填写 App Key 和 App Secret");
+                        return;
+                      }
+                      try {
+                        const properties: Record<string, string | boolean | number> = {
+                          appKey: dingAppKey.trim(),
+                          appSecret: dingAppSecret,
+                          allowUnboundDm: dingAllowUnboundDm,
+                          progressFeedback: dingProgress.progressFeedback,
+                          showThinkingSummary: dingProgress.showThinkingSummary,
+                          thinkingSummaryMaxChars: Math.max(100, Math.min(2000, Math.round(dingProgress.thinkingSummaryMaxChars || 600))),
+                          aiCardTemplateId: dingProgress.aiCardTemplateId.trim(),
+                          aiCardContentKey: dingProgress.aiCardContentKey.trim() || "content",
+                        };
+                        if (dingRobotCode.trim()) properties.robotCode = dingRobotCode.trim();
+                        await api.createBotChannel(view.agentId, {
+                          disabled: true,
+                          properties,
+                        });
+                        setDingAppKey("");
+                        setDingAppSecret("");
+                        setDingRobotCode("");
+                        setDingAllowUnboundDm(false);
+                        await loadChannels(view.agentId);
+                      } catch (error: any) {
+                        setChannelError(error?.message || "创建钉钉渠道失败");
+                      }
+                    }}
+                  >
+                    保存钉钉渠道（停用）
+                  </button>
+                </div>
               ) : null}
+              {channelError ? <div className="error">{channelError}</div> : null}
+            </div>
+            <div className="block">
+              <h3>建议</h3>
               {view.kind === "bot" && home?.primary_bot_id !== view.agentId ? (
                 <button
                   className="soft-btn"
@@ -1274,20 +1942,20 @@ function Detail({
                 保存规则
               </button>
             </div>
-            <div className="block">
-              <h3>长期记忆</h3>
-              <div className="muted">
-                {detail?.memory?.index || "这个 Bot 还没有写下长期记忆。对话后会自动沉淀到资料库。"}
+            {view.kind === "bot" ? (
+              <div className="block">
+                <BotMemoryEvolutionPanel
+                  agentId={view.agentId}
+                  botName={detail?.name || title}
+                  isAdmin={Boolean((home?.user?.roles || []).some((role: string) => ["admin", "owner"].includes(role)))}
+                  onBotUpdated={async () => {
+                    if (view.kind !== "bot") return;
+                    setDetail(await api.bot(view.agentId));
+                    await onRefresh();
+                  }}
+                />
               </div>
-              {(detail?.memory?.files || [])
-                .filter((file: any) => file.name !== "MEMORY.md")
-                .map((file: any) => (
-                  <div key={file.name} className="muted" style={{ marginTop: 8 }}>
-                    <strong>{file.name}</strong>
-                    <div>{file.content}</div>
-                  </div>
-                ))}
-            </div>
+            ) : null}
           </>
         ) : null}
         {tab === "成员" ? (

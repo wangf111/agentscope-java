@@ -30,12 +30,14 @@ import java.util.LinkedHashMap;
 import java.util.Map;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.scheduling.annotation.EnableScheduling;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
 import org.springframework.web.reactive.function.client.WebClient;
 import reactor.core.publisher.Mono;
+import reactor.core.scheduler.Schedulers;
 
 /** Authenticated, durable work intake. The control plane resolves the human identity and target. */
 @Component
@@ -45,14 +47,25 @@ public class ChannelWorkBridge {
     private final WebClient control;
     private final ManagedSessionChannelBridge chat;
     private final ChannelManager channels;
+    private final ChannelProgressNotifier progressNotifier;
 
     public ChannelWorkBridge(
             @Qualifier("controlPlaneWebClient") WebClient control,
             ManagedSessionChannelBridge chat,
             ChannelManager channels) {
+        this(control, chat, channels, null);
+    }
+
+    @Autowired
+    public ChannelWorkBridge(
+            @Qualifier("controlPlaneWebClient") WebClient control,
+            ManagedSessionChannelBridge chat,
+            ChannelManager channels,
+            ChannelProgressNotifier progressNotifier) {
         this.control = control;
         this.chat = chat;
         this.channels = channels;
+        this.progressNotifier = progressNotifier;
     }
 
     public Mono<Msg> receive(InboundMessage in) {
@@ -76,6 +89,8 @@ public class ChannelWorkBridge {
         body.put("messageId", metadata.getOrDefault("channelMessageId", ""));
         body.put("replyToId", metadata.getOrDefault("channelReplyToId", ""));
         body.put("threadId", metadata.getOrDefault("channelThreadId", ""));
+        body.put("senderNick", stringMeta(metadata, "senderNick"));
+        body.put("senderStaffId", stringMeta(metadata, "senderStaffId"));
         body.put("text", message.getTextContent());
         return control.post()
                 .uri("/api/internal/channels/inbound")
@@ -86,12 +101,54 @@ public class ChannelWorkBridge {
                 .flatMap(
                         result -> {
                             if (Boolean.TRUE.equals(result.chat())) {
-                                return chat.dispatchAndAwaitReply(
-                                                result.ownerId(),
-                                                result.agentId(),
-                                                result.externalKey(),
-                                                message.getTextContent())
-                                        .map(ChannelWorkBridge::reply);
+                                ChannelProgressNotifier.ProgressSession progress =
+                                        progressNotifier != null
+                                                ? progressNotifier.startTurn(in)
+                                                : ChannelProgressNotifier.ProgressSession.noop();
+                                if (progress.isNoop()) {
+                                    return chat.dispatchAndAwaitReply(
+                                                    result.ownerId(),
+                                                    result.agentId(),
+                                                    result.externalKey(),
+                                                    message.getTextContent(),
+                                                    result.speaker())
+                                            .map(ChannelWorkBridge::reply);
+                                }
+                                return Mono.fromRunnable(progress::onTurnAccepted)
+                                        .subscribeOn(Schedulers.boundedElastic())
+                                        .then(
+                                                chat.dispatchAndAwaitReply(
+                                                        result.ownerId(),
+                                                        result.agentId(),
+                                                        result.externalKey(),
+                                                        message.getTextContent(),
+                                                        result.speaker(),
+                                                        progress::onEvent))
+                                        .onErrorResume(
+                                                err ->
+                                                        Mono.fromRunnable(
+                                                                        () ->
+                                                                                progress
+                                                                                        .onTurnError(
+                                                                                                err))
+                                                                .subscribeOn(
+                                                                        Schedulers.boundedElastic())
+                                                                .then(Mono.error(err)))
+                                        .flatMap(
+                                                rawReply ->
+                                                        Mono.fromCallable(
+                                                                        () ->
+                                                                                progress
+                                                                                        .onFinalReply(
+                                                                                                rawReply))
+                                                                .subscribeOn(
+                                                                        Schedulers
+                                                                                .boundedElastic()))
+                                        .flatMap(
+                                                finalText ->
+                                                        finalText == null || finalText.isBlank()
+                                                                ? Mono.empty()
+                                                                : Mono.just(reply(finalText)));
                             }
                             return result.reply() == null || result.reply().isBlank()
                                     ? Mono.empty()
@@ -166,13 +223,20 @@ public class ChannelWorkBridge {
         return value == null ? "" : value;
     }
 
+    private static String stringMeta(Map<String, Object> metadata, String key) {
+        if (metadata == null) return "";
+        Object val = metadata.get(key);
+        return val == null ? "" : String.valueOf(val).trim();
+    }
+
     record Intake(
             Boolean accepted,
             Boolean chat,
             String reply,
             String ownerId,
             String agentId,
-            String externalKey) {}
+            String externalKey,
+            Map<String, Object> speaker) {}
 
     record Delivery(
             String id,

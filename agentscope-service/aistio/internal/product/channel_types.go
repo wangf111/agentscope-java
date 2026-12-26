@@ -49,7 +49,13 @@ var supportedChannelTypes = []ChannelTypeSpec{
 		Fields: []ChannelFieldSpec{
 			{Key: "appKey", Label: "App Key", Required: true, InputType: "text"},
 			{Key: "appSecret", Label: "App Secret", Required: true, Secret: true, InputType: "password"},
-			{Key: "robotCode", Label: "Robot Code", Required: true, InputType: "text"},
+			{Key: "robotCode", Label: "Robot Code", Required: false, InputType: "text", Hint: "Defaults to App Key when omitted"},
+			{Key: "allowUnboundDm", Label: "Allow Unbound DM", Required: false, InputType: "boolean", Advanced: true, Hint: "Public/shared namespace only; allow unbound DingTalk users to DM"},
+			{Key: "progressFeedback", Label: "Progress Feedback", Required: false, InputType: "text", Hint: "card | off (default card; legacy receipt falls back to single reply)"},
+			{Key: "showThinkingSummary", Label: "Show Thinking Summary", Required: false, InputType: "boolean", Hint: "Attach thinking summary and tool steps above reply (default true)"},
+			{Key: "thinkingSummaryMaxChars", Label: "Thinking Summary Max Chars", Required: false, InputType: "number", Hint: "Default 600 (100-2000)"},
+			{Key: "aiCardTemplateId", Label: "AI Card Template ID", Required: false, InputType: "text", Advanced: true, Hint: "Enterprise AI Card template ID (optional; silently falls back to single reply when omitted)"},
+			{Key: "aiCardContentKey", Label: "AI Card Content Key", Required: false, InputType: "text", Advanced: true, Hint: "Default content"},
 			{Key: "apiBase", Label: "API Base", Required: false, InputType: "text", Advanced: true, Hint: "Default https://api.dingtalk.com"},
 			{Key: "oapiBase", Label: "OAPI Base", Required: false, InputType: "text", Advanced: true, Hint: "Default https://oapi.dingtalk.com"},
 			{Key: "streamRegisterUrl", Label: "Stream Register URL", Required: false, InputType: "text", Advanced: true},
@@ -190,6 +196,28 @@ func validateChannelProperties(typ string, props map[string]any, existing map[st
 	}
 	if len(missing) > 0 {
 		return missing, fmt.Errorf("missing required fields: %s", strings.Join(missing, ", "))
+	}
+	if typ == "dingtalk" {
+		if rawMode, ok := props["progressFeedback"]; ok && rawMode != nil {
+			mode := strings.ToLower(strings.TrimSpace(fmt.Sprint(rawMode)))
+			if mode != "" && mode != "off" && mode != "receipt" && mode != "card" {
+				return nil, fmt.Errorf("progressFeedback must be one of off, receipt, card")
+			}
+		}
+		if rawMax, ok := props["thinkingSummaryMaxChars"]; ok && rawMax != nil {
+			validMax := false
+			switch n := rawMax.(type) {
+			case int:
+				validMax = n > 0 && n <= 2000
+			case int64:
+				validMax = n > 0 && n <= 2000
+			case float64:
+				validMax = n == float64(int(n)) && int(n) > 0 && int(n) <= 2000
+			}
+			if !validMax {
+				return nil, fmt.Errorf("thinkingSummaryMaxChars must be a positive integer (<= 2000)")
+			}
+		}
 	}
 	return nil, nil
 }

@@ -183,7 +183,18 @@ public final class DingTalkInboundMapper {
         metadata.put("channelMessageId", extractMsgId(payload).orElse(""));
         String conversationType = textValue(payload, "conversationType");
         String senderStaffId = textValue(payload, "senderStaffId");
+        String senderNick = textValue(payload, "senderNick");
+        String rawSenderId = textValue(payload, "senderId");
         String conversationId = textValue(payload, "conversationId");
+        if (senderNick != null && !senderNick.isBlank()) {
+            metadata.put("senderNick", senderNick.strip());
+        }
+        if (senderStaffId != null && !senderStaffId.isBlank()) {
+            metadata.put("senderStaffId", senderStaffId.strip());
+        }
+        if (rawSenderId != null && !rawSenderId.isBlank()) {
+            metadata.put("rawSenderId", rawSenderId.strip());
+        }
 
         Peer peer;
         String senderId;

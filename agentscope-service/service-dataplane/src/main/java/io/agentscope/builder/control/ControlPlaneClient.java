@@ -15,9 +15,11 @@
  */
 package io.agentscope.builder.control;
 
+import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
 import com.fasterxml.jackson.databind.DeserializationFeature;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import io.agentscope.builder.web.auth.InternalTokenAuthFilter;
+import io.agentscope.builder.web.catalog.spec.AgentSpecTypes.McpServerSpec;
 import io.agentscope.builder.web.managed.EnvironmentDto;
 import io.agentscope.builder.web.managed.SessionEventDto;
 import java.util.LinkedHashMap;
@@ -600,5 +602,106 @@ public class ControlPlaneClient {
         return new ResponseStatusException(
                 HttpStatus.valueOf(ex.getStatusCode().value()),
                 body != null && !body.isBlank() ? body : ex.getMessage());
+    }
+
+    /**
+     * Runtime snapshot of enabled connector-marketplace bindings for an agent.
+     *
+     * <p>{@code revision} is a deterministic fingerprint over all currently enabled bindings so the
+     * data plane can invalidate cached {@code HarnessAgent} instances on every toggle or edit.
+     */
+    @JsonIgnoreProperties(ignoreUnknown = true)
+    public record AgentConnectorsRuntimeResult(
+            String ownerId,
+            String agentId,
+            String revision,
+            List<McpServerSpec> servers,
+            Map<String, String> permissionPolicies) {
+        public AgentConnectorsRuntimeResult(
+                String ownerId, String agentId, String revision, List<McpServerSpec> servers) {
+            this(ownerId, agentId, revision, servers, Map.of());
+        }
+
+        public static AgentConnectorsRuntimeResult empty() {
+            return new AgentConnectorsRuntimeResult("", "", "empty", List.of(), Map.of());
+        }
+
+        public List<McpServerSpec> safeServers() {
+            return servers == null ? List.of() : servers;
+        }
+
+        public String safeRevision() {
+            return revision == null ? "" : revision;
+        }
+
+        public Map<String, String> safePermissionPolicies() {
+            return permissionPolicies == null ? Map.of() : permissionPolicies;
+        }
+    }
+
+    /**
+     * Fetches the currently enabled connector-marketplace MCP servers and revision fingerprint for
+     * an agent. Never logs credential headers.
+     */
+    public AgentConnectorsRuntimeResult fetchAgentConnectorsRuntime(
+            String ownerId, String agentId) {
+        if (ownerId == null || ownerId.isBlank() || agentId == null || agentId.isBlank()) {
+            return AgentConnectorsRuntimeResult.empty();
+        }
+        try {
+            String body =
+                    webClient
+                            .get()
+                            .uri(
+                                    uriBuilder ->
+                                            uriBuilder
+                                                    .path(
+                                                            "/api/internal/agents/{ownerId}/{agentId}/connectors/runtime")
+                                                    .build(ownerId, agentId))
+                            .headers(internalHeaders(ownerId))
+                            .retrieve()
+                            .bodyToMono(String.class)
+                            .block();
+            if (body == null || body.isBlank()) {
+                return AgentConnectorsRuntimeResult.empty();
+            }
+            AgentConnectorsRuntimeResult result =
+                    objectMapper.readValue(body, AgentConnectorsRuntimeResult.class);
+            if (result == null) {
+                return AgentConnectorsRuntimeResult.empty();
+            }
+            Map<String, String> policies = new LinkedHashMap<>(result.safePermissionPolicies());
+            var root = objectMapper.readTree(body);
+            var serversNode = root != null ? root.get("servers") : null;
+            if (serversNode != null && serversNode.isArray()) {
+                for (var node : serversNode) {
+                    if (node == null || !node.isObject()) continue;
+                    String name = node.path("name").asText("");
+                    if (name.isBlank()) continue;
+                    String pol = node.path("permissionPolicy").asText("");
+                    if (pol.isBlank()) {
+                        pol = node.path("permission_policy").asText("");
+                    }
+                    if (!pol.isBlank()) {
+                        policies.put(name, pol);
+                    }
+                }
+            }
+            return new AgentConnectorsRuntimeResult(
+                    result.ownerId(),
+                    result.agentId(),
+                    result.revision(),
+                    result.safeServers(),
+                    policies.isEmpty() ? Map.of() : Map.copyOf(policies));
+        } catch (WebClientResponseException.NotFound ex) {
+            return AgentConnectorsRuntimeResult.empty();
+        } catch (Exception ex) {
+            log.warn(
+                    "fetchAgentConnectorsRuntime failed for owner={} agent={}: {}",
+                    ownerId,
+                    agentId,
+                    ex.getMessage());
+            return AgentConnectorsRuntimeResult.empty();
+        }
     }
 }

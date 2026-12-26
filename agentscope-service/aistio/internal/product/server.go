@@ -87,7 +87,8 @@ type Server struct {
 	cfg                     Config
 	db                      *DB
 	vaultKey                []byte
-	teamContextLookup       TeamContextLookup
+	teamContextLookup        TeamContextLookup
+	runtimePoolStatsProvider RuntimePoolStatsProvider
 	executionContextLookup  ManagedExecutionContextLookup
 	managedRuntimeValidator ManagedRuntimeFenceValidator
 	teamMemberActivityHook  TeamMemberActivityHook
@@ -196,6 +197,8 @@ func (s *Server) Register(r gin.IRouter) {
 	s.registerWorkspace(r)
 	s.registerWorkspaces(r)
 	s.registerMarketplaces(r)
+	s.registerConnectors(r)
+	s.registerConnectorSubmissions(r)
 	s.registerChannels(r)
 	s.registerAdmin(r)
 	s.registerEnvironments(r)
@@ -206,6 +209,7 @@ func (s *Server) Register(r gin.IRouter) {
 	s.registerDeployments(r)
 	s.registerFiles(r)
 	s.registerInternal(r)
+	s.registerPlaza(r)
 }
 
 // VerifyToken validates a console JWT, letting the shared REST server accept

@@ -297,7 +297,44 @@ func (s *Server) receiveChannelInbound(c *gin.Context) {
 			writeErr(c, 503, "identity authority temporarily unavailable")
 			return
 		}
-		c.JSON(200, gin.H{"reply": "请先在控制台 Channel 页面生成绑定码，并私聊机器人完成账号绑定。"})
+		chProps := propsAsMap(parseJSONRaw(deref(ch.PropertiesJSON)))
+		if !boolProp(chProps, "allowUnboundDm", "allow_unbound_dm") || !s.isPublicNamespaceOwner(ctx, ch.OwnerID) {
+			c.JSON(200, gin.H{"reply": "请先在控制台 Channel 页面生成绑定码，并私聊机器人完成账号绑定。"})
+			return
+		}
+		cfg, cfgErr := s.loadChannelWorkSettings(ctx, ch.ChannelID)
+		if cfgErr != nil {
+			writeErr(c, 503, "channel settings unavailable")
+			return
+		}
+		if cfg.Enabled || in.PeerKind != "DIRECT" {
+			c.JSON(200, gin.H{"reply": "请先为此 Channel 启用工作接待并选择 Agent 或 Team。"})
+			return
+		}
+		agentID := strings.TrimSpace(channelLegacyTarget(ch, in))
+		if agentID == "" {
+			writeErr(c, 409, "chat target unavailable")
+			return
+		}
+		agent, loadErr := s.loadAgent(ctx, ch.OwnerID, agentID)
+		if loadErr != nil || agent.OwnerID != ch.OwnerID || !strings.HasPrefix(agent.OwnerID, "namespace:") {
+			var existsElsewhere bool
+			_ = s.db.Pool.QueryRow(ctx, "SELECT EXISTS(SELECT 1 FROM agents WHERE agent_id=$1 AND archived_at IS NULL)", agentID).Scan(&existsElsewhere)
+			if existsElsewhere {
+				writeErr(c, 403, "chat target forbidden")
+				return
+			}
+			writeErr(c, 409, "chat target unavailable")
+			return
+		}
+		speaker := s.lookupChannelSpeaker(ctx, "", in)
+		c.JSON(200, gin.H{
+			"chat":        true,
+			"ownerId":     agent.OwnerID,
+			"agentId":     agent.AgentID,
+			"externalKey": channelUnboundExternalKey(ch, in),
+			"speaker":     speaker,
+		})
 		return
 	}
 	n, _, err := s.channelActor(ctx, ch, user, true)
@@ -315,18 +352,34 @@ func (s *Server) receiveChannelInbound(c *gin.Context) {
 		return
 	}
 	if !cfg.Enabled {
-		// Compatibility chat is limited to the personally owned, verified DM. Shared
-		// sessions must never inherit the channel configurator's principal.
-		if n.Kind != "personal" || user != ch.OwnerID || in.PeerKind != "DIRECT" {
+		// Compatibility chat requires verified DM. Personal channels require the owner;
+		// shared/global namespace channels (e.g. Bot Plaza namespace:default:default)
+		// allow members already authorized by channelActor above, with per-user session
+		// isolation via externalKey.
+		personalAllowed := n.Kind == "personal" && user == ch.OwnerID
+		sharedAllowed := n.Kind == "global" || n.Kind == "shared"
+		if in.PeerKind != "DIRECT" || (!personalAllowed && !sharedAllowed) {
 			c.JSON(200, gin.H{"reply": "请先为此 Channel 启用工作接待并选择 Agent 或 Team。"})
 			return
 		}
 		agentID := channelLegacyTarget(ch, in)
-		if _, e := s.loadAgent(ctx, ch.OwnerID, agentID); e != nil {
+		agent, e := s.resolveAccessibleAgent(ctx, ch.OwnerID, user, agentID)
+		if errors.Is(e, errAgentAccessDenied) {
+			writeErr(c, 403, "chat target forbidden")
+			return
+		}
+		if e != nil {
 			writeErr(c, 409, "chat target unavailable")
 			return
 		}
-		c.JSON(200, gin.H{"chat": true, "ownerId": user, "agentId": agentID, "externalKey": channelLegacyExternalKey(ch, in, user)})
+		speaker := s.lookupChannelSpeaker(ctx, user, in)
+		c.JSON(200, gin.H{
+			"chat":        true,
+			"ownerId":     agent.OwnerID,
+			"agentId":     agent.AgentID,
+			"externalKey": channelLegacyExternalKey(ch, in, user),
+			"speaker":     speaker,
+		})
 		return
 	}
 	if ch.Type != "feishu" {
@@ -573,4 +626,96 @@ func channelLegacyExternalKey(ch channelRow, in ChannelInbound, user string) str
 	}
 	// Even MAIN belongs to the verified personal owner, never arbitrary speakers.
 	return "verified-channel:" + ch.ChannelID + ":" + user + ":" + slot
+}
+
+func channelUnboundExternalKey(ch channelRow, in ChannelInbound) string {
+	senderKey := strings.TrimSpace(in.SenderStaffID)
+	if senderKey == "" {
+		senderKey = strings.TrimSpace(in.SenderID)
+	}
+	slot := in.addressKey()
+	if strings.EqualFold(deref(ch.DmScope), "MAIN") {
+		slot = "main"
+	}
+	return "unbound-channel:" + ch.ChannelID + ":" + senderKey + ":" + slot
+}
+
+var errAgentAccessDenied = errors.New("agent access denied")
+
+func (s *Server) userCanUseAgent(ctx context.Context, preferredOwner, actorUserID string, a agentRow) bool {
+	if actorUserID != "" && a.OwnerID == actorUserID {
+		return true
+	}
+	if strings.HasPrefix(a.OwnerID, "namespace:") {
+		if s.channelWork == nil {
+			return preferredOwner != "" && a.OwnerID == preferredOwner
+		}
+		ns, err := s.channelWork.Namespace(ctx, a.OwnerID)
+		if err != nil || ns == nil {
+			return false
+		}
+		roles := ns.Roles(actorUserID)
+		if len(roles) == 0 || !model.NamespaceAllows(roles, "read") {
+			return false
+		}
+		return ns.Decide(actorUserID, "managed-agent:"+a.AgentID, "use").Allowed
+	}
+	return false
+}
+
+// resolveAccessibleAgent finds an active agent by ID, preferring preferredOwner,
+// and strictly enforces that actorUserID either owns the agent or has access to
+// its shared/global namespace. Cross-user private agents return errAgentAccessDenied.
+func (s *Server) resolveAccessibleAgent(ctx context.Context, preferredOwner, actorUserID, agentID string) (agentRow, error) {
+	id := strings.TrimSpace(agentID)
+	if id == "" {
+		return agentRow{}, pgx.ErrNoRows
+	}
+	if preferredOwner != "" {
+		if a, err := s.loadAgent(ctx, preferredOwner, id); err == nil {
+			if s.userCanUseAgent(ctx, preferredOwner, actorUserID, a) {
+				return a, nil
+			}
+			return agentRow{}, errAgentAccessDenied
+		}
+	}
+	rows, err := s.db.Pool.Query(ctx, agentSelect+" WHERE agent_id=$1 AND archived_at IS NULL", id)
+	if err != nil {
+		return agentRow{}, err
+	}
+	defer rows.Close()
+	sawAny := false
+	for rows.Next() {
+		a, scanErr := s.scanAgent(rows)
+		if scanErr != nil {
+			return agentRow{}, scanErr
+		}
+		sawAny = true
+		if s.userCanUseAgent(ctx, preferredOwner, actorUserID, a) {
+			return a, nil
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return agentRow{}, err
+	}
+	if sawAny {
+		return agentRow{}, errAgentAccessDenied
+	}
+	return agentRow{}, pgx.ErrNoRows
+}
+
+func (s *Server) lookupChannelSpeaker(ctx context.Context, userID string, in ChannelInbound) ChannelSpeaker {
+	sp := ChannelSpeaker{
+		UserID:        strings.TrimSpace(userID),
+		DingtalkNick:  strings.TrimSpace(in.SenderNick),
+		SenderStaffID: strings.TrimSpace(in.SenderStaffID),
+	}
+	if userID != "" {
+		var username, displayName string
+		if err := s.db.Pool.QueryRow(ctx, "SELECT username, COALESCE(display_name, '') FROM users WHERE user_id=$1", userID).Scan(&username, &displayName); err == nil {
+			sp.Username = strings.TrimSpace(username)
+			sp.DisplayName = strings.TrimSpace(displayName)
+		}
+	}
+	return sp
 }

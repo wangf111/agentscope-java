@@ -513,6 +513,7 @@ func (s *Server) createCatalogAgent(c *gin.Context) {
 			req.Definition.Name = prepared.DisplayName
 		}
 		req.Definition.ProvisionDefaultEnvironment = true
+		req.Definition.CreatedBy = c.GetString("userId")
 		definition, err = s.product.EnsureManagedDefinition(c.Request.Context(), prepared.OwnerRef, prepared.ID.String(), *req.Definition)
 		if err != nil {
 			fail(err)
@@ -545,6 +546,7 @@ func (s *Server) createCatalogAgent(c *gin.Context) {
 			if req.Definition.Name == "" {
 				req.Definition.Name = prepared.DisplayName
 			}
+			req.Definition.CreatedBy = c.GetString("userId")
 			definition, err = s.product.EnsureManagedDefinition(
 				c.Request.Context(), prepared.OwnerRef, prepared.ID.String(), *req.Definition)
 			if err != nil {

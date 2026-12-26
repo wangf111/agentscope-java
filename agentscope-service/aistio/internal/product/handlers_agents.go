@@ -285,6 +285,7 @@ func (s *Server) createAgent(c *gin.Context) {
 		writeTextErr(c, http.StatusInternalServerError, err.Error())
 		return
 	}
+	s.recordAgentCreator(c.Request.Context(), owner, agentID, currentUserID(c), now)
 
 	snap, err := s.agentSnapshot(c.Request.Context(), owner, agentID, req.Name, req.Description, sysPrompt, req.Model, maxIters,
 		toolsAny, mcpAny, skillsAny, req.Multiagent, ws, wsID, defEnv, defVault, defMem, 1, now, now)

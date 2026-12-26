@@ -191,4 +191,28 @@ class DingTalkInboundMapperTest {
                                                 + "\"content\":{\"fileName\":\"orphan.txt\"}"))
                         .isEmpty());
     }
+
+    @Test
+    void extractsSenderNickAndStaffIdIntoMetadataWithoutChangingRoutingKeys() throws Exception {
+        InboundMessage inbound =
+                map(
+                        payload(
+                                "\"senderNick\":\"张三\",\"msgtype\":\"text\",\"text\":{\"content\":\"我是谁\"}"));
+        Msg msg = inbound.messages().get(0);
+        assertEquals("我是谁", msg.getTextContent());
+        assertEquals("张三", msg.getMetadata().get("senderNick"));
+        assertEquals("staff-alice", msg.getMetadata().get("senderStaffId"));
+        assertEquals("sender-1", msg.getMetadata().get("rawSenderId"));
+        assertEquals("staff-alice", inbound.senderId());
+        assertEquals("staff-alice", inbound.peer().id());
+    }
+
+    @Test
+    void omitsSenderNickWhenAbsent() throws Exception {
+        InboundMessage inbound =
+                map(payload("\"msgtype\":\"text\",\"text\":{\"content\":\"hello\"}"));
+        Map<String, Object> metadata = inbound.messages().get(0).getMetadata();
+        assertTrue(!metadata.containsKey("senderNick"));
+        assertEquals("staff-alice", metadata.get("senderStaffId"));
+    }
 }

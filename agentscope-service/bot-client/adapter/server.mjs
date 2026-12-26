@@ -18,13 +18,37 @@ import {
   archiveAgent,
   createAgent,
   createAutomation,
+  createChannel,
   createChat,
+  deleteAutomation,
+  deleteChannel,
   getAgent,
+  getAgentDefinition,
   getAutomation,
+  getAutomationRun,
   getControlSession,
   interruptRuntimeSession,
+  submitToolConfirmation,
   listAgents,
+  listAutomationRuns,
   listAutomations,
+  listChannelTypes,
+  listChannels,
+  listConnectorTemplates,
+  createConnectorTemplate,
+  updateConnectorTemplate,
+  deleteConnectorTemplate,
+  listBotConnectors,
+  createBotConnector,
+  updateBotConnector,
+  deleteBotConnector,
+  createConnectorSubmission,
+  listMyConnectorSubmissions,
+  updateConnectorSubmission,
+  listConnectorSubmissions,
+  approveConnectorSubmission,
+  rejectConnectorSubmission,
+  getChannel,
   listChatAgents,
   listChats,
   listEvents,
@@ -32,12 +56,33 @@ import {
   meJava,
   NAMESPACE,
   openEventStream,
+  patchAgentDefinition,
+  previewAutomationSchedule,
   renameAgent,
   resolveRuntimeSession,
   sendTurn,
+  setChannelDefaultAgent,
   TENANT,
+  triggerAutomation,
   updateAutomation,
+  updateChannel,
 } from "./java.mjs";
+import {
+  buildCronAutomationBody,
+  buildDingtalkCreateProperties,
+  buildDingtalkUpdateProperties,
+  channelsForAgent,
+  filterSchedulesByAgent,
+  mapAutomationRun,
+  mapChannel,
+  mapSchedule,
+  mergeMcpServers,
+  mergeToolsWithMcp,
+  redactSecretsDeep,
+  forwardedDefaultAgentId,
+  buildConnectorBindingPayload,
+  sanitizeConnectorBindingResponse,
+} from "./plaza-config.mjs";
 import {
   listArtifacts,
   prepareWorkspace,
@@ -57,6 +102,12 @@ import {
   loadUmsConfig,
 } from "./sso.mjs";
 import { randomUUID } from "node:crypto";
+import { PlazaDbClient } from "./plaza-db.mjs";
+import { handleBotPortalRoute } from "./bot-portal-routes.mjs";
+import { captureExplicitTurnMemories, handleBotMemoryRoute, injectMemoryContextForTurn } from "./bot-memory-routes.mjs";
+import { DispatchQueueWorker } from "./dispatch-queue.mjs";
+import { BotCommOrchestrator } from "./bot-comm.mjs";
+import { handleBotCommMcpRequest } from "./bot-comm-mcp.mjs";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(__dirname, "..");
@@ -65,8 +116,13 @@ const PORT = Number(process.env.BOT_ADAPTER_PORT || 52775);
 const ADMIN_USER = process.env.JAVA_ADMIN_USERNAME || "admin";
 const ADMIN_PASSWORD = process.env.JAVA_ADMIN_PASSWORD || "admin";
 
-const store = new PlazaStore(path.join(DATA_DIR, "plaza.json"));
+const USE_PG_PLAZA = Boolean(process.env.BUILDER_INTERNAL_TOKEN || process.env.PLAZA_USE_PG === "1");
+const PLAZA_JSON_PATH = path.join(DATA_DIR, "plaza.json");
+const store = new PlazaStore(PLAZA_JSON_PATH, { persistToDisk: !USE_PG_PLAZA });
+const plazaDb = USE_PG_PLAZA ? new PlazaDbClient() : null;
+const BOT_COMM_MCP_SECRET = process.env.PLAZA_BOT_COMM_MCP_SECRET || process.env.BUILDER_INTERNAL_TOKEN || "";
 const tokens = new Map();
+const usersById = new Map();
 const ssoSession = createSsoSession();
 
 function plazaRoles(javaRoles = []) {
@@ -139,7 +195,16 @@ function parseMultipart(buffer, contentType) {
 
 function bearer(req) {
   const header = req.headers.authorization || "";
-  return header.toLowerCase().startsWith("bearer ") ? header.slice(7).trim() : "";
+  if (header.toLowerCase().startsWith("bearer ")) return header.slice(7).trim();
+  if (req.url && req.url.includes("token=")) {
+    try {
+      const u = new URL(req.url, "http://localhost");
+      return (u.searchParams.get("token") || "").trim();
+    } catch {
+      return "";
+    }
+  }
+  return "";
 }
 
 async function currentUser(req) {
@@ -162,7 +227,9 @@ async function currentUser(req) {
     display_name: existing?.display_name || session.username,
     roles: plazaRoles(session.roles),
   });
-  return { ...user, token };
+  const hydrated = { ...user, token };
+  usersById.set(hydrated.id, hydrated);
+  return hydrated;
 }
 
 function requireRole(user, ...roles) {
@@ -173,8 +240,8 @@ function requireRole(user, ...roles) {
   }
 }
 
-function workspaceDir(agentId) {
-  const root = workspaceRoot(path.join(DATA_DIR, "workspaces"), agentId);
+function workspaceDir(userId, agentId) {
+  const root = workspaceRoot(path.join(DATA_DIR, "workspaces"), userId, agentId);
   prepareWorkspace(root);
   return root;
 }
@@ -306,11 +373,36 @@ function preferenceOf(userId, agentId) {
   return store.state.preferences.find((item) => item.user_id === userId && item.agent_id === agentId)?.content || "";
 }
 
-function withPreference(user, agentId, text) {
-  const preference = preferenceOf(user.id, agentId);
-  const rules = store.profile(agentId).rules;
-  const extras = [rules ? `沟通规则：${rules}` : "", preference ? `用户偏好：${preference}` : ""].filter(Boolean);
-  return extras.length ? `${extras.join("\n")}\n\n${text}` : text;
+async function getUserBotPref(userId, agentId) {
+  if (plazaDb) {
+    try {
+      return await plazaDb.getUserPref(userId, agentId);
+    } catch {
+      // fallback
+    }
+  }
+  return {
+    user_id: userId,
+    agent_id: agentId,
+    rules: "",
+    subscribed: false,
+    preferences: store.state.preferences.filter((p) => p.user_id === userId && p.agent_id === agentId).map((p) => p.content),
+    scoped_sessions: {},
+  };
+}
+
+async function withPreference(user, agentId, text) {
+  const pref = await getUserBotPref(user.id, agentId);
+  const prefList = Array.isArray(pref?.preferences)
+    ? pref.preferences
+    : Array.isArray(pref?.preferences?.items)
+      ? pref.preferences.items
+      : null;
+  const prefText = prefList ? prefList.filter(Boolean).join("；") : preferenceOf(user.id, agentId);
+  const rules = pref?.rules || "";
+  const extras = [rules ? `沟通规则：${rules}` : "", prefText ? `用户偏好：${prefText}` : ""].filter(Boolean);
+  const withPref = extras.length ? `${extras.join("\n")}\n\n${text}` : text;
+  return injectMemoryContextForTurn({ plazaDb, user, agentId, text: withPref });
 }
 
 async function waitForReply(token, sessionId, afterSeq, timeoutMs = 120000) {
@@ -332,8 +424,46 @@ async function runBotTurn(user, agentId, text, scope = "") {
     : await ensureChat(user, agentId, agentId);
   const before = await listEvents(user.token, session.sessionId);
   const afterSeq = before.length ? Number(before[before.length - 1].seq || 0) : 0;
-  await sendTurn(user.token, session.chatId, withPreference(user, agentId, text));
+  const formatted = await withPreference(user, agentId, text);
+  await sendTurn(user.token, session.chatId, formatted);
   return waitForReply(user.token, session.sessionId, afterSeq);
+}
+
+async function abortScopedChat(user, agentId, scope) {
+  const session = store.getSession(user.id, agentId, scope);
+  if (!session?.sessionId) return;
+  try {
+    await abortSession(user.token, session.sessionId);
+  } catch {
+    const rt = session.runtimeSessionId || (await runtimeSessionIdOf(user, session.sessionId).catch(() => ""));
+    if (rt) await interruptRuntimeSession(user.token, rt).catch(() => undefined);
+  }
+}
+
+const dispatchWorker = plazaDb ? new DispatchQueueWorker(plazaDb) : null;
+const orchestrator = plazaDb
+  ? new BotCommOrchestrator({
+      db: plazaDb,
+      worker: dispatchWorker,
+      listVisibleAgents: (u) => visibleAgents(u),
+      runBotTurnScoped: (u, botId, prompt, scope) => runBotTurn(u, botId, prompt, scope),
+      abortScopedChat: (u, botId, scope) => abortScopedChat(u, botId, scope),
+      resolveUserForQueue: async (uid) => usersById.get(uid) || null,
+    })
+  : null;
+
+async function assertVisibleBot(user, botId) {
+  if (orchestrator) {
+    return orchestrator.assertBotVisible(user, botId);
+  }
+  const agents = await visibleAgents(user);
+  const found = agents.find((a) => a.id === botId);
+  if (!found) {
+    const err = new Error(`Bot 不可见或无访问权限：${botId}`);
+    err.status = 403;
+    throw err;
+  }
+  return found;
 }
 
 async function runtimeSessionIdOf(user, sessionId) {
@@ -364,23 +494,6 @@ async function proxyJava(req, res, user, pathname, search = "") {
     "Cache-Control": "no-store",
   });
   res.end(text);
-}
-
-function mapSchedule(item) {
-  const trigger = (item.triggers || []).find((entry) => entry.type === "cron") || {};
-  const agentId = item.execution?.assigneeRef || store.state.schedules[item.id] || "";
-  return {
-    id: item.id,
-    name: item.name,
-    agent_id: agentId,
-    data: {
-      name: item.name,
-      enabled: item.enabled !== false,
-      cron_expression: trigger.schedule || item.triggerConfig?.schedule || "",
-      timezone: trigger.timezone || "Asia/Shanghai",
-      agent_id: agentId,
-    },
-  };
 }
 
 async function loginSsoUser(profile) {
@@ -417,7 +530,18 @@ async function handle(req, res) {
   const method = req.method || "GET";
 
   if (method === "GET" && pathname === "/health") {
-    json(res, 200, { ok: true, java: process.env.JAVA_BASE || "http://localhost:28080" });
+    json(res, 200, { ok: true, pg_plaza: Boolean(plazaDb), java: process.env.JAVA_BASE || "http://localhost:28080" });
+    return;
+  }
+
+  if (method === "POST" && pathname === "/mcp/bot-comm") {
+    if (!orchestrator) return fail(res, 503, "Bot 通信底座未启用 PostgreSQL 模式");
+    await handleBotCommMcpRequest(req, res, {
+      orchestrator,
+      secret: BOT_COMM_MCP_SECRET,
+      resolveUserById: async (uid) => usersById.get(uid) || null,
+      readJson,
+    });
     return;
   }
 
@@ -562,17 +686,13 @@ async function handle(req, res) {
         ),
       );
     }
-    const groupIds = new Set(
-      store.state.groupMembers
-        .filter((item) => item.member_type === "user" && item.member_id === user.id)
-        .map((item) => item.group_id),
-    );
-    const groups = store.state.groups
-      .filter((item) => groupIds.has(item.id))
-      .sort((a, b) => String(b.created_at).localeCompare(String(a.created_at)))
-      .map((group) => ({
+    let groups = [];
+    if (plazaDb) {
+      const pgGroups = await plazaDb.listGroups(user.id);
+      const pgMembers = pgGroups.members || [];
+      groups = (pgGroups.groups || []).map((group) => ({
         ...group,
-        members: store.state.groupMembers
+        members: pgMembers
           .filter((item) => item.group_id === group.id && item.member_type === "bot")
           .map((item) => {
             const bot = bots.find((entry) => entry.agent_id === item.member_id);
@@ -584,6 +704,30 @@ async function handle(req, res) {
             };
           }),
       }));
+    } else {
+      const groupIds = new Set(
+        store.state.groupMembers
+          .filter((item) => item.member_type === "user" && item.member_id === user.id)
+          .map((item) => item.group_id),
+      );
+      groups = store.state.groups
+        .filter((item) => groupIds.has(item.id))
+        .sort((a, b) => String(b.created_at).localeCompare(String(a.created_at)))
+        .map((group) => ({
+          ...group,
+          members: store.state.groupMembers
+            .filter((item) => item.group_id === group.id && item.member_type === "bot")
+            .map((item) => {
+              const bot = bots.find((entry) => entry.agent_id === item.member_id);
+              return {
+                member_type: "bot",
+                member_id: item.member_id,
+                display_name: bot?.name || item.display_name || "",
+                avatar_url: bot?.avatar_url || "",
+              };
+            }),
+        }));
+    }
     const folders = store.state.folders
       .filter((item) => item.user_id === user.id)
       .sort((a, b) => (a.sort_order || 0) - (b.sort_order || 0))
@@ -633,6 +777,13 @@ async function handle(req, res) {
         body.hidden == null ? null : Number(Boolean(body.hidden)),
       ),
     );
+    return;
+  }
+
+  if (await handleBotPortalRoute({ req, res, url, pathname, method, user, plazaDb, json, fail, readJson, requireRole, assertVisibleBot })) {
+    return;
+  }
+  if (await handleBotMemoryRoute({ req, res, url, pathname, method, user, plazaDb, json, fail, readJson, assertVisibleBot })) {
     return;
   }
 
@@ -792,34 +943,39 @@ async function handle(req, res) {
   if (botMatch) {
     const agentId = botMatch[1];
     const rest = botMatch[2] || "";
+    const visibleBot = await assertVisibleBot(user, agentId);
     if (method === "GET" && !rest) {
-      const agents = await visibleAgents(user);
       const listing = store.state.listings.find((item) => item.agent_id === agentId && item.status === "published");
-      const subscribed = listing && store.state.subscriptions.some((item) => item.user_id === user.id && item.listing_id === listing.id);
-      if (!agents.some((item) => item.id === agentId) && !subscribed) return fail(res, 404, "Bot 不可见");
       let detail;
       try {
         detail = await getAgent(user.token, agentId);
       } catch {
-        detail = { catalog: { displayName: listing?.name || agentId }, definition: { system: listing?.summary || "" } };
+        detail = { catalog: { displayName: visibleBot?.name || listing?.name || agentId }, definition: { system: listing?.summary || "" } };
       }
-      const profile = store.profile(agentId);
+      const userPref = await getUserBotPref(user.id, agentId);
+      const profile = { ...store.profile(agentId), rules: userPref?.rules || "" };
       const session = await ensureChat(user, agentId, detail.catalog?.displayName || listing?.name || agentId);
       const runtimeSessionId = session.runtimeSessionId || (await runtimeSessionIdOf(user, session.sessionId));
-      const root = workspaceDir(agentId);
+      const root = workspaceDir(user.id, agentId);
+      const handoffs = plazaDb
+        ? (await plazaDb.listHandoffs(user.id, agentId)).items || []
+        : store.state.handoffs.filter(
+            (item) => item.user_id === user.id && (item.from_bot_id === agentId || item.to_bot_id === agentId),
+          );
+      const prefText = Array.isArray(userPref?.preferences)
+        ? userPref.preferences.filter(Boolean).join("；")
+        : preferenceOf(user.id, agentId);
       json(res, 200, {
         agent_id: agentId,
-        owner_id: listing?.owner_id || user.id,
-        name: detail.catalog?.displayName || detail.definition?.name || listing?.name || agentId,
+        owner_id: visibleBot?.ownerId || listing?.owner_id || user.id,
+        name: detail.catalog?.displayName || detail.definition?.name || visibleBot?.name || listing?.name || agentId,
         system_prompt: detail.definition?.system || "",
         session_id: session.sessionId,
         runtime_session_id: runtimeSessionId,
         profile,
-        preference: preferenceOf(user.id, agentId),
+        preference: prefText,
         memory: readMemory(root),
-        handoffs: store.state.handoffs.filter(
-          (item) => item.user_id === user.id && (item.from_bot_id === agentId || item.to_bot_id === agentId),
-        ),
+        handoffs,
         artifacts: listArtifacts(root),
         skills: skillPackForBot(detail.catalog?.displayName || "", profile.summary || ""),
       });
@@ -840,7 +996,18 @@ async function handle(req, res) {
           item.title = name;
         }
       }
-      const profile = store.upsertProfile(agentId, user.id, body);
+      let userRules = "";
+      if (body.rules != null) {
+        userRules = String(body.rules);
+        if (plazaDb) {
+          await plazaDb.putUserPref(user.id, agentId, { rules: userRules });
+        }
+      } else {
+        userRules = (await getUserBotPref(user.id, agentId))?.rules || "";
+      }
+      const profilePatch = { ...body };
+      delete profilePatch.rules;
+      const profile = { ...store.upsertProfile(agentId, user.id, profilePatch), rules: userRules };
       store.save();
       json(res, 200, { ...profile, name, agent_id: agentId });
       return;
@@ -872,15 +1039,15 @@ async function handle(req, res) {
     if (method === "POST" && rest === "files") {
       const raw = await readBody(req);
       const file = parseMultipart(raw, req.headers["content-type"]);
-      json(res, 200, saveUpload(workspaceDir(agentId), file.filename, file.data));
+      json(res, 200, saveUpload(workspaceDir(user.id, agentId), file.filename, file.data));
       return;
     }
     if (method === "GET" && rest === "artifacts") {
-      json(res, 200, { items: listArtifacts(workspaceDir(agentId)) });
+      json(res, 200, { items: listArtifacts(workspaceDir(user.id, agentId)) });
       return;
     }
     if (method === "GET" && rest === "artifacts/content") {
-      const target = safeArtifactPath(workspaceDir(agentId), url.searchParams.get("path") || "");
+      const target = safeArtifactPath(workspaceDir(user.id, agentId), url.searchParams.get("path") || "");
       if (!fs.existsSync(target) || !fs.statSync(target).isFile()) return fail(res, 404, "产物不存在");
       const ext = path.extname(target).toLowerCase();
       const media = [".md", ".txt", ".csv", ".json", ".log"].includes(ext) ? "text/plain; charset=utf-8" : "application/octet-stream";
@@ -896,7 +1063,10 @@ async function handle(req, res) {
       store.state.preferences = store.state.preferences.filter((item) => !(item.user_id === user.id && item.agent_id === agentId));
       store.state.preferences.push({ user_id: user.id, agent_id: agentId, content: merged, updated_at: now() });
       store.save();
-      rememberTurn(workspaceDir(agentId), { userText: `偏好：${merged}`, assistantText: "已记下用户偏好。" });
+      if (plazaDb) {
+        await plazaDb.putUserPref(user.id, agentId, { preferences: merged ? [merged] : [] }).catch(() => undefined);
+      }
+      rememberTurn(workspaceDir(user.id, agentId), { userText: `偏好：${merged}`, assistantText: "已记下用户偏好。" });
       json(res, 200, { content: merged });
       return;
     }
@@ -971,7 +1141,73 @@ async function handle(req, res) {
     return;
   }
 
+  // --- Bot-to-Bot 1:1 HTTP helpers ---
+  if (method === "POST" && pathname === "/bot-plaza/bot-send") {
+    if (!orchestrator) return fail(res, 503, "Bot 通信底座未启用 PostgreSQL 模式");
+    const body = await readJson(req);
+    const fromBotId = String(body.from_bot_id || "");
+    await assertVisibleBot(user, fromBotId);
+    const result = await orchestrator.botSend({
+      user,
+      fromBotId,
+      toBotId: String(body.to_bot_id || ""),
+      message: String(body.message || ""),
+      priority: body.priority === undefined ? true : Boolean(body.priority),
+      replyingTo: String(body.replying_to || ""),
+    });
+    json(res, 200, result);
+    return;
+  }
+
+  if (method === "GET" && pathname === "/bot-plaza/handoffs") {
+    const agentId = url.searchParams.get("agent_id") || "";
+    const items = plazaDb
+      ? (await plazaDb.listHandoffs(user.id, agentId)).items || []
+      : store.state.handoffs.filter(
+          (item) => item.user_id === user.id && (!agentId || item.from_bot_id === agentId || item.to_bot_id === agentId),
+        );
+    json(res, 200, { items });
+    return;
+  }
+
   async function groupDetail(groupId) {
+    if (plazaDb) {
+      const data = await plazaDb.getGroup(groupId);
+      const isMember = (data.members || []).some(
+        (item) => item.member_type === "user" && item.member_id === user.id,
+      );
+      if (!isMember) {
+        const error = new Error("不在该群中");
+        error.status = 403;
+        throw error;
+      }
+      const members = [];
+      for (const item of data.members || []) {
+        members.push({
+          ...item,
+          display_name:
+            item.member_type === "bot"
+              ? await orchestrator.resolveBotName(user, item.member_id, item.display_name)
+              : item.display_name,
+        });
+      }
+      const messages = [];
+      for (const item of data.messages || []) {
+        messages.push({
+          ...item,
+          sender_name:
+            item.sender_type === "bot"
+              ? await orchestrator.resolveBotName(user, item.sender_id, item.sender_name)
+              : item.sender_name,
+        });
+      }
+      return {
+        group: data.group,
+        members,
+        messages,
+        running_bots: orchestrator.groupHub.getRunningBots(groupId),
+      };
+    }
     const member = store.state.groupMembers.find(
       (item) => item.group_id === groupId && item.member_type === "user" && item.member_id === user.id,
     );
@@ -996,25 +1232,49 @@ async function handle(req, res) {
         sender_name: item.sender_type === "bot" ? await agentName(user, item.sender_id, item.sender_name) : item.sender_name,
       });
     }
-    return { group, members, messages };
+    return { group, members, messages, running_bots: [] };
   }
 
   if (method === "POST" && pathname === "/bot-plaza/groups") {
     const body = await readJson(req);
+    const memberBotIds = Array.isArray(body.member_bot_ids) ? body.member_bot_ids : [];
+    const resolvedMembers = [];
+    for (const botId of memberBotIds) {
+      const bot = await assertVisibleBot(user, botId);
+      resolvedMembers.push({ member_type: "bot", member_id: botId, display_name: bot.name || botId });
+    }
+    const coordinatorBotId = body.coordinator_bot_id || body.default_bot_id || memberBotIds[0] || "";
+    if (coordinatorBotId) await assertVisibleBot(user, coordinatorBotId);
+
+    if (plazaDb) {
+      const created = await plazaDb.createGroup({
+        tenant_id: user.tenant_id || "tenant-default",
+        owner_id: user.id,
+        owner_name: user.display_name || user.username || user.id,
+        name: String(body.name || "").trim() || "工作群",
+        coordinator_bot_id: coordinatorBotId,
+        max_hops: Number(body.max_hops || 6),
+        members: resolvedMembers,
+      });
+      json(res, 200, await groupDetail(created.group.id));
+      return;
+    }
+
     const existing = store.state.groups.find((item) => item.owner_id === user.id && item.name === body.name);
     if (existing) {
       json(res, 200, await groupDetail(existing.id));
       return;
     }
     const groupId = id();
-    const memberBotIds = body.member_bot_ids || [];
     store.state.groups.push({
       id: groupId,
       tenant_id: user.tenant_id,
       owner_id: user.id,
       name: body.name,
       avatar_url: "",
-      default_bot_id: body.default_bot_id || memberBotIds[0] || "",
+      default_bot_id: coordinatorBotId,
+      coordinator_bot_id: coordinatorBotId,
+      max_hops: Number(body.max_hops || 6),
       created_at: now(),
     });
     store.state.groupMembers.push({
@@ -1023,13 +1283,8 @@ async function handle(req, res) {
       member_id: user.id,
       display_name: user.display_name,
     });
-    for (const botId of memberBotIds) {
-      store.state.groupMembers.push({
-        group_id: groupId,
-        member_type: "bot",
-        member_id: botId,
-        display_name: await agentName(user, botId),
-      });
+    for (const m of resolvedMembers) {
+      store.state.groupMembers.push({ group_id: groupId, ...m });
     }
     store.save();
     json(res, 200, await groupDetail(groupId));
@@ -1040,22 +1295,56 @@ async function handle(req, res) {
   if (groupMatch) {
     const groupId = groupMatch[1];
     const rest = groupMatch[2] || "";
-    const group = store.state.groups.find((item) => item.id === groupId);
+    if (method === "GET" && rest === "stream") {
+      await groupDetail(groupId);
+      res.writeHead(200, {
+        "Content-Type": "text/event-stream; charset=utf-8",
+        "Cache-Control": "no-cache, no-transform",
+        Connection: "keep-alive",
+      });
+      res.write(`: connected\n\n`);
+      if (orchestrator) {
+        orchestrator.groupHub.subscribe(groupId, res);
+      }
+      const hb = setInterval(() => {
+        try { res.write(`: ping\n\n`); } catch { clearInterval(hb); }
+      }, 15_000);
+      res.on("close", () => clearInterval(hb));
+      return;
+    }
+    if (method === "POST" && rest === "stop") {
+      if (!orchestrator) return fail(res, 503, "Bot 通信底座未启用 PostgreSQL 模式");
+      const result = await orchestrator.stopGroup(user, groupId);
+      json(res, 200, result);
+      return;
+    }
     if (method === "GET" && !rest) {
       json(res, 200, await groupDetail(groupId));
       return;
     }
     if (method === "PATCH" && !rest) {
-      if (!group || group.owner_id !== user.id) return fail(res, 403, "只能重命名自己创建的群聊");
+      const detail = await groupDetail(groupId);
+      if (!detail.group || detail.group.owner_id !== user.id) return fail(res, 403, "只能重命名自己创建的群聊");
       const body = await readJson(req);
       const name = String(body.name || "").trim();
       if (!name) return fail(res, 400, "群名称不能为空");
-      group.name = name;
-      store.save();
+      if (plazaDb) {
+        await plazaDb.updateGroup(groupId, { name });
+      } else {
+        const group = store.state.groups.find((item) => item.id === groupId);
+        if (group) group.name = name;
+        store.save();
+      }
       json(res, 200, await groupDetail(groupId));
       return;
     }
     if (method === "DELETE" && !rest) {
+      if (plazaDb) {
+        await plazaDb.deleteGroup(groupId, user.id);
+        json(res, 200, { ok: true });
+        return;
+      }
+      const group = store.state.groups.find((item) => item.id === groupId);
       if (!group) return fail(res, 404, "群聊不存在");
       if (group.owner_id !== user.id) {
         store.state.groupMembers = store.state.groupMembers.filter(
@@ -1075,23 +1364,39 @@ async function handle(req, res) {
     if (method === "POST" && rest === "members") {
       await groupDetail(groupId);
       const body = await readJson(req);
+      const toAdd = [];
       for (const botId of body.member_bot_ids || []) {
-        if (!store.state.groupMembers.some((item) => item.group_id === groupId && item.member_id === botId)) {
-          store.state.groupMembers.push({
-            group_id: groupId,
-            member_type: "bot",
-            member_id: botId,
-            display_name: await agentName(user, botId),
-          });
-        }
+        const bot = await assertVisibleBot(user, botId);
+        toAdd.push({ member_type: "bot", member_id: botId, display_name: bot.name || botId });
       }
-      store.save();
+      if (plazaDb) {
+        await plazaDb.addGroupMembers(groupId, toAdd);
+      } else {
+        for (const m of toAdd) {
+          if (!store.state.groupMembers.some((item) => item.group_id === groupId && item.member_id === m.member_id)) {
+            store.state.groupMembers.push({ group_id: groupId, ...m });
+          }
+        }
+        store.save();
+      }
       json(res, 200, await groupDetail(groupId));
       return;
     }
     if (method === "POST" && rest === "messages") {
-      await groupDetail(groupId);
       const body = await readJson(req);
+      if (orchestrator) {
+        const posted = await orchestrator.postUserGroupMessage(
+          user,
+          groupId,
+          body.content,
+          body.mention_bot_ids || [],
+        );
+        const detail = await groupDetail(groupId);
+        store.touchInbox(user.id, "group", groupId, detail.group?.name || "工作群", body.content, 0);
+        json(res, 200, { ...detail, round_id: posted.round_id });
+        return;
+      }
+      const detail = await groupDetail(groupId);
       store.state.groupMessages.push({
         id: id(),
         group_id: groupId,
@@ -1101,61 +1406,17 @@ async function handle(req, res) {
         content: body.content,
         created_at: now(),
       });
-      store.touchInbox(user.id, "group", groupId, group?.name || "工作群", body.content, 0);
+      store.touchInbox(user.id, "group", groupId, detail.group?.name || "工作群", body.content, 0);
       store.save();
-      const botMembers = store.state.groupMembers.filter((item) => item.group_id === groupId && item.member_type === "bot");
-      let targets = [];
-      if (String(body.content || "").includes("@所有人") || String(body.content || "").toLowerCase().includes("@everyone")) {
-        targets = botMembers.map((item) => item.member_id);
-      } else if ((body.mention_bot_ids || []).length) {
-        const allowed = new Set(botMembers.map((item) => item.member_id));
-        targets = body.mention_bot_ids.filter((item) => allowed.has(item));
-      } else {
-        targets = [];
-        for (const member of botMembers) {
-          const name = await agentName(user, member.member_id, member.display_name);
-          if (name && String(body.content || "").includes(`@${name}`)) targets.push(member.member_id);
-        }
-        if (!targets.length) targets = [group?.default_bot_id || botMembers[0]?.member_id].filter(Boolean);
-      }
       json(res, 200, await groupDetail(groupId));
-      void (async () => {
-        const history = store.state.groupMessages
-          .filter((item) => item.group_id === groupId)
-          .slice(-12)
-          .map((item) => `${item.sender_name}: ${item.content}`)
-          .join("\n");
-        for (const botId of targets) {
-          let reply = "";
-          try {
-            reply = await runBotTurn(
-              user,
-              botId,
-              `你正在工作群「${group?.name || "工作群"}」。\n最近消息：\n${history}\n\n请回复这条消息：\n${body.content}`,
-              `group:${groupId}`,
-            );
-          } catch (error) {
-            reply = `Bot 回复失败：${error.message}`;
-          }
-          store.state.groupMessages.push({
-            id: id(),
-            group_id: groupId,
-            sender_type: "bot",
-            sender_id: botId,
-            sender_name: await agentName(user, botId),
-            content: reply || "（无回复）",
-            created_at: now(),
-          });
-          store.touchInbox(user.id, "group", groupId, group?.name || "工作群", `${await agentName(user, botId)}: ${reply || "（无回复）"}`);
-          store.save();
-        }
-      })();
       return;
     }
   }
 
   if (method === "POST" && pathname === "/bot-plaza/threads") {
     const body = await readJson(req);
+    await assertVisibleBot(user, body.bot_a);
+    await assertVisibleBot(user, body.bot_b);
     const threadId = id();
     store.state.threads.push({
       id: threadId,
@@ -1227,6 +1488,49 @@ async function handle(req, res) {
   if (mcpMatch) {
     const runtimeSessionId = await runtimeSessionIdOf(user, mcpMatch[1]);
     await proxyJava(req, res, user, `/api/sessions/${encodeURIComponent(runtimeSessionId)}/mcp-apps/${mcpMatch[2]}`, url.search);
+    return;
+  }
+
+  const toolConfirmMatch = pathname.match(/^\/bot-plaza\/chats\/([^/]+)\/tool-confirmation$/);
+  if (toolConfirmMatch && method === "POST") {
+    const agentId = decodeURIComponent(toolConfirmMatch[1]);
+    const body = await readJson(req);
+    const toolUseId = String(body.tool_use_id || body.toolUseId || "").trim();
+    if (!toolUseId) return fail(res, 400, "缺少 tool_use_id");
+    if (typeof body.allow !== "boolean") return fail(res, 400, "allow 必须为布尔值");
+    const allow = body.allow;
+    const denyMessage = allow
+      ? ""
+      : String(body.denyMessage || body.deny_message || "").trim() || "用户终止了该工具调用";
+
+    // Strict ownership check: only allow confirming a session owned by the current logged-in user for this agentId
+    const ownedSession = store.getSession(user.id, agentId);
+    if (!ownedSession?.sessionId) {
+      return fail(res, 403, "无权操作该会话或会话不存在");
+    }
+    const requestedSessionId = String(url.searchParams.get("session_id") || body.session_id || "").trim();
+    if (
+      requestedSessionId &&
+      requestedSessionId !== ownedSession.sessionId &&
+      requestedSessionId !== ownedSession.runtimeSessionId
+    ) {
+      return fail(res, 403, "无权提交其他会话的工具确认");
+    }
+
+    let runtimeSessionId = ownedSession.runtimeSessionId;
+    if (!runtimeSessionId) {
+      const session = await getControlSession(user.token, ownedSession.sessionId);
+      runtimeSessionId = session.sessionId || session.runtimeSessionId || ownedSession.sessionId;
+    }
+    let ownerId = `namespace:${TENANT}:${NAMESPACE}`;
+    try {
+      const resolved = await resolveRuntimeSession(runtimeSessionId);
+      if (resolved?.ownerId) ownerId = resolved.ownerId;
+    } catch {
+      // keep default namespace ownerId
+    }
+    await submitToolConfirmation(runtimeSessionId, ownerId, { toolUseId, allow, denyMessage });
+    json(res, 200, { ok: true, tool_use_id: toolUseId, allow, denyMessage });
     return;
   }
 
@@ -1313,6 +1617,7 @@ async function handle(req, res) {
 
   if (method === "POST" && (pathname === "/chat/" || pathname === "/chat")) {
     const body = await readJson(req);
+    if (body.agent_id) await assertVisibleBot(user, body.agent_id);
     const text = (body.input?.content || [])
       .map((block) => (typeof block === "string" ? block : block?.text || ""))
       .filter(Boolean)
@@ -1320,11 +1625,14 @@ async function handle(req, res) {
     const session = store.findSessionById(body.session_id) || (await ensureChat(user, body.agent_id, body.agent_id));
     const before = await listEvents(user.token, session.sessionId);
     const afterSeq = before.length ? Number(before[before.length - 1].seq || 0) : 0;
-    await sendTurn(user.token, session.chatId, withPreference(user, body.agent_id, text));
+    const silentPrefix = orchestrator ? await orchestrator.drainSilentInbox(user, body.agent_id) : "";
+    const combinedInput = silentPrefix ? `${silentPrefix}\n\n[用户消息]\n${text}` : text;
+    const formatted = await withPreference(user, body.agent_id, combinedInput);
+    await sendTurn(user.token, session.chatId, formatted);
     store.touchInbox(user.id, "bot", body.agent_id, await agentName(user, body.agent_id), text, 0);
     json(res, 200, { ok: true });
     void waitForReply(user.token, session.sessionId, afterSeq)
-      .then((reply) => rememberTurn(workspaceDir(body.agent_id), { userText: text, assistantText: reply }))
+      .then((reply) => captureExplicitTurnMemories({ plazaDb, user, agentId: body.agent_id, userText: text, assistantText: reply }))
       .catch(() => undefined);
     return;
   }
@@ -1341,42 +1649,91 @@ async function handle(req, res) {
   }
 
   if (method === "GET" && (pathname === "/schedule/" || pathname === "/schedule")) {
-    const items = (await listAutomations(user.token)).map(mapSchedule);
+    const agentId = url.searchParams.get("agent_id") || "";
+    let items = (await listAutomations(user.token)).map(mapSchedule);
+    items = filterSchedulesByAgent(items, agentId);
+    // List summaries often omit triggers; enrich when cron is missing so refresh can读回.
+    items = await Promise.all(
+      items.map(async (item) => {
+        if (item.data?.cron_expression) return item;
+        try {
+          const detail = await getAutomation(user.token, item.id);
+          return mapSchedule(detail.automation || detail);
+        } catch {
+          return item;
+        }
+      }),
+    );
+    if (agentId) items = filterSchedulesByAgent(items, agentId);
     json(res, 200, { schedules: items, items });
     return;
   }
   if (method === "POST" && (pathname === "/schedule/" || pathname === "/schedule")) {
     const body = await readJson(req);
-    const created = await createAutomation(user.token, {
-      tenant: TENANT,
-      namespace: NAMESPACE,
-      name: body.name || "例行任务",
-      description: body.description || "",
-      enabled: body.enabled !== false,
-      execution: {
-        runbook: body.description || body.name || "按计划执行例行任务",
-        assigneeType: "agent",
-        assigneeRef: body.agent_id,
-        outputMode: "run_only",
-        completionPolicy: "automatic",
-        concurrencyPolicy: "skip",
-        queueTimeoutSeconds: 60,
-        runTimeoutSeconds: 600,
-      },
-      triggers: [
-        {
-          id: id(),
-          type: "cron",
-          enabled: true,
-          schedule: body.cron_expression || "*/30 9-21 * * *",
-          timezone: body.timezone || "Asia/Shanghai",
-        },
-      ],
-    });
+    if (!body.agent_id) return fail(res, 400, "缺少 agent_id");
+    const cronExpression = String(body.cron_expression || "").trim();
+    const timezone = body.timezone || "Asia/Shanghai";
+    if (!cronExpression) return fail(res, 400, "请填写 cron 表达式");
+    try {
+      await previewAutomationSchedule(user.token, cronExpression, timezone);
+    } catch (error) {
+      return fail(res, error.status || 400, error.message || "cron 表达式无效");
+    }
+    const created = await createAutomation(
+      user.token,
+      buildCronAutomationBody({
+        tenant: TENANT,
+        namespace: NAMESPACE,
+        name: body.name || "例行任务",
+        description: body.description || "",
+        agentId: body.agent_id,
+        cronExpression,
+        timezone,
+        enabled: body.enabled !== false,
+      }),
+    );
     const automation = created.automation || created;
-    store.state.schedules[automation.id] = body.agent_id;
-    store.save();
     json(res, 200, mapSchedule(automation));
+    return;
+  }
+  if (method === "POST" && pathname === "/schedule/preview") {
+    const body = await readJson(req);
+    try {
+      const preview = await previewAutomationSchedule(
+        user.token,
+        String(body.cron_expression || body.schedule || "").trim(),
+        body.timezone || "Asia/Shanghai",
+      );
+      json(res, 200, preview);
+    } catch (error) {
+      fail(res, error.status || 400, error.message || "cron 表达式无效");
+    }
+    return;
+  }
+  const scheduleRunMatch = pathname.match(/^\/schedule\/([^/]+)\/runs(?:\/([^/]+))?$/);
+  if (scheduleRunMatch) {
+    const scheduleId = scheduleRunMatch[1];
+    const runId = scheduleRunMatch[2];
+    if (method === "GET" && !runId) {
+      const items = (await listAutomationRuns(user.token, scheduleId)).map(mapAutomationRun);
+      json(res, 200, { runs: items, items });
+      return;
+    }
+    if (method === "GET" && runId) {
+      const detail = await getAutomationRun(user.token, scheduleId, runId);
+      const run = detail.run || detail;
+      json(res, 200, { run: mapAutomationRun(run), detail: redactSecretsDeep(detail) });
+      return;
+    }
+  }
+  const scheduleTriggerMatch = pathname.match(/^\/schedule\/([^/]+)\/trigger$/);
+  if (scheduleTriggerMatch && method === "POST") {
+    const body = await readJson(req).catch(() => ({}));
+    const triggered = await triggerAutomation(user.token, scheduleTriggerMatch[1], {
+      test: Boolean(body?.test),
+      idempotencyKey: body?.idempotency_key || randomUUID(),
+    });
+    json(res, 200, redactSecretsDeep(triggered));
     return;
   }
   const scheduleMatch = pathname.match(/^\/schedule\/([^/]+)$/);
@@ -1384,18 +1741,271 @@ async function handle(req, res) {
     const body = await readJson(req);
     const current = await getAutomation(user.token, scheduleMatch[1]);
     const automation = current.automation || current;
+    const nextTriggers = Array.isArray(body.triggers)
+      ? body.triggers
+      : automation.triggers || [];
+    if (body.cron_expression) {
+      const timezone = body.timezone || nextTriggers.find((t) => t.type === "cron")?.timezone || "Asia/Shanghai";
+      try {
+        await previewAutomationSchedule(user.token, String(body.cron_expression).trim(), timezone);
+      } catch (error) {
+        return fail(res, error.status || 400, error.message || "cron 表达式无效");
+      }
+      const cron = nextTriggers.find((t) => t.type === "cron");
+      if (cron) {
+        cron.schedule = String(body.cron_expression).trim();
+        cron.timezone = timezone;
+      } else {
+        nextTriggers.push({
+          id: id(),
+          type: "cron",
+          enabled: true,
+          schedule: String(body.cron_expression).trim(),
+          timezone,
+        });
+      }
+    }
     const updated = await updateAutomation(user.token, scheduleMatch[1], {
       tenant: automation.tenant || TENANT,
       namespace: automation.namespace || NAMESPACE,
-      name: automation.name,
-      description: automation.description || "",
+      name: body.name || automation.name,
+      description: body.description ?? automation.description ?? "",
       enabled: body.enabled ?? automation.enabled,
       execution: automation.execution,
-      triggers: automation.triggers,
+      triggers: nextTriggers,
       expectedVersion: automation.version,
     });
     json(res, 200, mapSchedule(updated.automation || updated));
     return;
+  }
+  if (scheduleMatch && method === "DELETE") {
+    const current = await getAutomation(user.token, scheduleMatch[1]);
+    const automation = current.automation || current;
+    const archived = await deleteAutomation(user.token, scheduleMatch[1], automation.version);
+    json(res, 200, { ok: true, automation: mapSchedule(archived.automation || archived) });
+    return;
+  }
+
+  const connectorTplMatch = pathname.match(/^\/bot-plaza\/connectors\/templates(?:\/([^/]+))?$/);
+  if (connectorTplMatch) {
+    const templateId = connectorTplMatch[1] ? decodeURIComponent(connectorTplMatch[1]) : "";
+    if (method === "GET" && !templateId) {
+      const includeUnpublished = url.searchParams.get("includeUnpublished") === "true";
+      const items = await listConnectorTemplates(user.token, { includeUnpublished });
+      json(res, 200, { items });
+      return;
+    }
+    if (method === "POST" && !templateId) {
+      const body = await readJson(req);
+      const created = await createConnectorTemplate(user.token, body);
+      json(res, 201, created);
+      return;
+    }
+    if (method === "PUT" && templateId) {
+      const body = await readJson(req);
+      const updated = await updateConnectorTemplate(user.token, templateId, body);
+      json(res, 200, updated);
+      return;
+    }
+    if (method === "DELETE" && templateId) {
+      const deleted = await deleteConnectorTemplate(user.token, templateId);
+      json(res, 200, deleted);
+      return;
+    }
+    return fail(res, 405, "不支持的连接器模板操作");
+  }
+
+  const connectorSubActionMatch = pathname.match(/^\/bot-plaza\/connectors\/submissions\/([^/]+)\/(approve|reject)$/);
+  if (connectorSubActionMatch && method === "POST") {
+    const submissionId = decodeURIComponent(connectorSubActionMatch[1]);
+    const action = connectorSubActionMatch[2];
+    const body = await readJson(req);
+    if (action === "approve") {
+      const result = await approveConnectorSubmission(user.token, submissionId, body || {});
+      json(res, 200, result);
+      return;
+    }
+    const result = await rejectConnectorSubmission(user.token, submissionId, body || {});
+    json(res, 200, result);
+    return;
+  }
+
+  if (pathname === "/bot-plaza/connectors/submissions/mine" && method === "GET") {
+    const items = await listMyConnectorSubmissions(user.token);
+    json(res, 200, { items });
+    return;
+  }
+
+  const connectorSubMatch = pathname.match(/^\/bot-plaza\/connectors\/submissions(?:\/([^/]+))?$/);
+  if (connectorSubMatch) {
+    const submissionId = connectorSubMatch[1] ? decodeURIComponent(connectorSubMatch[1]) : "";
+    if (method === "GET" && !submissionId) {
+      const status = url.searchParams.get("status") || "pending";
+      const data = await listConnectorSubmissions(user.token, status);
+      json(res, 200, data);
+      return;
+    }
+    if (method === "POST" && !submissionId) {
+      const body = await readJson(req);
+      const created = await createConnectorSubmission(user.token, body);
+      json(res, 201, created);
+      return;
+    }
+    if (method === "PUT" && submissionId) {
+      const body = await readJson(req);
+      const updated = await updateConnectorSubmission(user.token, submissionId, body);
+      json(res, 200, updated);
+      return;
+    }
+    return fail(res, 405, "不支持的连接器提交审批操作");
+  }
+
+  const botConnectorMatch = pathname.match(/^\/bot-plaza\/bots\/([^/]+)\/connectors(?:\/([^/]+))?$/);
+  if (botConnectorMatch) {
+    const agentId = botConnectorMatch[1];
+    const bindingId = botConnectorMatch[2] ? decodeURIComponent(botConnectorMatch[2]) : "";
+    if (method === "GET" && !bindingId) {
+      const { items, canManage } = await listBotConnectors(user.token, agentId);
+      json(res, 200, { items: items.map(sanitizeConnectorBindingResponse), canManage });
+      return;
+    }
+    if (method === "POST" && !bindingId) {
+      const body = await readJson(req);
+      const created = await createBotConnector(user.token, agentId, buildConnectorBindingPayload(body));
+      json(res, 201, sanitizeConnectorBindingResponse(created));
+      return;
+    }
+    if (method === "PATCH" && bindingId) {
+      const body = await readJson(req);
+      const updated = await updateBotConnector(user.token, agentId, bindingId, buildConnectorBindingPayload(body));
+      json(res, 200, sanitizeConnectorBindingResponse(updated));
+      return;
+    }
+    if (method === "DELETE" && bindingId) {
+      const deleted = await deleteBotConnector(user.token, agentId, bindingId);
+      json(res, 200, deleted);
+      return;
+    }
+    return fail(res, 405, "不支持的 Bot 连接器操作");
+  }
+
+  const mcpMatchBot = pathname.match(/^\/bot-plaza\/bots\/([^/]+)\/mcp(?:\/([^/]+))?$/);
+  if (mcpMatchBot) {
+    const agentId = mcpMatchBot[1];
+    const serverName = mcpMatchBot[2] ? decodeURIComponent(mcpMatchBot[2]) : "";
+    const defBody = await getAgentDefinition(user.token, agentId);
+    const definition = defBody.definition || defBody;
+    if (method === "GET" && !serverName) {
+      json(res, 200, redactSecretsDeep({
+        mcp_servers: definition.mcpServers || [],
+        tools: definition.tools || [],
+      }));
+      return;
+    }
+    if (method === "PUT" && !serverName) {
+      const body = await readJson(req);
+      const servers = mergeMcpServers(definition.mcpServers || [], body.mcp_servers || body.mcpServers || []);
+      const tools = mergeToolsWithMcp(definition.tools || [], servers);
+      const complete = {
+        name: definition.name,
+        description: definition.description,
+        system: definition.system,
+        model: definition.model,
+        maxIters: definition.maxIters,
+        tools,
+        mcpServers: servers,
+        skills: definition.skills,
+        workspacePath: definition.workspacePath,
+        workspaceId: definition.workspaceId,
+        defaultEnvironmentId: definition.defaultEnvironmentId,
+        defaultVaultIds: definition.defaultVaultIds,
+        defaultMemoryStoreIds: definition.defaultMemoryStoreIds,
+        version: definition.version,
+      };
+      const saved = await patchAgentDefinition(user.token, agentId, complete);
+      const next = saved.definition || saved;
+      json(res, 200, redactSecretsDeep({
+        mcp_servers: next.mcpServers || [],
+        tools: next.tools || [],
+      }));
+      return;
+    }
+    return fail(res, 405, "不支持的 MCP 操作");
+  }
+
+  const channelBotMatch = pathname.match(/^\/bot-plaza\/bots\/([^/]+)\/channels(?:\/([^/]+))?$/);
+  if (channelBotMatch) {
+    const agentId = channelBotMatch[1];
+    const channelId = channelBotMatch[2] ? decodeURIComponent(channelBotMatch[2]) : "";
+    if (method === "GET" && !channelId) {
+      const all = await listChannels(user.token);
+      const mapped = channelsForAgent(all.map(mapChannel), agentId);
+      const items = [];
+      for (const item of mapped) {
+        let detail = null;
+        try {
+          detail = await getChannel(user.token, item.channel_id);
+        } catch {
+          detail = null;
+        }
+        const merged = detail ? mapChannel({ ...item, ...detail, channelId: item.channel_id }) : item;
+        items.push(redactSecretsDeep(merged));
+      }
+      json(res, 200, { channels: items, items });
+      return;
+    }
+    if (method === "POST" && !channelId) {
+      const body = await readJson(req);
+      const type = body.type || "dingtalk";
+      if (type !== "dingtalk") return fail(res, 400, "本阶段仅支持钉钉渠道");
+      const newId =
+        String(body.channel_id || body.channelId || "").trim() ||
+        `dingtalk-${agentId.slice(0, 8)}-${Date.now().toString(36)}`;
+      let properties;
+      try {
+        properties = buildDingtalkCreateProperties(body);
+      } catch (error) {
+        return fail(res, error.status || 400, error.message);
+      }
+      const created = await createChannel(user.token, {
+        channelId: newId,
+        type: "dingtalk",
+        dmScope: body.dm_scope || "PER_PEER",
+        defaultAgentId: agentId,
+        disabled: true,
+        properties,
+      });
+      try {
+        await setChannelDefaultAgent(user.token, agentId, newId);
+      } catch {
+        // create already set defaultAgentId; binding endpoint is best-effort
+      }
+      json(res, 200, redactSecretsDeep(mapChannel(created)));
+      return;
+    }
+    if (method === "DELETE" && channelId) {
+      await deleteChannel(user.token, channelId);
+      json(res, 200, { ok: true });
+      return;
+    }
+    if (method === "PATCH" && channelId) {
+      const body = await readJson(req);
+      const all = await listChannels(user.token);
+      const current = (Array.isArray(all) ? all : []).find((item) => item.channelId === channelId);
+      if (!current) return fail(res, 404, "渠道不存在");
+      const payload = {
+        type: current.type,
+        dmScope: current.dmScope,
+        defaultAgentId: forwardedDefaultAgentId(body.default_agent_id, current.defaultAgentId),
+        disabled: true,
+      };
+      const nextProperties = buildDingtalkUpdateProperties(body, current.properties);
+      if (nextProperties) payload.properties = nextProperties;
+      const updated = await updateChannel(user.token, channelId, payload);
+      json(res, 200, redactSecretsDeep(mapChannel(updated)));
+      return;
+    }
+    return fail(res, 405, "不支持的渠道操作");
   }
 
   fail(res, 404, `未实现接口 ${method} ${pathname}`);
@@ -1411,6 +2021,22 @@ const server = http.createServer((req, res) => {
     fail(res, status, error.message || "服务异常");
   });
 });
+
+async function bootPlazaPostgres() {
+  if (!plazaDb) return;
+  try {
+    const res = await plazaDb.migrateLegacyJsonIfPresent(PLAZA_JSON_PATH);
+    store.disableDiskPersistence();
+    if (res.migrated) {
+      console.log("[plaza-pg] migrated legacy plaza.json to PostgreSQL:", JSON.stringify(res.imported));
+    }
+  } catch (err) {
+    console.warn("[plaza-pg] startup migration skipped/deferred:", err?.message || err);
+  }
+  dispatchWorker?.start();
+}
+
+void bootPlazaPostgres();
 
 server.listen(PORT, "127.0.0.1", () => {
   console.log(`Bot adapter listening on http://127.0.0.1:${PORT}`);

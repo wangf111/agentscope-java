@@ -166,6 +166,12 @@ export const api = {
       method: "POST",
       body: JSON.stringify({ member_bot_ids }),
     }),
+  stopGroup: (id: string) =>
+    request<any>(`/bot-plaza/groups/${id}/stop`, { method: "POST" }),
+  groupStreamUrl: (id: string) =>
+    `/bot-plaza/groups/${encodeURIComponent(id)}/stream?token=${encodeURIComponent(getToken())}`,
+  handoffs: (agentId = "") =>
+    request<any>(`/bot-plaza/handoffs${agentId ? `?agent_id=${encodeURIComponent(agentId)}` : ""}`),
   sendGroup: (id: string, content: string, mention_bot_ids: string[] = []) =>
     request<any>(`/bot-plaza/groups/${id}/messages`, {
       method: "POST",
@@ -191,6 +197,18 @@ export const api = {
     }),
   messages: (sessionId: string, agentId: string) =>
     request<any>(`/sessions/${sessionId}/messages?agent_id=${agentId}`),
+  confirmTool: (
+    agentId: string,
+    sessionId: string,
+    body: { tool_use_id: string; allow: boolean; denyMessage?: string },
+  ) =>
+    request<any>(
+      `/bot-plaza/chats/${encodeURIComponent(agentId)}/tool-confirmation${sessionId ? `?session_id=${encodeURIComponent(sessionId)}` : ""}`,
+      {
+        method: "POST",
+        body: JSON.stringify(body),
+      },
+    ),
   interrupt: (sessionId: string, agentId: string) =>
     request<any>(
       `/sessions/${sessionId}/interrupt?agent_id=${encodeURIComponent(agentId)}`,
@@ -245,12 +263,183 @@ export const api = {
         },
       }),
     }),
-  schedules: () => request<any>("/schedule/"),
+  schedules: (agentId = "") =>
+    request<any>(`/schedule/${agentId ? `?agent_id=${encodeURIComponent(agentId)}` : ""}`),
   createSchedule: (body: Record<string, unknown>) =>
     request("/schedule/", { method: "POST", body: JSON.stringify(body) }),
   patchSchedule: (id: string, body: Record<string, unknown>) =>
     request(`/schedule/${id}`, { method: "PATCH", body: JSON.stringify(body) }),
+  deleteSchedule: (id: string) =>
+    request(`/schedule/${id}`, { method: "DELETE" }),
+  previewSchedule: (cron_expression: string, timezone = "Asia/Shanghai") =>
+    request<any>("/schedule/preview", {
+      method: "POST",
+      body: JSON.stringify({ cron_expression, timezone }),
+    }),
+  triggerSchedule: (id: string, body: Record<string, unknown> = {}) =>
+    request<any>(`/schedule/${id}/trigger`, {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
+  scheduleRuns: (id: string) => request<any>(`/schedule/${id}/runs`),
+  scheduleRun: (id: string, runId: string) =>
+    request<any>(`/schedule/${id}/runs/${runId}`),
+  connectorTemplates: (includeUnpublished = false) =>
+    request<any>(`/bot-plaza/connectors/templates${includeUnpublished ? "?includeUnpublished=true" : ""}`),
+  createConnectorTemplate: (body: Record<string, unknown>) =>
+    request<any>("/bot-plaza/connectors/templates", {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
+  updateConnectorTemplate: (templateId: string, body: Record<string, unknown>) =>
+    request<any>(`/bot-plaza/connectors/templates/${encodeURIComponent(templateId)}`, {
+      method: "PUT",
+      body: JSON.stringify(body),
+    }),
+  deleteConnectorTemplate: (templateId: string) =>
+    request<any>(`/bot-plaza/connectors/templates/${encodeURIComponent(templateId)}`, {
+      method: "DELETE",
+    }),
+  createConnectorSubmission: (body: Record<string, unknown>) =>
+    request<any>("/bot-plaza/connectors/submissions", {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
+  myConnectorSubmissions: () =>
+    request<any>("/bot-plaza/connectors/submissions/mine"),
+  updateConnectorSubmission: (submissionId: string, body: Record<string, unknown>) =>
+    request<any>(`/bot-plaza/connectors/submissions/${encodeURIComponent(submissionId)}`, {
+      method: "PUT",
+      body: JSON.stringify(body),
+    }),
+  connectorSubmissions: (status = "pending") =>
+    request<any>(`/bot-plaza/connectors/submissions?status=${encodeURIComponent(status)}`),
+  approveConnectorSubmission: (submissionId: string, reviewNote = "") =>
+    request<any>(`/bot-plaza/connectors/submissions/${encodeURIComponent(submissionId)}/approve`, {
+      method: "POST",
+      body: JSON.stringify({ reviewNote }),
+    }),
+  rejectConnectorSubmission: (submissionId: string, reviewNote: string) =>
+    request<any>(`/bot-plaza/connectors/submissions/${encodeURIComponent(submissionId)}/reject`, {
+      method: "POST",
+      body: JSON.stringify({ reviewNote }),
+    }),
+  botConnectors: (agentId: string) =>
+    request<any>(`/bot-plaza/bots/${agentId}/connectors`),
+  createBotConnector: (agentId: string, body: Record<string, unknown>) =>
+    request<any>(`/bot-plaza/bots/${agentId}/connectors`, {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
+  patchBotConnector: (agentId: string, bindingId: string, body: Record<string, unknown>) =>
+    request<any>(`/bot-plaza/bots/${agentId}/connectors/${encodeURIComponent(bindingId)}`, {
+      method: "PATCH",
+      body: JSON.stringify(body),
+    }),
+  deleteBotConnector: (agentId: string, bindingId: string) =>
+    request<any>(`/bot-plaza/bots/${agentId}/connectors/${encodeURIComponent(bindingId)}`, {
+      method: "DELETE",
+    }),
+  botMcp: (agentId: string) =>
+    request<any>(`/bot-plaza/bots/${agentId}/mcp`),
+  saveBotMcp: (agentId: string, mcp_servers: unknown[]) =>
+    request<any>(`/bot-plaza/bots/${agentId}/mcp`, {
+      method: "PUT",
+      body: JSON.stringify({ mcp_servers }),
+    }),
+  botChannels: (agentId: string) =>
+    request<any>(`/bot-plaza/bots/${agentId}/channels`),
+  createBotChannel: (agentId: string, body: Record<string, unknown> = {}) =>
+    request<any>(`/bot-plaza/bots/${agentId}/channels`, {
+      method: "POST",
+      body: JSON.stringify({ type: "dingtalk", ...body }),
+    }),
+  patchBotChannel: (agentId: string, channelId: string, body: Record<string, unknown>) =>
+    request<any>(`/bot-plaza/bots/${agentId}/channels/${encodeURIComponent(channelId)}`, {
+      method: "PATCH",
+      body: JSON.stringify(body),
+    }),
+  deleteBotChannel: (agentId: string, channelId: string) =>
+    request(`/bot-plaza/bots/${agentId}/channels/${encodeURIComponent(channelId)}`, {
+      method: "DELETE",
+    }),
   credentials: () => request<any>("/credential/"),
   createCredential: (data: Record<string, unknown>) =>
     request("/credential/", { method: "POST", body: JSON.stringify({ data }) }),
+  portalListings: (q = "", category = "") => {
+    const qs = new URLSearchParams();
+    if (q) qs.set("q", q);
+    if (category) qs.set("category", category);
+    const suffix = qs.toString() ? `?${qs.toString()}` : "";
+    return request<any>(`/bot-plaza/portal/listings${suffix}`);
+  },
+  portalSubmissions: (status = "") =>
+    request<any>(`/bot-plaza/portal/submissions${status ? `?status=${encodeURIComponent(status)}` : ""}`),
+  portalPreviewExport: (body: Record<string, unknown>) =>
+    request<any>("/bot-plaza/portal/preview-export", {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
+  portalCreateSubmission: (body: Record<string, unknown>) =>
+    request<any>("/bot-plaza/portal/submissions", {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
+  portalDirectPublish: (body: Record<string, unknown>) =>
+    request<any>("/bot-plaza/portal/listings/direct", {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
+  portalReviewSubmission: (submissionId: string, body: Record<string, unknown>) =>
+    request<any>(`/bot-plaza/portal/submissions/${encodeURIComponent(submissionId)}/review`, {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
+  portalImport: (body: Record<string, unknown>) =>
+    request<any>("/bot-plaza/portal/import", {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
+  botMemory: (agentId: string) =>
+    request<any>(`/bot-plaza/bots/${encodeURIComponent(agentId)}/memory`),
+  toggleBotMemory: (agentId: string, enabled: boolean) =>
+    request<any>(`/bot-plaza/bots/${encodeURIComponent(agentId)}/memory/toggle`, {
+      method: "PUT",
+      body: JSON.stringify({ enabled }),
+    }),
+  putBotMemoryItem: (agentId: string, path: string, content: string) =>
+    request<any>(`/bot-plaza/bots/${encodeURIComponent(agentId)}/memory/items`, {
+      method: "PUT",
+      body: JSON.stringify({ path, content }),
+    }),
+  deleteBotMemoryItem: (agentId: string, path: string) =>
+    request<any>(`/bot-plaza/bots/${encodeURIComponent(agentId)}/memory/items?path=${encodeURIComponent(path)}`, {
+      method: "DELETE",
+    }),
+  botMemoryVersions: (agentId: string, path: string) =>
+    request<any>(`/bot-plaza/bots/${encodeURIComponent(agentId)}/memory/versions?path=${encodeURIComponent(path)}`),
+  rollbackBotMemoryItem: (agentId: string, path: string, version: number) =>
+    request<any>(`/bot-plaza/bots/${encodeURIComponent(agentId)}/memory/rollback`, {
+      method: "POST",
+      body: JSON.stringify({ path, version }),
+    }),
+  botEvolutionProposals: (agentId: string, status = "") =>
+    request<any>(`/bot-plaza/bots/${encodeURIComponent(agentId)}/evolution/proposals${status ? `?status=${encodeURIComponent(status)}` : ""}`),
+  createBotEvolutionProposal: (agentId: string, body: Record<string, unknown>) =>
+    request<any>(`/bot-plaza/bots/${encodeURIComponent(agentId)}/evolution/proposals`, {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
+  reviewBotEvolutionProposal: (agentId: string, proposalId: string, body: Record<string, unknown>) =>
+    request<any>(`/bot-plaza/bots/${encodeURIComponent(agentId)}/evolution/proposals/${encodeURIComponent(proposalId)}/review`, {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
+  botEvolutionVersions: (agentId: string) =>
+    request<any>(`/bot-plaza/bots/${encodeURIComponent(agentId)}/evolution/versions`),
+  rollbackBotEvolutionVersion: (agentId: string, target_version: number, reason = "") =>
+    request<any>(`/bot-plaza/bots/${encodeURIComponent(agentId)}/evolution/rollback`, {
+      method: "POST",
+      body: JSON.stringify({ target_version, reason }),
+    }),
 };

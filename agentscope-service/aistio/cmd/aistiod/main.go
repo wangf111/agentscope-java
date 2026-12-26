@@ -337,9 +337,10 @@ func main() {
 
 		storageDriver          string
 		storageDSN             string
-		storageMaxOpenConns    int
-		storageMaxIdleConns    int
-		storageConnMaxLifetime time.Duration
+		storageMaxOpenConns     int
+		storageMaxIdleConns     int
+		storageConnMaxLifetime  time.Duration
+		storageLockMaxOpenConns int
 		retentionSessionEvents time.Duration
 		retentionSnapshots     time.Duration
 		retentionContexts      time.Duration
@@ -421,9 +422,10 @@ func main() {
 		"Runtime data storage driver: memory (dev/test, non-durable) or postgres (production).")
 	flag.StringVar(&storageDSN, "storage-dsn", os.Getenv("AISTIO_STORAGE_DSN"),
 		"PostgreSQL DSN for the storage driver (e.g. postgres://user:pass@host:5432/aistio?sslmode=require). Required when --storage-driver=postgres.")
-	flag.IntVar(&storageMaxOpenConns, "storage-max-open-conns", 20, "Maximum open connections to the storage backend.")
-	flag.IntVar(&storageMaxIdleConns, "storage-max-idle-conns", 5, "Maximum idle connections to the storage backend.")
-	flag.DurationVar(&storageConnMaxLifetime, "storage-conn-max-lifetime", 30*time.Minute, "Maximum lifetime of a storage backend connection.")
+	flag.IntVar(&storageMaxOpenConns, "storage-max-open-conns", envInt("AISTIO_STORAGE_MAX_OPEN_CONNS", 40), "Maximum open connections to the storage backend.")
+	flag.IntVar(&storageMaxIdleConns, "storage-max-idle-conns", envInt("AISTIO_STORAGE_MAX_IDLE_CONNS", 10), "Maximum idle connections to the storage backend.")
+	flag.DurationVar(&storageConnMaxLifetime, "storage-conn-max-lifetime", envDuration("AISTIO_STORAGE_CONN_MAX_LIFETIME", 30*time.Minute), "Maximum lifetime of a storage backend connection.")
+	flag.IntVar(&storageLockMaxOpenConns, "storage-lock-max-open-conns", envInt("AISTIO_STORAGE_LOCK_MAX_OPEN_CONNS", 16), "Maximum open connections for the dedicated PostgreSQL session-lock pool.")
 	flag.DurationVar(&retentionSessionEvents, "retention-session-events", defaultRetention.SessionEvents, "Retention window for session events; 0 keeps complete history.")
 	flag.DurationVar(&retentionSnapshots, "retention-snapshots", defaultRetention.Snapshots, "Retention window for session snapshots and metrics.")
 	flag.DurationVar(&retentionContexts, "retention-context-snapshots", defaultRetention.ContextSnapshots, "Retention window for full context snapshots.")
@@ -495,9 +497,10 @@ func main() {
 	storeCfg := store.Config{
 		Driver:          storageDriver,
 		PostgresDSN:     storageDSN,
-		MaxOpenConns:    storageMaxOpenConns,
-		MaxIdleConns:    storageMaxIdleConns,
-		ConnMaxLifetime: storageConnMaxLifetime,
+		MaxOpenConns:     storageMaxOpenConns,
+		MaxIdleConns:     storageMaxIdleConns,
+		ConnMaxLifetime:  storageConnMaxLifetime,
+		LockMaxOpenConns: storageLockMaxOpenConns,
 		Retention: store.RetentionConfig{
 			SessionEvents:    retentionSessionEvents,
 			Snapshots:        retentionSnapshots,
@@ -546,6 +549,9 @@ func main() {
 			os.Exit(1)
 		}
 		defer productSrv.Close()
+		if reporter, ok := runtimeStore.(interface{ RuntimePoolStatsAny() any }); ok {
+			productSrv.SetRuntimePoolStatsProvider(reporter.RuntimePoolStatsAny)
+		}
 		logger.Info("Managed Agents control plane enabled", "workspaceRoot", workspaceRoot, "staticDir", staticDir,
 			"allowLocalEnvironment", allowLocalEnvironment)
 	}
@@ -1036,4 +1042,28 @@ func envBool(key string, fallback bool) bool {
 		return fallback
 	}
 	return b
+}
+
+func envInt(key string, fallback int) int {
+	v := os.Getenv(key)
+	if v == "" {
+		return fallback
+	}
+	n, err := strconv.Atoi(v)
+	if err != nil || n <= 0 {
+		return fallback
+	}
+	return n
+}
+
+func envDuration(key string, fallback time.Duration) time.Duration {
+	v := os.Getenv(key)
+	if v == "" {
+		return fallback
+	}
+	d, err := time.ParseDuration(v)
+	if err != nil || d <= 0 {
+		return fallback
+	}
+	return d
 }

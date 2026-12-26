@@ -57,7 +57,8 @@ type ManagedDefinitionInput struct {
 	// ProvisionDefaultEnvironment is set by the Managed binding workflow. A
 	// Hosted Agent may share this portable definition but does not execute via
 	// a Managed data-plane Environment.
-	ProvisionDefaultEnvironment bool `json:"-"`
+	ProvisionDefaultEnvironment bool   `json:"-"`
+	CreatedBy                   string `json:"-"`
 }
 
 // EnsureManagedDefinition implements the idempotent cp step of the v5
@@ -139,6 +140,9 @@ func (s *Server) EnsureManagedDefinition(ctx context.Context, ownerID, agentID s
 	}
 	if err = tx.Commit(ctx); err != nil {
 		return nil, err
+	}
+	if tag.RowsAffected() > 0 && strings.TrimSpace(in.CreatedBy) != "" {
+		s.recordAgentCreator(ctx, ownerID, agentID, in.CreatedBy, now)
 	}
 	definition, err := s.loadAgent(ctx, ownerID, agentID)
 	if err != nil {

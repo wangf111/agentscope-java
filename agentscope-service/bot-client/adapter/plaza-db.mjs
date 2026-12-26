@@ -1,0 +1,189 @@
+// PostgreSQL-backed Plaza storage client via aistio /api/internal/plaza/* endpoints.
+import fs from "node:fs";
+
+export class PlazaDbClient {
+  constructor(options = {}) {
+    this.baseUrl = String(
+      options.baseUrl || process.env.PLAZA_CONTROL_BASE || process.env.JAVA_BASE || "http://localhost:28080",
+    ).replace(/\/$/, "");
+    this.internalToken = String(
+      options.internalToken || process.env.BUILDER_INTERNAL_TOKEN || "",
+    );
+    this.fetchImpl = options.fetchImpl || fetch;
+  }
+
+  async request(method, pathname, body) {
+    const headers = {
+      Accept: "application/json",
+      ...(body !== undefined ? { "Content-Type": "application/json" } : {}),
+    };
+    if (this.internalToken) {
+      headers["X-Builder-Internal-Token"] = this.internalToken;
+    }
+    const res = await this.fetchImpl(`${this.baseUrl}/api/internal/plaza${pathname}`, {
+      method,
+      headers,
+      body: body !== undefined ? JSON.stringify(body) : undefined,
+    });
+    const text = await res.text();
+    let parsed = null;
+    try {
+      parsed = text ? JSON.parse(text) : null;
+    } catch {
+      parsed = { raw: text };
+    }
+    if (!res.ok) {
+      const err = new Error(parsed?.error || parsed?.message || text || `HTTP ${res.status}`);
+      err.status = res.status;
+      throw err;
+    }
+    return parsed;
+  }
+
+  async migrateLegacyJsonIfPresent(filePath) {
+    if (!filePath || !fs.existsSync(filePath)) {
+      return { migrated: false, reason: "file_not_found" };
+    }
+    const raw = JSON.parse(fs.readFileSync(filePath, "utf8"));
+    const result = await this.request("POST", "/migrate-json", raw);
+    const backupPath = `${filePath}.migrated`;
+    try {
+      if (!fs.existsSync(backupPath)) {
+        fs.renameSync(filePath, backupPath);
+      } else {
+        fs.unlinkSync(filePath);
+      }
+    } catch {
+      // Ignore rename error if already moved concurrently
+    }
+    return { migrated: !result.already_migrated, alreadyMigrated: Boolean(result.already_migrated), imported: result.imported || {}, backupPath };
+  }
+
+  // KV
+  listKV(ns) { return this.request("GET", `/kv/${encodeURIComponent(ns)}`); }
+  putKV(ns, key, value) { return this.request("PUT", `/kv/${encodeURIComponent(ns)}/${encodeURIComponent(key)}`, { value }); }
+  deleteKV(ns, key) { return this.request("DELETE", `/kv/${encodeURIComponent(ns)}/${encodeURIComponent(key)}`); }
+
+  // User-Bot Prefs
+  listUserPrefs(userId) { return this.request("GET", `/prefs/${encodeURIComponent(userId)}`); }
+  getUserPref(userId, agentId) { return this.request("GET", `/prefs/${encodeURIComponent(userId)}/${encodeURIComponent(agentId)}`); }
+  putUserPref(userId, agentId, patch) { return this.request("PUT", `/prefs/${encodeURIComponent(userId)}/${encodeURIComponent(agentId)}`, patch); }
+
+  // Groups
+  listGroups(userId) { return this.request("GET", `/groups?userId=${encodeURIComponent(userId)}`); }
+  createGroup(payload) { return this.request("POST", "/groups", payload); }
+  getGroup(groupId) { return this.request("GET", `/groups/${encodeURIComponent(groupId)}`); }
+  updateGroup(groupId, patch) { return this.request("PATCH", `/groups/${encodeURIComponent(groupId)}`, patch); }
+  deleteGroup(groupId, userId) { return this.request("DELETE", `/groups/${encodeURIComponent(groupId)}?userId=${encodeURIComponent(userId || "")}`); }
+  addGroupMembers(groupId, members) { return this.request("POST", `/groups/${encodeURIComponent(groupId)}/members`, { members }); }
+  updateMemberCursor(groupId, memberType, memberId, lastSeenMessageId) {
+    return this.request("PATCH", `/groups/${encodeURIComponent(groupId)}/members/${encodeURIComponent(memberType)}/${encodeURIComponent(memberId)}/cursor`, {
+      last_seen_message_id: lastSeenMessageId,
+    });
+  }
+  postGroupMessage(groupId, payload) { return this.request("POST", `/groups/${encodeURIComponent(groupId)}/messages`, payload); }
+  incrementGroupHop(groupId, roundId) { return this.request("POST", `/groups/${encodeURIComponent(groupId)}/increment-hop`, { round_id: roundId }); }
+  haltGroup(groupId) { return this.request("POST", `/groups/${encodeURIComponent(groupId)}/halt`); }
+
+  // Duo Chats
+  listDuoChats(userId) { return this.request("GET", `/duo-chats?userId=${encodeURIComponent(userId)}`); }
+  createDuoChat(payload) { return this.request("POST", "/duo-chats", payload); }
+  getDuoChat(id) { return this.request("GET", `/duo-chats/${encodeURIComponent(id)}`); }
+  updateDuoChat(id, patch) { return this.request("PATCH", `/duo-chats/${encodeURIComponent(id)}`, patch); }
+
+  // Bot Messages & Handoffs
+  createBotMessage(payload) { return this.request("POST", "/bot-messages", payload); }
+  getBotInbox(userId, toBotId, limit = 20) {
+    return this.request("GET", `/bot-messages/inbox?userId=${encodeURIComponent(userId)}&toBotId=${encodeURIComponent(toBotId)}&limit=${limit}`);
+  }
+  markBotMessagesRead(userId, ids) { return this.request("POST", "/bot-messages/mark-read", { user_id: userId, ids }); }
+  replyBotMessage(askId, userId, reply, status = "replied") {
+    return this.request("POST", `/bot-messages/${encodeURIComponent(askId)}/reply`, { user_id: userId, reply, status });
+  }
+  listHandoffs(userId, agentId = "") {
+    return this.request("GET", `/handoffs?userId=${encodeURIComponent(userId)}&agentId=${encodeURIComponent(agentId)}`);
+  }
+  updateHandoff(askId, patch) { return this.request("PATCH", `/handoffs/${encodeURIComponent(askId)}`, patch); }
+
+  // Dispatch Queue
+  enqueueDispatch(payload) { return this.request("POST", "/queue/enqueue", payload); }
+  claimDispatch(leaseMs = 60_000) { return this.request("POST", "/queue/claim", { lease_ms: leaseMs }); }
+  completeDispatch(id) { return this.request("POST", `/queue/${encodeURIComponent(id)}/complete`); }
+  retryDispatch(id, delayMs, error) { return this.request("POST", `/queue/${encodeURIComponent(id)}/retry`, { delay_ms: delayMs, error: String(error || "") }); }
+  deadLetterDispatch(id, error) { return this.request("POST", `/queue/${encodeURIComponent(id)}/dead-letter`, { error: String(error || "") }); }
+  cancelDispatch(groupId, excludeRoundId = "") { return this.request("POST", "/queue/cancel", { group_id: groupId, exclude_round_id: excludeRoundId }); }
+  queueStats() { return this.request("GET", "/queue/stats"); }
+
+  // Bot Plaza Portal (cp.plaza_bot_submissions & cp.plaza_bot_listings)
+  listPortalSubmissions({ status = "", submitterId = "" } = {}) {
+    const qs = new URLSearchParams();
+    if (status) qs.set("status", status);
+    if (submitterId) qs.set("submitterId", submitterId);
+    const suffix = qs.toString() ? `?${qs.toString()}` : "";
+    return this.request("GET", `/bot-submissions${suffix}`);
+  }
+  createPortalSubmission(payload) {
+    return this.request("POST", "/bot-submissions", payload);
+  }
+  reviewPortalSubmission(submissionId, payload) {
+    return this.request("POST", `/bot-submissions/${encodeURIComponent(submissionId)}/review`, payload);
+  }
+  listPortalListings({ q = "", category = "", includeArchived = false } = {}) {
+    const qs = new URLSearchParams();
+    if (q) qs.set("q", q);
+    if (category) qs.set("category", category);
+    if (includeArchived) qs.set("includeArchived", "true");
+    const suffix = qs.toString() ? `?${qs.toString()}` : "";
+    return this.request("GET", `/bot-listings${suffix}`);
+  }
+  createPortalListing(payload) {
+    return this.request("POST", "/bot-listings", payload);
+  }
+  getPortalListing(listingId) {
+    return this.request("GET", `/bot-listings/${encodeURIComponent(listingId)}`);
+  }
+  incrementPortalListingCounter(listingId, kind) {
+    return this.request("POST", `/bot-listings/${encodeURIComponent(listingId)}/counter`, { kind });
+  }
+  patchPortalListing(listingId, patch) {
+    return this.request("PATCH", `/bot-listings/${encodeURIComponent(listingId)}`, patch);
+  }
+
+  // Native Memory (cp.memory_stores / cp.memories / cp.memory_versions)
+  getMemory(userId, agentId) {
+    return this.request("GET", `/memory/${encodeURIComponent(userId)}/${encodeURIComponent(agentId)}`);
+  }
+  toggleMemory(userId, agentId, enabled) {
+    return this.request("PUT", `/memory/${encodeURIComponent(userId)}/${encodeURIComponent(agentId)}/toggle`, { enabled: Boolean(enabled) });
+  }
+  putMemoryItem(userId, agentId, { path: memPath, content }) {
+    return this.request("PUT", `/memory/${encodeURIComponent(userId)}/${encodeURIComponent(agentId)}/items`, { path: memPath, content });
+  }
+  deleteMemoryItem(userId, agentId, memPath) {
+    return this.request("DELETE", `/memory/${encodeURIComponent(userId)}/${encodeURIComponent(agentId)}/items?path=${encodeURIComponent(memPath)}`);
+  }
+  listMemoryVersions(userId, agentId, memPath) {
+    return this.request("GET", `/memory/${encodeURIComponent(userId)}/${encodeURIComponent(agentId)}/versions?path=${encodeURIComponent(memPath)}`);
+  }
+  rollbackMemoryItem(userId, agentId, { path: memPath, version }) {
+    return this.request("POST", `/memory/${encodeURIComponent(userId)}/${encodeURIComponent(agentId)}/rollback`, { path: memPath, version: Number(version) });
+  }
+
+  // Public Bot Controllable Evolution & Native cp.agent_versions Rollback
+  listEvolutionProposals(agentId, { status = "" } = {}) {
+    const suffix = status ? `?status=${encodeURIComponent(status)}` : "";
+    return this.request("GET", `/evolution/${encodeURIComponent(agentId)}/proposals${suffix}`);
+  }
+  createEvolutionProposal(agentId, payload) {
+    return this.request("POST", `/evolution/${encodeURIComponent(agentId)}/proposals`, payload);
+  }
+  reviewEvolutionProposal(proposalId, payload) {
+    return this.request("POST", `/evolution/proposals/${encodeURIComponent(proposalId)}/review`, payload);
+  }
+  listEvolutionVersions(agentId) {
+    return this.request("GET", `/evolution/${encodeURIComponent(agentId)}/versions`);
+  }
+  rollbackEvolutionVersion(agentId, payload) {
+    return this.request("POST", `/evolution/${encodeURIComponent(agentId)}/rollback`, payload);
+  }
+}

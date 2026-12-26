@@ -31,6 +31,7 @@ import (
 	"k8s.io/apimachinery/pkg/types"
 
 	"github.com/spring-ai-alibaba/aistio/api/v1alpha1"
+	controlmodel "github.com/spring-ai-alibaba/aistio/internal/controlplane/model"
 	"github.com/spring-ai-alibaba/aistio/internal/dataplane"
 	"github.com/spring-ai-alibaba/aistio/internal/endpoints"
 	"github.com/spring-ai-alibaba/aistio/internal/prober"
@@ -567,6 +568,11 @@ func (s *Server) executeSessionCommand(c *gin.Context, command string) {
 	if !ok {
 		return
 	}
+	if command == sessionops.CommandAbort && sess.BindingID != uuid.Nil {
+		if s.tryAbortManagedCatalogSession(c, sess) {
+			return
+		}
+	}
 	if s.sessionOps == nil {
 		// Standalone without registry: keep legacy ASDP/HTTP dispatch.
 		if !s.dispatchSessionCommand(c, sess, command) {
@@ -648,6 +654,94 @@ func (s *Server) executeSessionCommand(c *gin.Context, command string) {
 		"cached":    result.Cached,
 		"queued":    result.Queued,
 	})
+}
+
+// tryAbortManagedCatalogSession handles POST /api/v1/sessions/:sessionId/abort
+// for unified catalog Managed sessions, which intentionally carry no legacy
+// instanceRef and would otherwise fail sessionops.resolveInstance with 503
+// while phase=active (including requires_action suspension).
+func (s *Server) tryAbortManagedCatalogSession(c *gin.Context, sess *store.Session) bool {
+	if s.store == nil || sess == nil || sess.BindingID == uuid.Nil {
+		return false
+	}
+	binding, err := s.store.AgentCatalog().GetBinding(c.Request.Context(), sess.BindingID)
+	if err != nil || binding == nil || binding.Kind != controlmodel.DataPlaneManaged {
+		return false
+	}
+	phase := strings.ToLower(strings.TrimSpace(sess.Phase))
+	if phase == store.SessionPhaseTerminated || phase == store.SessionPhaseArchived {
+		c.JSON(http.StatusNotFound, ErrorResponse{Error: "session is " + phase, Code: sessionops.CodeNotFound})
+		return true
+	}
+	if s.managedSessionAborts == nil {
+		c.JSON(http.StatusServiceUnavailable, ErrorResponse{
+			Error: "Managed runtime is unavailable",
+			Code:  sessionops.CodeUnreachable,
+		})
+		return true
+	}
+	var cfg controlmodel.ManagedBindingConfiguration
+	if err := json.Unmarshal(binding.Configuration, &cfg); err != nil {
+		c.JSON(http.StatusServiceUnavailable, ErrorResponse{
+			Error: "Managed binding configuration is invalid",
+			Code:  sessionops.CodeUnreachable,
+		})
+		return true
+	}
+	commandID := strings.TrimSpace(c.GetHeader("X-Command-Id"))
+	if commandID == "" {
+		commandID = "cmd-" + uuid.NewString()[:8]
+	}
+	now := time.Now().UTC()
+	audit := &store.SessionCommand{
+		SessionFK:   &sess.ID,
+		AgentName:   sess.AgentName,
+		Namespace:   sess.Namespace,
+		SessionID:   sess.SessionID,
+		Command:     sessionops.CommandAbort,
+		Operator:    s.operatorFromContext(c),
+		Source:      "http",
+		InstanceRef: sess.InstanceRef,
+		Status:      store.CommandStatusAccepted,
+		CommandID:   commandID,
+		RequestedAt: now,
+	}
+	_ = s.store.Commands().Insert(c.Request.Context(), audit)
+	if err := s.managedSessionAborts.AbortManagedSession(c.Request.Context(), sess.SessionID, cfg.OwnerRef); err != nil {
+		completedAt := time.Now().UTC()
+		audit.Status = store.CommandStatusFailed
+		audit.Error = err.Error()
+		audit.CompletedAt = &completedAt
+		_ = s.store.Commands().Update(c.Request.Context(), audit)
+		c.JSON(http.StatusBadGateway, ErrorResponse{
+			Error: "failed to abort managed session: " + err.Error(),
+			Code:  sessionops.CodeFailed,
+		})
+		return true
+	}
+	completedAt := time.Now().UTC()
+	if phase != store.SessionPhaseIdle {
+		copySess := *sess
+		busy := false
+		copySess.Phase = store.SessionPhaseIdle
+		copySess.Busy = &busy
+		copySess.LastActiveAt = &completedAt
+		_, _ = s.store.Sessions().Upsert(c.Request.Context(), &copySess)
+		_ = s.store.Turns().SyncOnPhase(c.Request.Context(), sess.ID, store.SessionPhaseIdle)
+	}
+	audit.Status = store.CommandStatusSucceeded
+	audit.CompletedAt = &completedAt
+	_ = s.store.Commands().Update(c.Request.Context(), audit)
+	c.JSON(http.StatusOK, gin.H{
+		"accepted":  true,
+		"commandId": commandID,
+		"phase":     store.SessionPhaseIdle,
+		"result":    gin.H{},
+		"forced":    false,
+		"cached":    false,
+		"queued":    false,
+	})
+	return true
 }
 
 // getSessionTasks proxies GET /api/v1/sessions/:sessionId/tasks to the DP

@@ -63,16 +63,26 @@ type ChannelWorkSettings struct {
 	NotifyEvents   []string `json:"notifyEvents"`
 	Version        int64    `json:"version"`
 }
+type ChannelSpeaker struct {
+	UserID        string `json:"userId,omitempty"`
+	Username      string `json:"username,omitempty"`
+	DisplayName   string `json:"displayName,omitempty"`
+	DingtalkNick  string `json:"dingtalkNick,omitempty"`
+	SenderStaffID string `json:"senderStaffId,omitempty"`
+}
+
 type ChannelInbound struct {
-	ChannelID string `json:"channelId"`
-	AccountID string `json:"accountId"`
-	SenderID  string `json:"senderId"`
-	PeerKind  string `json:"peerKind"`
-	PeerID    string `json:"peerId"`
-	ThreadID  string `json:"threadId"`
-	MessageID string `json:"messageId"`
-	ReplyToID string `json:"replyToId"`
-	Text      string `json:"text"`
+	ChannelID     string `json:"channelId"`
+	AccountID     string `json:"accountId"`
+	SenderID      string `json:"senderId"`
+	SenderNick    string `json:"senderNick,omitempty"`
+	SenderStaffID string `json:"senderStaffId,omitempty"`
+	PeerKind      string `json:"peerKind"`
+	PeerID        string `json:"peerId"`
+	ThreadID      string `json:"threadId"`
+	MessageID     string `json:"messageId"`
+	ReplyToID     string `json:"replyToId"`
+	Text          string `json:"text"`
 }
 
 func (v ChannelInbound) addressKey() string {
@@ -93,7 +103,7 @@ func (v ChannelInbound) validate() error {
 	if v.PeerKind != "DIRECT" && v.PeerKind != "GROUP" {
 		return fmt.Errorf("unsupported conversation kind")
 	}
-	if len(v.Text) > 32000 || strings.TrimSpace(v.Text) == "" || len(v.ThreadID) > 512 || len(v.ReplyToID) > 512 {
+	if len(v.Text) > 32000 || strings.TrimSpace(v.Text) == "" || len(v.ThreadID) > 512 || len(v.ReplyToID) > 512 || len(v.SenderNick) > 256 || len(v.SenderStaffID) > 256 {
 		return fmt.Errorf("invalid message")
 	}
 	return nil

@@ -9,9 +9,13 @@ export function javaConfig() {
   return { JAVA_BASE, TENANT, NAMESPACE };
 }
 
-export async function javaFetch(pathname, { method = "GET", token, body, headers = {}, raw = false } = {}) {
+export async function javaFetch(pathname, { method = "GET", token, body, headers = {}, raw = false, scope = true } = {}) {
   const requestHeaders = { ...headers };
   if (token) requestHeaders.Authorization = `Bearer ${token}`;
+  if (scope) {
+    if (!requestHeaders["x-agentscope-tenant"]) requestHeaders["x-agentscope-tenant"] = TENANT;
+    if (!requestHeaders["x-agentscope-namespace"]) requestHeaders["x-agentscope-namespace"] = NAMESPACE;
+  }
   let payload = body;
   if (body !== undefined && typeof body === "object" && !(body instanceof Uint8Array) && !Buffer.isBuffer(body)) {
     requestHeaders["Content-Type"] = requestHeaders["Content-Type"] || "application/json";
@@ -196,6 +200,33 @@ export async function interruptRuntimeSession(runtimeSessionId, ownerId) {
   return text ? JSON.parse(text) : { ok: true };
 }
 
+
+export async function submitToolConfirmation(runtimeSessionId, ownerId, { toolUseId, allow, denyMessage } = {}) {
+  const payload = {
+    tool_use_id: toolUseId,
+    allow: Boolean(allow),
+  };
+  if (denyMessage) {
+    payload.denyMessage = denyMessage;
+  }
+  const response = await fetch(`${JAVA_DATA_BASE}/api/sessions/${encodeURIComponent(runtimeSessionId)}/events`, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      "X-Builder-Internal-Token": INTERNAL_TOKEN,
+      "X-Builder-Internal-User": ownerId,
+    },
+    body: JSON.stringify({ events: [{ type: "user.tool_confirmation", payload }] }),
+  });
+  const text = await response.text();
+  if (!response.ok) {
+    const error = new Error(text || `HTTP ${response.status}`);
+    error.status = response.status;
+    throw error;
+  }
+  return text ? JSON.parse(text) : { ok: true };
+}
+
 export async function openEventStream(token, sessionId, after = 0) {
   const query = after > 0 ? `?after=${after}` : "";
   return javaFetch(`/api/v1/sessions/${encodeURIComponent(sessionId)}/events/stream${query}`, {
@@ -242,6 +273,198 @@ export async function adminResetPassword(token, userId, password) {
     method: "PATCH",
     token,
     body: { newPassword: password },
+  });
+}
+
+export async function deleteAutomation(token, id, expectedVersion) {
+  return javaFetch(
+    `/api/v1/automations/${encodeURIComponent(id)}?expectedVersion=${encodeURIComponent(expectedVersion)}`,
+    { method: "DELETE", token },
+  );
+}
+
+export async function triggerAutomation(token, id, { test = false, idempotencyKey } = {}) {
+  const headers = {};
+  if (idempotencyKey) headers["Idempotency-Key"] = idempotencyKey;
+  const query = test ? "?test=true" : "";
+  return javaFetch(`/api/v1/automations/${encodeURIComponent(id)}/trigger${query}`, {
+    method: "POST",
+    token,
+    headers,
+    body: {},
+  });
+}
+
+export async function listAutomationRuns(token, id, { limit = 25, offset = 0 } = {}) {
+  const data = await javaFetch(
+    `/api/v1/automations/${encodeURIComponent(id)}/runs?limit=${limit}&offset=${offset}`,
+    { token },
+  );
+  return data.items || [];
+}
+
+export async function getAutomationRun(token, id, runId) {
+  return javaFetch(
+    `/api/v1/automations/${encodeURIComponent(id)}/runs/${encodeURIComponent(runId)}`,
+    { token },
+  );
+}
+
+export async function previewAutomationSchedule(token, schedule, timezone) {
+  return javaFetch("/api/v1/automations/schedule-preview", {
+    method: "POST",
+    token,
+    body: { schedule, timezone },
+  });
+}
+
+export async function getAgentDefinition(token, agentId) {
+  return javaFetch(`/api/v1/agents/${encodeURIComponent(agentId)}/definition`, { token });
+}
+
+export async function patchAgentDefinition(token, agentId, definition) {
+  return javaFetch(`/api/v1/agents/${encodeURIComponent(agentId)}/definition`, {
+    method: "PATCH",
+    token,
+    body: definition,
+  });
+}
+
+export async function listChannels(token) {
+  const data = await javaFetch("/api/channels", { token });
+  if (Array.isArray(data)) return data;
+  if (Array.isArray(data?.items)) return data.items;
+  if (Array.isArray(data?.channels)) return data.channels;
+  return [];
+}
+
+export async function getChannel(token, channelId) {
+  return javaFetch(`/api/channels/${encodeURIComponent(channelId)}`, { token });
+}
+
+export async function listChannelTypes(token) {
+  return javaFetch("/api/channels/types", { token });
+}
+
+export async function createChannel(token, body) {
+  return javaFetch("/api/channels", { method: "POST", token, body });
+}
+
+export async function updateChannel(token, channelId, body) {
+  return javaFetch(`/api/channels/${encodeURIComponent(channelId)}`, {
+    method: "PUT",
+    token,
+    body,
+  });
+}
+
+export async function deleteChannel(token, channelId) {
+  return javaFetch(`/api/channels/${encodeURIComponent(channelId)}`, {
+    method: "DELETE",
+    token,
+  });
+}
+
+export async function setChannelDefaultAgent(token, agentId, channelId) {
+  return javaFetch(
+    `/api/agents/${encodeURIComponent(agentId)}/channels/${encodeURIComponent(channelId)}/default`,
+    { method: "POST", token, body: {} },
+  );
+}
+
+export async function listConnectorTemplates(token, { includeUnpublished = false } = {}) {
+  const qs = includeUnpublished ? "?includeUnpublished=true" : "";
+  const data = await javaFetch(`/api/connectors/templates${qs}`, { token });
+  return Array.isArray(data?.items) ? data.items : Array.isArray(data) ? data : [];
+}
+
+export async function createConnectorTemplate(token, body) {
+  return javaFetch("/api/connectors/templates", { method: "POST", token, body });
+}
+
+export async function updateConnectorTemplate(token, templateId, body) {
+  return javaFetch(`/api/connectors/templates/${encodeURIComponent(templateId)}`, {
+    method: "PUT",
+    token,
+    body,
+  });
+}
+
+export async function deleteConnectorTemplate(token, templateId) {
+  return javaFetch(`/api/connectors/templates/${encodeURIComponent(templateId)}`, {
+    method: "DELETE",
+    token,
+  });
+}
+
+export async function listBotConnectors(token, agentId) {
+  const data = await javaFetch(`/api/agents/${encodeURIComponent(agentId)}/connectors`, { token });
+  const items = Array.isArray(data?.items) ? data.items : Array.isArray(data) ? data : [];
+  const canManage = typeof data?.canManage === "boolean" ? data.canManage : true;
+  return { items, canManage };
+}
+
+export async function createBotConnector(token, agentId, body) {
+  return javaFetch(`/api/agents/${encodeURIComponent(agentId)}/connectors`, {
+    method: "POST",
+    token,
+    body,
+  });
+}
+
+export async function updateBotConnector(token, agentId, bindingId, body) {
+  return javaFetch(
+    `/api/agents/${encodeURIComponent(agentId)}/connectors/${encodeURIComponent(bindingId)}`,
+    { method: "PATCH", token, body },
+  );
+}
+
+export async function deleteBotConnector(token, agentId, bindingId) {
+  return javaFetch(
+    `/api/agents/${encodeURIComponent(agentId)}/connectors/${encodeURIComponent(bindingId)}`,
+    { method: "DELETE", token },
+  );
+}
+
+export async function createConnectorSubmission(token, body) {
+  return javaFetch("/api/connectors/submissions", { method: "POST", token, body });
+}
+
+export async function listMyConnectorSubmissions(token) {
+  const data = await javaFetch("/api/connectors/submissions/mine", { token });
+  return Array.isArray(data?.items) ? data.items : [];
+}
+
+export async function updateConnectorSubmission(token, submissionId, body) {
+  return javaFetch(`/api/connectors/submissions/${encodeURIComponent(submissionId)}`, {
+    method: "PUT",
+    token,
+    body,
+  });
+}
+
+export async function listConnectorSubmissions(token, status = "pending") {
+  const qs = status ? `?status=${encodeURIComponent(status)}` : "";
+  const data = await javaFetch(`/api/connectors/submissions${qs}`, { token });
+  return {
+    items: Array.isArray(data?.items) ? data.items : [],
+    pendingCount: typeof data?.pendingCount === "number" ? data.pendingCount : 0,
+  };
+}
+
+export async function approveConnectorSubmission(token, submissionId, body = {}) {
+  return javaFetch(`/api/connectors/submissions/${encodeURIComponent(submissionId)}/approve`, {
+    method: "POST",
+    token,
+    body,
+  });
+}
+
+export async function rejectConnectorSubmission(token, submissionId, body) {
+  return javaFetch(`/api/connectors/submissions/${encodeURIComponent(submissionId)}/reject`, {
+    method: "POST",
+    token,
+    body,
   });
 }
 
