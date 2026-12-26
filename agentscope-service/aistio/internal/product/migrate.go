@@ -440,6 +440,9 @@ func migrate(ctx context.Context, db *DB) error {
 	if _, err := db.Pool.Exec(ctx, templatesKBMigrationSQL); err != nil {
 		return fmt.Errorf("migrate templates kb: %w", err)
 	}
+	if _, err := db.Pool.Exec(ctx, dingtalkBriefingMigrationSQL); err != nil {
+		return fmt.Errorf("migrate dingtalk briefing: %w", err)
+	}
 	if err := seedBuiltinConnectorTemplates(ctx, db); err != nil {
 		return fmt.Errorf("seed connector templates: %w", err)
 	}

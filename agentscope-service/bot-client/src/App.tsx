@@ -12,7 +12,10 @@ import {
   collectPendingConfirmationIds,
   collectPendingConfirmations,
 } from "./toolConfirmation";
-import { DingTalkProgressFields, type DingTalkProgressValue, normalizeProgressValue, progressModeLabel } from "./components/DingTalkProgressFields";
+import { ChannelCenterView } from "./ChannelCenterView";
+import { VisualSchedulePicker } from "./VisualSchedulePicker";
+import { buildCronFromVisual, defaultVisualSchedule, describeScheduleHuman, formatBeijingDateTime, type VisualScheduleConfig } from "./scheduleCron";
+import { progressModeLabel } from "./components/DingTalkProgressFields";
 import { ConnectorMarketplaceView } from "./ConnectorMarketplaceView";
 import { BotPlazaPortalView } from "./BotPlazaPortalView";
 import { EnterpriseRolesView } from "./EnterpriseRolesView";
@@ -333,6 +336,10 @@ export default function App() {
           setView({ kind: "desktop-releases" });
           setNavOpen(false);
         }}
+        onChannelCenter={() => {
+          setView({ kind: "channel-center", initialTab: "channels" });
+          setNavOpen(false);
+        }}
         onTemplateCenter={() => {
           setView({ kind: "template-center" });
           setNavOpen(false);
@@ -426,6 +433,13 @@ export default function App() {
               </div>
             </div>
           )
+        ) : null}
+        {view.kind === "channel-center" ? (
+          <ChannelCenterView
+            home={home}
+            initialTab={view.initialTab || "channels"}
+            onBack={() => setView({ kind: "plaza" })}
+          />
         ) : null}
         {view.kind === "template-center" ? (
           <TemplateCenterView
@@ -1562,36 +1576,51 @@ function Detail({
   const [publishNotice, setPublishNotice] = useState("");
   const [schedules, setSchedules] = useState<any[]>([]);
   const [scheduleName, setScheduleName] = useState("例行任务");
-  const [scheduleCron, setScheduleCron] = useState("0 9 * * 1-5");
-  const [scheduleTz, setScheduleTz] = useState("Asia/Shanghai");
+  const [visualSchedule, setVisualSchedule] = useState<VisualScheduleConfig>(() => defaultVisualSchedule());
   const [scheduleRuns, setScheduleRuns] = useState<Record<string, any[]>>({});
   const [expandedRunId, setExpandedRunId] = useState("");
+  const [groupTargets, setGroupTargets] = useState<any[]>([]);
+  const [scheduleTargets, setScheduleTargets] = useState<Record<string, any[]>>({});
+  const [scheduleLogs, setScheduleLogs] = useState<Record<string, any[]>>({});
+  const [editingDeliveryFor, setEditingDeliveryFor] = useState("");
+  const [draftTargetIds, setDraftTargetIds] = useState<string[]>([]);
+  const [expandedLogsFor, setExpandedLogsFor] = useState("");
+  const [deliveryReceipt, setDeliveryReceipt] = useState<Record<string, { ok: boolean; text: string }>>({});
   const [mcpServers, setMcpServers] = useState<any[]>([]);
   const [mcpName, setMcpName] = useState("demo-mcp");
   const [mcpUrl, setMcpUrl] = useState("https://mcp.example.local/sse");
   const [mcpError, setMcpError] = useState("");
   const [channels, setChannels] = useState<any[]>([]);
-  const [channelError, setChannelError] = useState("");
-  const [dingAppKey, setDingAppKey] = useState("");
-  const [dingAppSecret, setDingAppSecret] = useState("");
-  const [dingRobotCode, setDingRobotCode] = useState("");
-  const [dingAllowUnboundDm, setDingAllowUnboundDm] = useState(false);
-  const [dingProgress, setDingProgress] = useState<DingTalkProgressValue>({
-    progressFeedback: "card",
-    showThinkingSummary: true,
-    thinkingSummaryMaxChars: 600,
-    aiCardTemplateId: "",
-    aiCardContentKey: "content",
-  });
-  const [channelEdits, setChannelEdits] = useState<Record<string, { appKey: string; appSecret: string; robotCode: string; useAppKeyAsRobotCode: boolean; allowUnboundDm?: boolean; progress?: DingTalkProgressValue }>>({});
   const [artifactPreview, setArtifactPreview] = useState("");
   const [artifactName, setArtifactName] = useState("");
   const [renaming, setRenaming] = useState(false);
   const [renameValue, setRenameValue] = useState("");
 
+  async function loadScheduleDeliveryMeta(list: any[]) {
+    const targetEntries = await Promise.all(
+      (list || []).map(async (item) => {
+        const [dt, dl] = await Promise.all([
+          api.scheduleDeliveryTargets(item.id).catch(() => ({ items: [] })),
+          api.scheduleDeliveryLogs(item.id).catch(() => ({ items: [] })),
+        ]);
+        return [item.id, dt.items || [], dl.items || []] as const;
+      }),
+    );
+    const nextTargets: Record<string, any[]> = {};
+    const nextLogs: Record<string, any[]> = {};
+    for (const [id, dt, dl] of targetEntries) {
+      nextTargets[id] = dt;
+      nextLogs[id] = dl;
+    }
+    setScheduleTargets(nextTargets);
+    setScheduleLogs(nextLogs);
+  }
+
   async function loadSchedules(agentId?: string) {
     const data = await api.schedules(agentId || (view.kind === "bot" ? view.agentId : ""));
-    setSchedules(data.schedules || data.items || []);
+    const list = data.schedules || data.items || [];
+    setSchedules(list);
+    void loadScheduleDeliveryMeta(list);
   }
 
   async function loadMcp(agentId: string) {
@@ -1600,8 +1629,17 @@ function Detail({
   }
 
   async function loadChannels(agentId: string) {
-    const data = await api.botChannels(agentId);
-    setChannels(data.channels || data.items || []);
+    const [allCh, botCh] = await Promise.all([
+      api.plazaChannels().catch(() => null),
+      api.botChannels(agentId).catch(() => ({ channels: [] })),
+    ]);
+    const list = allCh?.channels || allCh?.items || botCh.channels || botCh.items || [];
+    const related = list.filter((ch: any) => {
+      if (ch.default_agent_id === agentId) return true;
+      const gb = ch.properties?.groupBindings;
+      return gb && typeof gb === "object" && Object.values(gb).includes(agentId);
+    });
+    setChannels(related);
   }
 
   async function loadBotConfig(agentId: string) {
@@ -1609,6 +1647,7 @@ function Detail({
       loadSchedules(agentId),
       loadMcp(agentId).catch(() => setMcpServers([])),
       loadChannels(agentId).catch(() => setChannels([])),
+      api.dingtalkGroupTargets().then((d) => setGroupTargets(d.items || [])).catch(() => setGroupTargets([])),
     ]);
   }
 
@@ -1664,22 +1703,22 @@ function Detail({
       setScheduleError("请先打开一个 Bot。");
       return;
     }
-    const cron = scheduleCron.trim();
-    const timezone = scheduleTz.trim() || "Asia/Shanghai";
+    const cron = buildCronFromVisual(visualSchedule).trim();
+    const timezone = visualSchedule.timezone.trim() || "Asia/Shanghai";
     if (!cron) {
-      setScheduleError("请填写 cron 表达式。");
+      setScheduleError("请配置有效的执行计划。");
       return;
     }
     try {
       await api.previewSchedule(cron, timezone);
     } catch (error: any) {
-      setScheduleError(error?.message || "cron 表达式无效");
+      setScheduleError(error?.message || "执行计划格式无效");
       return;
     }
     try {
       await api.createSchedule({
         name: scheduleName.trim() || `${detail?.name || "Bot"} 例行任务`,
-        description: "Bot 广场自定义定时任务（验收用，建议创建后停用）",
+        description: `定时任务：${describeScheduleHuman(cron, timezone)}`,
         cron_expression: cron,
         timezone,
         agent_id: view.agentId,
@@ -1788,16 +1827,24 @@ function Detail({
             ) : null}
             <div className="block">
               <h3>定时任务</h3>
-              <div className="muted">按当前 Bot 过滤（execution.assigneeRef）。验收请用自定义 cron，创建后保持停用，或手动触发一次查看运行记录。</div>
+              <div className="muted">用可视化时间设置当前 Bot 的定时任务，并可绑定通道中心的钉钉群推送目标自动发简报。</div>
               {(schedules || []).map((item) => {
                 const enabled = item.data?.enabled !== false && item.enabled !== false;
                 const runs = scheduleRuns[item.id] || [];
+                const boundTargets = scheduleTargets[item.id] || [];
+                const dLogs = scheduleLogs[item.id] || [];
+                const latestLog = dLogs[0];
+                const receipt = deliveryReceipt[item.id];
+                const humanPlan = describeScheduleHuman(
+                  item.data?.cron_expression || "",
+                  item.data?.timezone || "Asia/Shanghai",
+                );
                 return (
                   <div key={item.id} className="config-card">
                     <div className="schedule-row">
                       <div>
                         <div>{item.data?.name || item.name}</div>
-                        <div className="muted">{item.data?.cron_expression || "—"} · {item.data?.timezone || "Asia/Shanghai"} · {enabled ? "运行中" : "已停用"}</div>
+                        <div className="muted">{humanPlan} · {enabled ? "运行中" : "已停用"}</div>
                       </div>
                       <div className="row-actions">
                         <button
@@ -1841,6 +1888,158 @@ function Detail({
                         </button>
                       </div>
                     </div>
+                    <div className="sched-delivery-box">
+                      <div className="sched-target-pills">
+                        <span className="cc-hint">推送群目标：</span>
+                        {boundTargets.length === 0 ? (
+                          <span className="cc-badge">未绑定</span>
+                        ) : (
+                          boundTargets.map((bt: any) => (
+                            <span key={bt.targetId} className="cc-badge cc-badge--blue">
+                              {bt.target?.name || bt.targetId}
+                            </span>
+                          ))
+                        )}
+                        {latestLog ? (
+                          <span className={`cc-badge ${latestLog.status === "sent" ? "cc-badge--green" : "cc-badge--red"}`}>
+                            最近推群：{latestLog.status === "sent" ? "已发送" : "失败"}
+                          </span>
+                        ) : null}
+                      </div>
+                      <div className="row-actions">
+                        <button
+                          type="button"
+                          className="soft-btn"
+                          onClick={() => {
+                            if (editingDeliveryFor === item.id) {
+                              setEditingDeliveryFor("");
+                            } else {
+                              setEditingDeliveryFor(item.id);
+                              setDraftTargetIds(boundTargets.map((bt: any) => bt.targetId));
+                            }
+                          }}
+                        >
+                          {editingDeliveryFor === item.id ? "收起推群配置" : "配置推群"}
+                        </button>
+                        <button
+                          type="button"
+                          className="soft-btn"
+                          disabled={boundTargets.length === 0}
+                          onClick={async () => {
+                            try {
+                              const res = await api.deliverScheduleBriefing(item.id, {
+                                taskName: item.data?.name || item.name || "定时任务",
+                                status: "test",
+                                body: "这是一条来自定时任务卡片的一键测试推群简报。",
+                                async: false,
+                              });
+                              const list = res?.deliveries || [];
+                              const okCount = list.filter((x: any) => x.status === "sent").length;
+                              setDeliveryReceipt((prev) => ({
+                                ...prev,
+                                [item.id]: {
+                                  ok: list.length > 0 && okCount === list.length,
+                                  text: `测试推群完成：成功 ${okCount}/${list.length}`,
+                                },
+                              }));
+                              const dl = await api.scheduleDeliveryLogs(item.id).catch(() => ({ items: [] }));
+                              setScheduleLogs((prev) => ({ ...prev, [item.id]: dl.items || [] }));
+                            } catch (err: any) {
+                              setDeliveryReceipt((prev) => ({
+                                ...prev,
+                                [item.id]: { ok: false, text: err?.message || "测试推群失败" },
+                              }));
+                            }
+                          }}
+                        >
+                          测试推群
+                        </button>
+                        <button
+                          type="button"
+                          className="soft-btn"
+                          onClick={async () => {
+                            if (expandedLogsFor === item.id) {
+                              setExpandedLogsFor("");
+                            } else {
+                              setExpandedLogsFor(item.id);
+                              const dl = await api.scheduleDeliveryLogs(item.id).catch(() => ({ items: [] }));
+                              setScheduleLogs((prev) => ({ ...prev, [item.id]: dl.items || [] }));
+                            }
+                          }}
+                        >
+                          投递日志（{dLogs.length}）
+                        </button>
+                      </div>
+                      {receipt ? (
+                        <div className={`cc-banner ${receipt.ok ? "cc-banner--ok" : "cc-banner--err"}`}>
+                          {receipt.text}
+                        </div>
+                      ) : null}
+                      {editingDeliveryFor === item.id ? (
+                        <div className="sched-picker-panel">
+                          {groupTargets.length === 0 ? (
+                            <div className="cc-hint">通道中心暂无可用钉钉群推送目标。</div>
+                          ) : (
+                            groupTargets.map((gt) => (
+                              <label key={gt.id} className="cc-check-label">
+                                <input
+                                  type="checkbox"
+                                  checked={draftTargetIds.includes(gt.id)}
+                                  onChange={(e) =>
+                                    setDraftTargetIds((curr) =>
+                                      e.target.checked
+                                        ? [...curr, gt.id]
+                                        : curr.filter((x) => x !== gt.id),
+                                    )
+                                  }
+                                />
+                                <span>{gt.name}</span>
+                                <span className="cc-badge">{gt.targetType === "webhook" ? "Webhook" : "应用机器人"}</span>
+                              </label>
+                            ))
+                          )}
+                          <div className="row-actions">
+                            <button
+                              type="button"
+                              className="cc-btn-primary"
+                              onClick={async () => {
+                                const saved = await api.putScheduleDeliveryTargets(item.id, draftTargetIds);
+                                setScheduleTargets((prev) => ({ ...prev, [item.id]: saved.items || [] }));
+                                setEditingDeliveryFor("");
+                              }}
+                            >
+                              保存推群目标
+                            </button>
+                            <button
+                              type="button"
+                              className="soft-btn"
+                              onClick={() => onOpen({ kind: "channel-center", initialTab: "targets" })}
+                            >
+                              前往通道中心管理目标
+                            </button>
+                          </div>
+                        </div>
+                      ) : null}
+                      {expandedLogsFor === item.id ? (
+                        <div className="sched-log-list">
+                          {dLogs.length === 0 ? (
+                            <div className="cc-hint">暂无投递日志。</div>
+                          ) : (
+                            dLogs.slice(0, 6).map((log: any) => (
+                              <div key={log.id} className="sched-log-row">
+                                <div className="sched-log-top">
+                                  <span className={`cc-badge ${log.status === "sent" ? "cc-badge--green" : "cc-badge--red"}`}>
+                                    {log.status === "sent" ? "已发送" : "失败"} · HTTP {log.httpStatus || "—"}
+                                  </span>
+                                  <span className="cc-hint">{log.targetName || log.targetId} · {formatBeijingDateTime(log.createdAt)}</span>
+                                </div>
+                                {log.errorMessage ? <div className="error">{log.errorMessage}</div> : null}
+                              </div>
+                            ))
+                          )}
+                        </div>
+                      ) : null}
+                    </div>
                     {runs.length ? (
                       <div className="run-list">
                         {runs.map((run: any) => (
@@ -1863,9 +2062,8 @@ function Detail({
               })}
               {view.kind === "bot" ? (
                 <div className="config-form">
-                  <input className="field" value={scheduleName} onChange={(e) => setScheduleName(e.target.value)} placeholder="任务名称" />
-                  <input className="field" value={scheduleCron} onChange={(e) => setScheduleCron(e.target.value)} placeholder="cron，例如 0 9 * * 1-5" />
-                  <input className="field" value={scheduleTz} onChange={(e) => setScheduleTz(e.target.value)} placeholder="时区 Asia/Shanghai" />
+                  <input className="field" value={scheduleName} onChange={(e) => setScheduleName(e.target.value)} placeholder="任务名称（如：每日研发早报）" />
+                  <VisualSchedulePicker value={visualSchedule} onChange={setVisualSchedule} />
                   <button className="soft-btn" onClick={addSchedule}>新建定时任务（默认停用）</button>
                 </div>
               ) : (
@@ -1894,234 +2092,49 @@ function Detail({
               )}
             </div>
             <div className="block">
-              <h3>即时通讯（钉钉）</h3>
-              <div className="muted">保存到新建的停用钉钉渠道，并绑定当前 Bot。App Secret 不会回显明文。</div>
-              {(channels || []).map((channel: any) => {
-                const edit = channelEdits[channel.channel_id] || { appKey: "", appSecret: "", robotCode: "", useAppKeyAsRobotCode: false };
-                const editAllowUnboundDm = edit.allowUnboundDm ?? Boolean(channel.properties?.allowUnboundDm);
-                const editProgress = edit.progress ?? normalizeProgressValue(channel.properties);
-                const secretMask = channel.properties?.appSecret ? "********" : "未保存";
-                return (
-                <div key={channel.channel_id} className="config-card">
-                  <div className="schedule-row">
-                    <div>
-                      <div>{channel.channel_id}</div>
-                      <div className="muted">{channel.type} · {channel.disabled !== false ? "已停用" : "启用"} · {channel.started ? "已启动" : "未启动"} · {channel.properties?.allowUnboundDm ? "全员免绑定" : "需绑定账号"} · 默认 Agent {channel.default_agent_id || "—"}</div>
-                      <div className="muted">App Secret {secretMask} · 进度反馈：{progressModeLabel(channel.properties?.progressFeedback)}</div>
-                    </div>
-                    <div className="row-actions">
-                      <button
-                        className="soft-btn"
-                        onClick={async () => {
-                          if (view.kind !== "bot") return;
-                          setChannelError("");
-                          try {
-                            await api.patchBotChannel(view.agentId, channel.channel_id, { default_agent_id: null });
-                            await loadChannels(view.agentId);
-                          } catch (error: any) {
-                            setChannelError(error?.message || "解绑失败");
-                          }
-                        }}
-                      >
-                        解绑
-                      </button>
-                      <button
-                        className="soft-btn danger"
-                        onClick={async () => {
-                          if (view.kind !== "bot") return;
-                          setChannelError("");
-                          try {
-                            await api.deleteBotChannel(view.agentId, channel.channel_id);
-                            await loadChannels(view.agentId);
-                          } catch (error: any) {
-                            setChannelError(error?.message || "删除失败");
-                          }
-                        }}
-                      >
-                        删除
-                      </button>
-                    </div>
+              <h3>外部通道与群路由</h3>
+              <div className="muted">企业钉钉机器人凭据、群聊 @Bot 开关与按群路由已收口至平台级「通道中心」统一维护。</div>
+              <div className="bot-ch-readonly">
+                {(channels || []).length === 0 ? (
+                  <div className="bot-ch-item">
+                    <div className="cc-hint">当前 Bot 尚未关联外部钉钉通道或专项群路由。</div>
                   </div>
-                  <div className="cred-bar">
-                    <input
-                      aria-label="更新 App Key"
-                      placeholder="App Key，留空则不改"
-                      value={edit.appKey}
-                      onChange={(event) => setChannelEdits((prev) => ({ ...prev, [channel.channel_id]: { ...edit, appKey: event.target.value } }))}
-                    />
-                    <input
-                      aria-label="更新 App Secret"
-                      type="password"
-                      placeholder="App Secret，留空则不改"
-                      value={edit.appSecret}
-                      autoComplete="new-password"
-                      onChange={(event) => setChannelEdits((prev) => ({ ...prev, [channel.channel_id]: { ...edit, appSecret: event.target.value } }))}
-                    />
-                    <input
-                      aria-label="更新 Robot Code"
-                      placeholder={edit.useAppKeyAsRobotCode ? "将恢复为 App Key" : "Robot Code，留空则不改"}
-                      disabled={edit.useAppKeyAsRobotCode}
-                      value={edit.useAppKeyAsRobotCode ? "" : edit.robotCode}
-                      onChange={(event) => setChannelEdits((prev) => ({ ...prev, [channel.channel_id]: { ...edit, robotCode: event.target.value } }))}
-                    />
-                    <label className="muted" style={{ display: "inline-flex", alignItems: "center", gap: 4, fontSize: 12 }}>
-                      <input
-                        type="checkbox"
-                        aria-label="使用 App Key 作为 Robot Code"
-                        checked={edit.useAppKeyAsRobotCode}
-                        onChange={(event) =>
-                          setChannelEdits((prev) => ({
-                            ...prev,
-                            [channel.channel_id]: {
-                              ...edit,
-                              useAppKeyAsRobotCode: event.target.checked,
-                              robotCode: event.target.checked ? "" : edit.robotCode,
-                            },
-                          }))
-                        }
-                      />
-                      使用 App Key 作为 Robot Code
-                    </label>
-                    <label className="muted" style={{ display: "inline-flex", alignItems: "center", gap: 4, fontSize: 12 }}>
-                      <input
-                        type="checkbox"
-                        aria-label="更新全员免绑定（免 /bind 直接私聊）"
-                        checked={editAllowUnboundDm}
-                        onChange={(event) =>
-                          setChannelEdits((prev) => ({
-                            ...prev,
-                            [channel.channel_id]: {
-                              ...edit,
-                              allowUnboundDm: event.target.checked,
-                            },
-                          }))
-                        }
-                      />
-                      全员免绑定（免 /bind 直接私聊）
-                    </label>
-                    <DingTalkProgressFields
-                      idPrefix={"edit-" + channel.channel_id}
-                      value={editProgress}
-                      onChange={(next) =>
-                        setChannelEdits((prev) => ({
-                          ...prev,
-                          [channel.channel_id]: { ...edit, progress: next },
-                        }))
-                      }
-                    />
-                    <button
-                      className="soft-btn"
-                      onClick={async () => {
-                        if (view.kind !== "bot") return;
-                        setChannelError("");
-                        try {
-                          const properties: Record<string, string | boolean | number> = {
-                            allowUnboundDm: editAllowUnboundDm,
-                            progressFeedback: editProgress.progressFeedback,
-                            showThinkingSummary: editProgress.showThinkingSummary,
-                            thinkingSummaryMaxChars: Math.max(100, Math.min(2000, Math.round(editProgress.thinkingSummaryMaxChars || 600))),
-                            aiCardTemplateId: editProgress.aiCardTemplateId.trim(),
-                            aiCardContentKey: editProgress.aiCardContentKey.trim() || "content",
-                          };
-                          if (edit.appKey.trim()) properties.appKey = edit.appKey.trim();
-                          if (edit.appSecret && edit.appSecret !== "********") properties.appSecret = edit.appSecret;
-                          if (!edit.useAppKeyAsRobotCode && edit.robotCode.trim()) properties.robotCode = edit.robotCode.trim();
-                          await api.patchBotChannel(view.agentId, channel.channel_id, {
-                            properties,
-                            robot_code_same_as_app_key: edit.useAppKeyAsRobotCode || undefined,
-                            disabled: true,
-                          });
-                          setChannelEdits((prev) => ({
-                            ...prev,
-                            [channel.channel_id]: { appKey: "", appSecret: "", robotCode: "", useAppKeyAsRobotCode: false, allowUnboundDm: undefined, progress: undefined },
-                          }));
-                          await loadChannels(view.agentId);
-                        } catch (error: any) {
-                          setChannelError(error?.message || "更新钉钉凭据失败");
-                        }
-                      }}
-                    >
-                      保存凭据（保持停用）
-                    </button>
-                  </div>
-                </div>
-                );
-              })}
-              {view.kind === "bot" ? (
-                <div className="cred-bar">
-                  <input
-                    aria-label="App Key"
-                    placeholder="App Key"
-                    value={dingAppKey}
-                    onChange={(event) => setDingAppKey(event.target.value)}
-                  />
-                  <input
-                    aria-label="App Secret"
-                    type="password"
-                    placeholder="App Secret"
-                    value={dingAppSecret}
-                    autoComplete="new-password"
-                    onChange={(event) => setDingAppSecret(event.target.value)}
-                  />
-                  <input
-                    aria-label="Robot Code"
-                    placeholder="Robot Code（留空默认使用 App Key）"
-                    value={dingRobotCode}
-                    onChange={(event) => setDingRobotCode(event.target.value)}
-                  />
-                  <label className="muted" style={{ display: "inline-flex", alignItems: "center", gap: 4, fontSize: 12 }}>
-                    <input
-                      type="checkbox"
-                      aria-label="全员免绑定（免 /bind 直接私聊）"
-                      checked={dingAllowUnboundDm}
-                      onChange={(event) => setDingAllowUnboundDm(event.target.checked)}
-                    />
-                    全员免绑定（免 /bind 直接私聊）
-                  </label>
-                  <DingTalkProgressFields
-                    idPrefix="create-ding"
-                    value={dingProgress}
-                    onChange={setDingProgress}
-                  />
-                  <button
-                    className="soft-btn"
-                    onClick={async () => {
-                      setChannelError("");
-                      if (!dingAppKey.trim() || !dingAppSecret) {
-                        setChannelError("请填写 App Key 和 App Secret");
-                        return;
-                      }
-                      try {
-                        const properties: Record<string, string | boolean | number> = {
-                          appKey: dingAppKey.trim(),
-                          appSecret: dingAppSecret,
-                          allowUnboundDm: dingAllowUnboundDm,
-                          progressFeedback: dingProgress.progressFeedback,
-                          showThinkingSummary: dingProgress.showThinkingSummary,
-                          thinkingSummaryMaxChars: Math.max(100, Math.min(2000, Math.round(dingProgress.thinkingSummaryMaxChars || 600))),
-                          aiCardTemplateId: dingProgress.aiCardTemplateId.trim(),
-                          aiCardContentKey: dingProgress.aiCardContentKey.trim() || "content",
-                        };
-                        if (dingRobotCode.trim()) properties.robotCode = dingRobotCode.trim();
-                        await api.createBotChannel(view.agentId, {
-                          disabled: true,
-                          properties,
-                        });
-                        setDingAppKey("");
-                        setDingAppSecret("");
-                        setDingRobotCode("");
-                        setDingAllowUnboundDm(false);
-                        await loadChannels(view.agentId);
-                      } catch (error: any) {
-                        setChannelError(error?.message || "创建钉钉渠道失败");
-                      }
-                    }}
-                  >
-                    保存钉钉渠道（停用）
-                  </button>
-                </div>
-              ) : null}
-              {channelError ? <div className="error">{channelError}</div> : null}
+                ) : (
+                  (channels || []).map((ch: any) => {
+                    const props = ch.properties || {};
+                    const isDefault = view.kind === "bot" && ch.default_agent_id === view.agentId;
+                    const mappedGroups = Object.entries(props.groupBindings || {})
+                      .filter(([, aid]) => view.kind === "bot" && aid === view.agentId)
+                      .map(([cid]) => cid);
+                    return (
+                      <div key={ch.channel_id} className="bot-ch-item">
+                        <div className="bot-ch-item-head">
+                          <span>{ch.channel_id}</span>
+                          <span className={`cc-badge ${ch.disabled !== false ? "cc-badge--amber" : "cc-badge--green"}`}>
+                            {ch.disabled !== false ? "已停用" : "运行中"}
+                          </span>
+                        </div>
+                        <div className="sched-target-pills">
+                          {isDefault ? <span className="cc-badge cc-badge--blue">默认接待 Bot</span> : null}
+                          {props.allowGroupChat ? <span className="cc-badge cc-badge--green">群聊 @Bot</span> : null}
+                          {props.allowUnboundGroup ? <span className="cc-badge cc-badge--blue">免绑定群聊</span> : null}
+                          <span className="cc-badge">进度：{progressModeLabel(props.progressFeedback)}</span>
+                        </div>
+                        {mappedGroups.length > 0 ? (
+                          <div className="cc-hint">专项路由群：{mappedGroups.join("、")}</div>
+                        ) : null}
+                      </div>
+                    );
+                  })
+                )}
+                <button
+                  type="button"
+                  className="soft-btn"
+                  onClick={() => onOpen({ kind: "channel-center", initialTab: "channels" })}
+                >
+                  前往通道中心管理
+                </button>
+              </div>
             </div>
             <div className="block">
               <h3>建议</h3>

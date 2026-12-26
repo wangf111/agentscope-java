@@ -292,6 +292,82 @@ func boolProp(m map[string]any, keys ...string) bool {
 	return false
 }
 
+func normalizeAllowedGroupIDs(raw any) []string {
+	out := []string{}
+	seen := map[string]bool{}
+	add := func(s string) {
+		trimmed := strings.TrimSpace(s)
+		if trimmed == "" || seen[trimmed] {
+			return
+		}
+		seen[trimmed] = true
+		out = append(out, trimmed)
+	}
+	switch v := raw.(type) {
+	case []string:
+		for _, item := range v {
+			for _, part := range strings.Split(item, ",") {
+				add(part)
+			}
+		}
+	case []any:
+		for _, item := range v {
+			if s, ok := item.(string); ok {
+				for _, part := range strings.Split(s, ",") {
+					add(part)
+				}
+			}
+		}
+	case string:
+		for _, part := range strings.Split(v, ",") {
+			add(part)
+		}
+	}
+	return out
+}
+
+func stringSliceProp(props map[string]any, keys ...string) []string {
+	for _, k := range keys {
+		if raw, ok := props[k]; ok && raw != nil {
+			return normalizeAllowedGroupIDs(raw)
+		}
+	}
+	return nil
+}
+
+func normalizeGroupBindings(raw any) map[string]string {
+	out := map[string]string{}
+	switch v := raw.(type) {
+	case map[string]string:
+		for k, val := range v {
+			tk := strings.TrimSpace(k)
+			tv := strings.TrimSpace(val)
+			if tk != "" && tv != "" {
+				out[tk] = tv
+			}
+		}
+	case map[string]any:
+		for k, val := range v {
+			tk := strings.TrimSpace(k)
+			tv, _ := val.(string)
+			tv = strings.TrimSpace(tv)
+			if tk != "" && tv != "" {
+				out[tk] = tv
+			}
+		}
+	}
+	return out
+}
+
+func groupBindingsProp(props map[string]any) map[string]string {
+	for _, k := range []string{"groupBindings", "group_bindings"} {
+		if raw, ok := props[k]; ok && raw != nil {
+			return normalizeGroupBindings(raw)
+		}
+	}
+	return map[string]string{}
+}
+
 func normalizeAllowUnboundDmInput(props map[string]any) map[string]any {
 	out := map[string]any{}
 	for k, v := range props {
@@ -305,6 +381,38 @@ func normalizeAllowUnboundDmInput(props map[string]any) map[string]any {
 		b, _ := raw.(bool)
 		out["allowUnboundDm"] = b
 		delete(out, "allow_unbound_dm")
+	}
+	if raw, ok := out["allowGroupChat"]; ok {
+		b, _ := raw.(bool)
+		out["allowGroupChat"] = b
+		delete(out, "allow_group_chat")
+	} else if raw, ok := out["allow_group_chat"]; ok {
+		b, _ := raw.(bool)
+		out["allowGroupChat"] = b
+		delete(out, "allow_group_chat")
+	}
+	if raw, ok := out["allowUnboundGroup"]; ok {
+		b, _ := raw.(bool)
+		out["allowUnboundGroup"] = b
+		delete(out, "allow_unbound_group")
+	} else if raw, ok := out["allow_unbound_group"]; ok {
+		b, _ := raw.(bool)
+		out["allowUnboundGroup"] = b
+		delete(out, "allow_unbound_group")
+	}
+	if raw, ok := out["allowedGroupIds"]; ok {
+		out["allowedGroupIds"] = normalizeAllowedGroupIDs(raw)
+		delete(out, "allowed_group_ids")
+	} else if raw, ok := out["allowed_group_ids"]; ok {
+		out["allowedGroupIds"] = normalizeAllowedGroupIDs(raw)
+		delete(out, "allowed_group_ids")
+	}
+	if raw, ok := out["groupBindings"]; ok {
+		out["groupBindings"] = normalizeGroupBindings(raw)
+		delete(out, "group_bindings")
+	} else if raw, ok := out["group_bindings"]; ok {
+		out["groupBindings"] = normalizeGroupBindings(raw)
+		delete(out, "group_bindings")
 	}
 	return out
 }
@@ -322,6 +430,28 @@ func normalizeDingTalkProperties(typ string, props map[string]any) map[string]an
 		out["allowUnboundDm"] = b
 	} else {
 		out["allowUnboundDm"] = false
+	}
+	if raw, ok := out["allowGroupChat"]; ok {
+		b, _ := raw.(bool)
+		out["allowGroupChat"] = b
+	} else {
+		out["allowGroupChat"] = false
+	}
+	if raw, ok := out["allowUnboundGroup"]; ok {
+		b, _ := raw.(bool)
+		out["allowUnboundGroup"] = b
+	} else {
+		out["allowUnboundGroup"] = false
+	}
+	if raw, ok := out["allowedGroupIds"]; ok {
+		out["allowedGroupIds"] = normalizeAllowedGroupIDs(raw)
+	} else {
+		out["allowedGroupIds"] = []string{}
+	}
+	if raw, ok := out["groupBindings"]; ok {
+		out["groupBindings"] = normalizeGroupBindings(raw)
+	} else {
+		out["groupBindings"] = map[string]string{}
 	}
 	sameAsAppKey := boolProp(out, "robotCodeSameAsAppKey", "robot_code_same_as_app_key")
 	delete(out, "robotCodeSameAsAppKey")
@@ -451,10 +581,15 @@ func (s *Server) isPublicNamespaceOwner(ctx context.Context, owner string) bool 
 }
 
 func (s *Server) validateUnboundChannelPolicy(ctx context.Context, owner string, props map[string]any, defaultAgentID *string) (int, string) {
-	if !boolProp(props, "allowUnboundDm", "allow_unbound_dm") {
+	allowUnboundDm := boolProp(props, "allowUnboundDm", "allow_unbound_dm")
+	allowUnboundGroup := boolProp(props, "allowUnboundGroup", "allow_unbound_group")
+	if !allowUnboundDm && !allowUnboundGroup {
 		return 0, ""
 	}
 	if !s.isPublicNamespaceOwner(ctx, owner) {
+		if allowUnboundGroup {
+			return http.StatusForbidden, "allowUnboundGroup is only allowed for public/shared namespace channels"
+		}
 		return http.StatusForbidden, "allowUnboundDm is only allowed for public/shared namespace channels"
 	}
 	if defaultAgentID != nil && strings.TrimSpace(*defaultAgentID) != "" {
@@ -464,9 +599,25 @@ func (s *Server) validateUnboundChannelPolicy(ctx context.Context, owner string,
 			var existsElsewhere bool
 			_ = s.db.Pool.QueryRow(ctx, "SELECT EXISTS(SELECT 1 FROM agents WHERE agent_id=$1 AND archived_at IS NULL)", agentID).Scan(&existsElsewhere)
 			if existsElsewhere {
+				if allowUnboundGroup {
+					return http.StatusForbidden, "allowUnboundGroup channel can only bind agents in the same public namespace"
+				}
 				return http.StatusForbidden, "allowUnboundDm channel can only bind agents in the same public namespace"
 			}
 			return http.StatusNotFound, "agent not found"
+		}
+	}
+	if allowUnboundGroup {
+		for _, mappedAgentID := range groupBindingsProp(props) {
+			a, err := s.loadAgent(ctx, owner, mappedAgentID)
+			if err != nil || a.OwnerID != owner || !strings.HasPrefix(a.OwnerID, "namespace:") {
+				var existsElsewhere bool
+				_ = s.db.Pool.QueryRow(ctx, "SELECT EXISTS(SELECT 1 FROM agents WHERE agent_id=$1 AND archived_at IS NULL)", mappedAgentID).Scan(&existsElsewhere)
+				if existsElsewhere {
+					return http.StatusForbidden, "allowUnboundGroup groupBindings can only bind agents in the same public namespace"
+				}
+				return http.StatusNotFound, "agent not found"
+			}
 		}
 	}
 	return 0, ""

@@ -71,6 +71,7 @@ import {
   buildCronAutomationBody,
   buildDingtalkCreateProperties,
   buildDingtalkUpdateProperties,
+  forcedDisabled,
   channelsForAgent,
   filterSchedulesByAgent,
   mapAutomationRun,
@@ -119,6 +120,7 @@ import { handleTokenUsageRoute } from "./token-usage-routes.mjs";
 import { handleModelConfigRoute } from "./model-config-routes.mjs";
 import { checkQuotaBeforeChat, handleQuotaAuditRoute } from "./quota-audit-routes.mjs";
 import { createTemplatesKbControlClient, handleTemplatesKbRoute } from "./templates-kb-routes.mjs";
+import { createDingtalkBriefingControlClient, handleDingtalkBriefingRoute, handlePlazaChannelCreate } from "./dingtalk-briefing-routes.mjs";
 import { injectSharedKnowledgeContextForTurn } from "./shared-kb-store.mjs";
 import { createDesktopReleaseManager } from "./desktop-releases.mjs";
 import { captureExplicitTurnMemories, handleBotMemoryRoute, injectMemoryContextForTurn } from "./bot-memory-routes.mjs";
@@ -129,6 +131,7 @@ import { handleBotCommMcpRequest } from "./bot-comm-mcp.mjs";
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(__dirname, "..");
 const templatesKbControl = createTemplatesKbControlClient();
+const dingtalkBriefingControl = createDingtalkBriefingControlClient();
 const DATA_DIR = process.env.BOT_DATA_DIR || path.join(ROOT, "data");
 const desktopReleases = createDesktopReleaseManager({ dataDir: DATA_DIR });
 const PORT = Number(process.env.BOT_ADAPTER_PORT || 52775);
@@ -1000,6 +1003,75 @@ async function handle(req, res) {
     return;
   }
   if (await handleQuotaAuditRoute({ req, res, url, pathname, method, user, plazaDb, json, fail, readJson })) {
+    return;
+  }
+  if (pathname === "/bot-plaza/channels" && method === "GET") {
+    const raw = await listChannels(user.token);
+    const items = await Promise.all(
+      (raw || []).map(async (ch) => {
+        const cid = ch.channelId || ch.channel_id;
+        let detail = ch;
+        try {
+          if (cid && !ch.properties) detail = await getChannel(user.token, cid);
+        } catch {
+          detail = ch;
+        }
+        return redactSecretsDeep({
+          channel_id: detail.channelId || detail.channel_id || cid,
+          type: detail.type || "dingtalk",
+          default_agent_id: detail.defaultAgentId ?? detail.default_agent_id ?? "",
+          disabled: detail.disabled !== false,
+          started: Boolean(detail.started),
+          last_error: detail.lastError || detail.last_error || "",
+          dm_scope: detail.dmScope || detail.dm_scope || "PER_PEER",
+          properties: detail.properties || {},
+        });
+      }),
+    );
+    json(res, 200, { channels: items, items });
+    return;
+  }
+  if (pathname === "/bot-plaza/channels" && method === "POST") {
+    await handlePlazaChannelCreate({ req, res, user, readJson, json, createChannel });
+    return;
+  }
+  const plazaChMatch = pathname.match(/^\/bot-plaza\/channels\/([^/]+)$/);
+  if (plazaChMatch) {
+    const channelId = decodeURIComponent(plazaChMatch[1]);
+    if (method === "PATCH" || method === "PUT") {
+      requireEnterpriseRole(user, "bot_admin", "admin");
+      const body = await readJson(req);
+      const current = await getChannel(user.token, channelId).catch(() => ({}));
+      const nextProps = buildDingtalkUpdateProperties(body, current?.properties || {});
+      const payload = {
+        ...(body.default_agent_id !== undefined ? { defaultAgentId: body.default_agent_id } : {}),
+        ...(body.defaultAgentId !== undefined ? { defaultAgentId: body.defaultAgentId } : {}),
+        ...(typeof body.disabled === "boolean" ? { disabled: body.disabled } : {}),
+        ...(nextProps ? { properties: nextProps } : {}),
+      };
+      const updated = await updateChannel(user.token, channelId, payload);
+      json(res, 200, redactSecretsDeep({ channel: updated, ...updated }));
+      return;
+    }
+    if (method === "DELETE") {
+      requireEnterpriseRole(user, "bot_admin", "admin");
+      await deleteChannel(user.token, channelId);
+      json(res, 200, { ok: true, deleted: true });
+      return;
+    }
+  }
+  if (await handleDingtalkBriefingRoute({
+    req,
+    res,
+    url,
+    pathname,
+    method,
+    user,
+    controlClient: dingtalkBriefingControl,
+    json,
+    fail,
+    readJson,
+  })) {
     return;
   }
   if (await handleTemplatesKbRoute({

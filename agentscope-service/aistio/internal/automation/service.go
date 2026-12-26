@@ -29,8 +29,9 @@ import (
 type ValidationError struct{ error }
 
 type Service struct {
-	Store store.Store
-	Now   func() time.Time
+	Store         store.Store
+	Now           func() time.Time
+	OnRunFinished func(ctx context.Context, run *controlmodel.AutomationRun)
 }
 
 func (s *Service) now() time.Time {
