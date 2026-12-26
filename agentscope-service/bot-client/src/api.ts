@@ -449,4 +449,14 @@ export const api = {
       method: "POST",
       body: JSON.stringify({ target_version, reason }),
     }),
+  tokenUsageSummary: (params: { range?: string; from?: string; to?: string; filterUserId?: string; filterAgentId?: string } = {}) => {
+    const qs = new URLSearchParams();
+    if (params.range) qs.set("range", params.range);
+    if (params.from) qs.set("from", params.from);
+    if (params.to) qs.set("to", params.to);
+    if (params.filterUserId) qs.set("filterUserId", params.filterUserId);
+    if (params.filterAgentId) qs.set("filterAgentId", params.filterAgentId);
+    const suffix = qs.toString() ? `?${qs.toString()}` : "";
+    return request<any>(`/bot-plaza/usage/summary${suffix}`);
+  },
 };
