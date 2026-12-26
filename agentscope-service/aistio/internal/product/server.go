@@ -87,7 +87,8 @@ type Server struct {
 	cfg                     Config
 	db                      *DB
 	vaultKey                []byte
-	teamContextLookup       TeamContextLookup
+	teamContextLookup        TeamContextLookup
+	runtimePoolStatsProvider RuntimePoolStatsProvider
 	executionContextLookup  ManagedExecutionContextLookup
 	managedRuntimeValidator ManagedRuntimeFenceValidator
 	teamMemberActivityHook  TeamMemberActivityHook

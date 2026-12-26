@@ -5,6 +5,7 @@ import { useEffect, useRef, useState, type FormEvent } from "react";
 import { api, clearToken, getToken, setToken } from "./api";
 import bgiSsoLogo from "./assets/bgi-sso-logo.png";
 import { claimSsoTicket, sharedSsoBoot } from "./ssoBoot";
+import { startSerialPolling } from "./polling";
 import { ForkMcpAppHost, toolBlocks } from "./ForkMcpAppHost";
 import { groupFaces } from "./groupAvatar";
 import { GroupAvatar, Sidebar, type View } from "./Sidebar";
@@ -140,8 +141,7 @@ export default function App() {
 
   useEffect(() => {
     if (!user) return;
-    const timer = setInterval(() => refresh().catch(() => undefined), 5000);
-    return () => clearInterval(timer);
+    return startSerialPolling(() => refresh().catch(() => undefined), 5000);
   }, [user]);
 
   if (!ready) return <div className="login-wrap">加载中…</div>;
@@ -571,8 +571,7 @@ function BotChat({
     setBusy(false);
     api.readInbox("bot", agentId).catch(() => undefined);
     load(true).catch((err) => onError(String(err)));
-    const timer = setInterval(() => load(false).catch(() => undefined), 4000);
-    return () => clearInterval(timer);
+    return startSerialPolling(() => load(false).catch(() => undefined), 4000);
   }, [agentId]);
 
   useEffect(() => {
@@ -833,8 +832,7 @@ function GroupChat({ groupId, home }: { groupId: string; home: any }) {
   useEffect(() => {
     api.readInbox("group", groupId).catch(() => undefined);
     load().catch((err) => setError(String(err)));
-    const timer = setInterval(() => load().catch(() => undefined), 3000);
-    return () => clearInterval(timer);
+    return startSerialPolling(() => load().catch(() => undefined), 3000);
   }, [groupId]);
 
   return (
@@ -938,14 +936,13 @@ function ThreadView({ threadId, home }: { threadId: string; home: any }) {
         return next;
       }).catch(() => undefined);
     load();
-    const timer = setInterval(() => {
-      load().then((next) => {
-        if ((next?.messages || []).length >= 2) clearInterval(timer);
-      });
+    const stopPolling = startSerialPolling(async () => {
+      const next = await load();
+      if ((next?.messages || []).length >= 2) return false;
     }, 2000);
     return () => {
       stopped = true;
-      clearInterval(timer);
+      stopPolling();
     };
   }, [threadId]);
   return (
@@ -1067,12 +1064,12 @@ function Detail({
 
   useEffect(() => {
     if (view.kind !== "bot") return;
-    const timer = setInterval(() => {
-      api.bot(view.agentId).then((data) => {
+    return startSerialPolling(
+      () => api.bot(view.agentId).then((data) => {
         setDetail(data);
-      }).catch(() => undefined);
-    }, 2500);
-    return () => clearInterval(timer);
+      }).catch(() => undefined),
+      2500,
+    );
   }, [view]);
 
   const title = view.kind === "bot" ? detail?.name : view.kind === "group" ? group?.group?.name : "Bot 广场";
