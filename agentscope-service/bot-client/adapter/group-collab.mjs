@@ -436,3 +436,30 @@ export function isTrivialAck(text) {
 export function groupBotPartitionKey(groupId, botId) {
   return `group:${groupId}:bot:${botId}`;
 }
+
+
+export function executorResultMissing(item) {
+  if (!item) return true;
+  const status = String(item.status || "");
+  const content = String(item.content || "").trim();
+  if (status !== "done") return true;
+  if (!content) return true;
+  if (content === "executor_reply_timeout" || content === "executor_result_missing" || content === "executor_session_failed") return true;
+  return false;
+}
+
+/** If an executor failed or its result is missing, the conclusion must not claim it is ready to send. */
+export function markConclusionIncomplete(text, missingNames) {
+  const names = (missingNames || []).filter(Boolean);
+  if (!names.length) return String(text || "");
+  let out = String(text || "");
+  out = out.replaceAll("可直接发给老板", "尚不能直接发给老板");
+  out = out.replaceAll("可直接发老板", "尚不能直接发老板");
+  out = out.replaceAll("可直接使用", "尚不能直接使用");
+  const note = "执行结果缺失：" + names.join("、") + "。本结论不能视为可直接使用或可直接发老板。";
+  if (!out.includes("执行结果缺失")) {
+    if (out.includes("【未完成】")) out = out.replace("【未完成】", "【未完成】\n" + note);
+    else out += "\n\n【未完成】\n" + note;
+  }
+  return out;
+}

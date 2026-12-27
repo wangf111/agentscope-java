@@ -497,15 +497,38 @@ async function withPreference(user, agentId, text) {
 
 async function waitForReply(token, sessionId, afterSeq, timeoutMs = 300000) {
   const started = Date.now();
-  while (Date.now() - started < timeoutMs) {
-    const events = await listEvents(token, sessionId);
+  // timeoutMs === 0: wait until this turn is idle or explicitly failed. A fixed deadline is not a result.
+  const unlimited = timeoutMs === 0;
+  while (unlimited || Date.now() - started < timeoutMs) {
+    let events;
+    try {
+      events = await listEvents(token, sessionId);
+    } catch {
+      await new Promise((resolve) => setTimeout(resolve, 800));
+      continue;
+    }
     const fresh = events.filter((item) => Number(item.seq || 0) > afterSeq);
-    if (fresh.some((item) => item.eventType === "session.status_idle" || item.eventType === "session.status_error")) {
-      return lastAssistantText(fresh) || lastAssistantText(events);
+    const errored = fresh.some((item) => item.eventType === "session.status_error");
+    const idle = fresh.some((item) => item.eventType === "session.status_idle");
+    if (errored || idle) {
+      const text = lastAssistantText(fresh) || "";
+      if (errored && !String(text).trim()) return "（执行失败）";
+      return text;
     }
     await new Promise((resolve) => setTimeout(resolve, 800));
   }
   return lastAssistantText(await listEvents(token, sessionId)) || "（回复超时）";
+}
+
+async function waitScopedTurn(user, agentId, scope) {
+  const session = store.getSession(user.id, agentId, scope);
+  if (!session?.sessionId) return null;
+  const events = await listEvents(user.token, session.sessionId);
+  let afterSeq = 0;
+  for (const item of events) {
+    if (item.eventType === "user.message") afterSeq = Number(item.seq || 0);
+  }
+  return waitForReply(user.token, session.sessionId, afterSeq, 0);
 }
 
 async function runBotTurn(user, agentId, text, scope = "", timeoutMs = 300000) {
@@ -537,6 +560,7 @@ const orchestrator = plazaDb
       worker: dispatchWorker,
       listVisibleAgents: (u) => visibleAgents(u),
       runBotTurnScoped: (u, botId, prompt, scope, timeoutMs) => runBotTurn(u, botId, prompt, scope, timeoutMs),
+      waitScopedTurn: (u, botId, scope) => waitScopedTurn(u, botId, scope),
       abortScopedChat: (u, botId, scope) => abortScopedChat(u, botId, scope),
       resolveUserForQueue: async (uid) => usersById.get(uid) || null,
     })

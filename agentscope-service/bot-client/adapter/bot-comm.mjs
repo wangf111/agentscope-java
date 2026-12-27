@@ -14,6 +14,8 @@ import {
   CONCLUSION_KIND,
   CLARIFY_KIND,
   groupBotPartitionKey,
+  executorResultMissing,
+  markConclusionIncomplete,
 } from "./group-collab.mjs";
 
 export { parseBotMentions } from "./group-collab.mjs";
@@ -129,6 +131,7 @@ export class BotCommOrchestrator {
     worker,
     listVisibleAgents,
     runBotTurnScoped,
+    waitScopedTurn,
     abortScopedChat,
     resolveUserForQueue,
     limiter = new SlidingWindowLimiter(),
@@ -143,6 +146,7 @@ export class BotCommOrchestrator {
     this.worker = worker;
     this.listVisibleAgents = listVisibleAgents;
     this.runBotTurnScoped = runBotTurnScoped;
+    this.waitScopedTurn = waitScopedTurn;
     this.abortScopedChat = abortScopedChat;
     this.resolveUserForQueue = resolveUserForQueue;
     this.limiter = limiter;
@@ -852,7 +856,12 @@ export class BotCommOrchestrator {
       const priorItem = (prior.items || []).find(
         (it) => it.bot_id === targetBotId && it.role === "executor",
       );
-      if (priorItem && (priorItem.status === "done" || priorItem.status === "failed")) {
+      const timedOut = priorItem && priorItem.status === "failed" && String(priorItem.content || "").includes("executor_reply_timeout");
+      if (priorItem && priorItem.status === "done") {
+        await this._maybeEnqueueConclusion({ user, groupId, roundId, detail });
+        return;
+      }
+      if (priorItem && priorItem.status === "failed" && !timedOut) {
         await this._maybeEnqueueConclusion({ user, groupId, roundId, detail });
         return;
       }
@@ -874,28 +883,40 @@ export class BotCommOrchestrator {
           userText: payload.user_text || plan.userText || "",
           contextText: "",
         });
-        const reply = await this.runBotTurnScoped(user, targetBotId, prompt, "group:" + groupId + ":exec:" + targetBotId, 600000);
+        const scope = "group:" + groupId + ":exec:" + targetBotId;
+        const resume = Boolean(priorItem && (priorItem.status === "running" || timedOut));
+        let reply = null;
+        if (resume && typeof this.waitScopedTurn === "function") {
+          reply = await this.waitScopedTurn(user, targetBotId, scope);
+        }
+        if (reply == null) {
+          // 0 = no fixed deadline. Stay until the session is idle or explicitly failed.
+          reply = await this.runBotTurnScoped(user, targetBotId, prompt, scope, 0);
+        }
         const replyText = String(reply || "").trim();
-        if (replyText === "（回复超时）") {
-          // Terminal for this queue item: do not throw (avoids busy retry storms on the same session).
+        if (replyText === "（回复超时）" || replyText === "（仍在运行）") {
+          // Still running is not a failure and must not close the round.
+          throw Object.assign(new Error("managed session is busy"), { status: 409 });
+        }
+        if (!replyText || replyText === "（执行失败）") {
           await this._markProcess(groupId, roundId, {
             botId: targetBotId,
             botName,
             role: "executor",
             taskText: payload.assignment_task || "",
             status: "failed",
-            content: "executor_reply_timeout",
+            content: replyText === "（执行失败）" ? "executor_session_failed" : "executor_result_missing",
             markEnd: true,
           });
-          const freshT = await this._loadPlan(groupId, roundId);
+          const freshM = await this._loadPlan(groupId, roundId);
           await this._persistPlan(groupId, roundId, {
-            mode: freshT.mode || "work_group",
-            userText: freshT.userText || payload.user_text || "",
-            assignments: (freshT.assignments || []).map((a) =>
+            mode: freshM.mode || "work_group",
+            userText: freshM.userText || payload.user_text || "",
+            assignments: (freshM.assignments || []).map((a) =>
               a.botId === targetBotId ? { ...a, status: "failed" } : a,
             ),
-            summaryEnqueued: freshT.summaryEnqueued,
-            summaryDone: freshT.summaryDone,
+            summaryEnqueued: freshM.summaryEnqueued,
+            summaryDone: freshM.summaryDone,
           });
           await this._maybeEnqueueConclusion({ user, groupId, roundId, detail });
           return;
@@ -1015,7 +1036,16 @@ export class BotCommOrchestrator {
           });
           return;
         }
-        const conclusionText = parsed.action === "conclude" ? parsed.conclusionText : replyText;
+        let conclusionText = parsed.action === "conclude" ? parsed.conclusionText : replyText;
+        const execItems = (proc.items || []).filter((it) => it.role === "executor");
+        const missingNames = [];
+        for (const a of freshPlan.assignments || []) {
+          const it = execItems.find((row) => row.bot_id === a.botId);
+          if (executorResultMissing(it)) missingNames.push(a.botName || it?.bot_name || a.botId);
+        }
+        if (missingNames.length) {
+          conclusionText = markConclusionIncomplete(conclusionText || "（本轮暂无可用结论）", missingNames);
+        }
         await this._postConclusionMessage(groupId, roundId, conclusionText || "（本轮暂无可用结论）", botName);
         await this._persistPlan(groupId, roundId, {
           mode: plan.mode || "work_group",
