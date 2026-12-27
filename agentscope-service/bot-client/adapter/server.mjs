@@ -74,6 +74,7 @@ import {
   updateAutomation,
   updateChannel,
 } from "./java.mjs";
+import { normalizeMcpAppResolveResponse } from "./mcp-app-resolve.mjs";
 import {
   buildCronAutomationBody,
   buildDingtalkCreateProperties,
@@ -632,6 +633,27 @@ async function runtimeSessionIdOf(user, sessionId) {
   if (mapped?.runtimeSessionId) return mapped.runtimeSessionId;
   const session = await getControlSession(user.token, value);
   return session.sessionId || session.runtimeSessionId || value;
+}
+
+
+async function proxyMcpAppResolve(req, res, user, runtimeSessionId, search, toolName) {
+  const upstream = await fetch(
+    `${process.env.JAVA_BASE || "http://localhost:28080"}/api/sessions/${encodeURIComponent(runtimeSessionId)}/mcp-apps/resolve${search}`,
+    {
+      method: "GET",
+      headers: {
+        Authorization: `Bearer ${user.token}`,
+        Accept: req.headers.accept || "application/json",
+      },
+    },
+  );
+  const text = await upstream.text();
+  const normalized = normalizeMcpAppResolveResponse(upstream.status, text, toolName);
+  res.writeHead(normalized.status, {
+    "Content-Type": normalized.contentType || upstream.headers.get("content-type") || "application/json; charset=utf-8",
+    "Cache-Control": "no-store",
+  });
+  res.end(normalized.body);
 }
 
 async function proxyJava(req, res, user, pathname, search = "") {
@@ -2013,6 +2035,10 @@ async function handle(req, res) {
   const mcpMatch = pathname.match(/^\/api\/sessions\/([^/]+)\/mcp-apps\/(resolve|resource|rpc)$/);
   if (mcpMatch) {
     const runtimeSessionId = await runtimeSessionIdOf(user, mcpMatch[1]);
+    if (mcpMatch[2] === "resolve") {
+      await proxyMcpAppResolve(req, res, user, runtimeSessionId, url.search, url.searchParams.get("toolName") || "");
+      return;
+    }
     await proxyJava(req, res, user, `/api/sessions/${encodeURIComponent(runtimeSessionId)}/mcp-apps/${mcpMatch[2]}`, url.search);
     return;
   }
