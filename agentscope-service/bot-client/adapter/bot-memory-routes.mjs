@@ -7,12 +7,50 @@ function isEvolutionAdmin(user) {
   return roles.some((role) => ADMIN_ROLES.has(String(role).toLowerCase()));
 }
 
+function appendUniqueLine(existing, line) {
+  const add = String(line || "").trim();
+  if (!add) return String(existing || "").trim();
+  const lines = String(existing || "")
+    .split(/\r?\n/)
+    .map((s) => s.trim())
+    .filter(Boolean);
+  if (lines.includes(add)) return lines.join("\n");
+  lines.push(add);
+  return lines.join("\n");
+}
+
+function assertSelfOnlyUserMemoryTarget(user, url, body) {
+  const queryTarget = String(url?.searchParams?.get("userId") || url?.searchParams?.get("user_id") || "").trim();
+  if (queryTarget && queryTarget !== user.id) {
+    return "个人记忆与偏好严格仅本人可见与操作，禁止跨用户访问";
+  }
+  const bodyTarget = String(body?.userId || body?.user_id || "").trim();
+  if (bodyTarget && bodyTarget !== user.id) {
+    return "个人记忆与偏好严格仅本人可见与操作，禁止跨用户访问";
+  }
+  return "";
+}
+
 export async function injectMemoryContextForTurn({ plazaDb, user, agentId, text }) {
   if (!plazaDb || !user?.id || !agentId) return text;
   try {
-    const mem = await plazaDb.getMemory(user.id, agentId);
+    let bundle = null;
+    if (typeof plazaDb.getUserMemoryBundle === "function") {
+      try {
+        bundle = await plazaDb.getUserMemoryBundle(user.id, user.id);
+      } catch {
+        bundle = null;
+      }
+    }
+    const globalEnabled = bundle?.profile?.global_enabled !== false;
+    if (!globalEnabled) return text;
+
+    const mem = typeof plazaDb.getMemory === "function" ? await plazaDb.getMemory(user.id, agentId) : null;
     const block = formatMemoryContext({
+      globalEnabled,
       enabled: mem?.enabled !== false,
+      userProfile: bundle?.profile || null,
+      projectContexts: bundle?.projects || [],
       privateItems: mem?.items || [],
       publicItems: mem?.public_items || [],
     });
@@ -27,12 +65,81 @@ export async function captureExplicitTurnMemories({ plazaDb, user, agentId, user
   const candidates = extractCandidateMemories({ userText, assistantText });
   if (!candidates.length) return [];
   try {
-    const mem = await plazaDb.getMemory(user.id, agentId);
-    if (mem?.enabled === false) return [];
+    let bundle = null;
+    if (typeof plazaDb.getUserMemoryBundle === "function") {
+      try {
+        bundle = await plazaDb.getUserMemoryBundle(user.id, user.id);
+      } catch {
+        bundle = null;
+      }
+    }
+    const profile = bundle?.profile || { global_enabled: true, auto_memory_mode: "auto", custom_rules: "" };
+    if (profile.global_enabled === false || profile.auto_memory_mode === "off") {
+      return [];
+    }
+
+    const mode = String(profile.auto_memory_mode || "auto").toLowerCase();
     const saved = [];
+
+    if (mode === "confirm" && typeof plazaDb.createUserMemorySuggestion === "function") {
+      for (const item of candidates) {
+        const scope = item.scope || "bot_private";
+        const res = await plazaDb.createUserMemorySuggestion(
+          user.id,
+          {
+            scope,
+            agent_id: scope === "bot_private" ? agentId : "",
+            target_path: item.path || "",
+            title: item.title || "",
+            content: item.content,
+            source_excerpt: String(userText || "").trim().slice(0, 180),
+          },
+          user.id,
+        );
+        saved.push(res);
+      }
+      return saved;
+    }
+
+    // auto mode (default)
+    let botMemEnabled = null;
+    let currentRules = String(profile.custom_rules || "");
+    const existingProjects = Array.isArray(bundle?.projects) ? bundle.projects : [];
+
     for (const item of candidates) {
-      const res = await plazaDb.putMemoryItem(user.id, agentId, item);
-      saved.push(res);
+      const scope = item.scope || "bot_private";
+      if (scope === "profile" && typeof plazaDb.updateUserMemoryProfile === "function") {
+        const nextRules = appendUniqueLine(currentRules, item.content);
+        if (nextRules !== currentRules) {
+          const res = await plazaDb.updateUserMemoryProfile(user.id, { custom_rules: nextRules }, user.id);
+          currentRules = nextRules;
+          saved.push(res);
+        }
+        continue;
+      }
+      if (scope === "project" && typeof plazaDb.createUserProject === "function") {
+        const name = String(item.title || "日常项目背景").trim();
+        const existing = existingProjects.find(
+          (p) => String(p?.name || "").trim().toLowerCase() === name.toLowerCase(),
+        );
+        if (existing && typeof plazaDb.updateUserProject === "function") {
+          const res = await plazaDb.updateUserProject(user.id, existing.id, { summary: item.content, enabled: true }, user.id);
+          saved.push(res);
+        } else {
+          const res = await plazaDb.createUserProject(user.id, { name, summary: item.content, enabled: true }, user.id);
+          if (res?.project) existingProjects.push(res.project);
+          saved.push(res);
+        }
+        continue;
+      }
+      if (botMemEnabled === null) {
+        const mem = await plazaDb.getMemory(user.id, agentId);
+        botMemEnabled = mem?.enabled !== false;
+      }
+      if (botMemEnabled) {
+        const res = await plazaDb.putMemoryItem(user.id, agentId, { path: item.path, content: item.content });
+        saved.push(res);
+      }
     }
     return saved;
   } catch {
@@ -53,6 +160,115 @@ export async function handleBotMemoryRoute({
   readJson,
   assertVisibleBot,
 }) {
+  // Enterprise cross-bot User Memory Center routes (/bot-plaza/user-memory/*)
+  if (pathname === "/bot-plaza/user-memory" || pathname.startsWith("/bot-plaza/user-memory/")) {
+    if (!plazaDb) return fail(res, 503, "个人记忆中心需要 PostgreSQL 控制面支持"), true;
+    try {
+      const queryErr = assertSelfOnlyUserMemoryTarget(user, url, null);
+      if (queryErr) return fail(res, 403, queryErr), true;
+
+      if (pathname === "/bot-plaza/user-memory" && method === "GET") {
+        const data = await plazaDb.getUserMemoryBundle(user.id, user.id);
+        json(res, 200, data);
+        return true;
+      }
+      if (pathname === "/bot-plaza/user-memory/profile" && method === "PUT") {
+        const body = await readJson(req);
+        const bodyErr = assertSelfOnlyUserMemoryTarget(user, url, body);
+        if (bodyErr) return fail(res, 403, bodyErr), true;
+        if (
+          containsSensitiveSecret(body?.role_title) ||
+          containsSensitiveSecret(body?.reply_style_custom) ||
+          containsSensitiveSecret(body?.custom_rules)
+        ) {
+          return fail(res, 400, "疑似包含明文密钥或敏感凭据，已拦截保存"), true;
+        }
+        const data = await plazaDb.updateUserMemoryProfile(user.id, body || {}, user.id);
+        json(res, 200, data);
+        return true;
+      }
+      if (pathname === "/bot-plaza/user-memory/projects" && method === "POST") {
+        const body = await readJson(req);
+        const bodyErr = assertSelfOnlyUserMemoryTarget(user, url, body);
+        if (bodyErr) return fail(res, 403, bodyErr), true;
+        const name = String(body?.name || "").trim();
+        const summary = String(body?.summary || "").trim();
+        if (!name || !summary) return fail(res, 400, "请填写项目名称和一句话背景"), true;
+        if (containsSensitiveSecret(name) || containsSensitiveSecret(summary)) {
+          return fail(res, 400, "项目内容疑似包含明文密钥或敏感凭据，已拦截保存"), true;
+        }
+        const data = await plazaDb.createUserProject(
+          user.id,
+          { name, summary, enabled: body?.enabled !== false },
+          user.id,
+        );
+        json(res, 201, data);
+        return true;
+      }
+      const projMatch = pathname.match(/^\/bot-plaza\/user-memory\/projects\/([^/]+)$/);
+      if (projMatch) {
+        const projectId = decodeURIComponent(projMatch[1]);
+        if (method === "PATCH") {
+          const body = await readJson(req);
+          const bodyErr = assertSelfOnlyUserMemoryTarget(user, url, body);
+          if (bodyErr) return fail(res, 403, bodyErr), true;
+          if (containsSensitiveSecret(body?.name) || containsSensitiveSecret(body?.summary)) {
+            return fail(res, 400, "项目内容疑似包含明文密钥或敏感凭据，已拦截保存"), true;
+          }
+          const data = await plazaDb.updateUserProject(user.id, projectId, body || {}, user.id);
+          json(res, 200, data);
+          return true;
+        }
+        if (method === "DELETE") {
+          const data = await plazaDb.deleteUserProject(user.id, projectId, user.id);
+          json(res, 200, data);
+          return true;
+        }
+      }
+      if (pathname === "/bot-plaza/user-memory/suggestions" && method === "GET") {
+        const status = String(url.searchParams.get("status") || "pending").trim();
+        const data = await plazaDb.listUserMemorySuggestions(user.id, status, user.id);
+        json(res, 200, data);
+        return true;
+      }
+      if (pathname === "/bot-plaza/user-memory/suggestions" && method === "POST") {
+        const body = await readJson(req);
+        const bodyErr = assertSelfOnlyUserMemoryTarget(user, url, body);
+        if (bodyErr) return fail(res, 403, bodyErr), true;
+        if (
+          containsSensitiveSecret(body?.title) ||
+          containsSensitiveSecret(body?.content) ||
+          containsSensitiveSecret(body?.source_excerpt)
+        ) {
+          return fail(res, 400, "建议内容疑似包含明文密钥或敏感凭据，已拦截保存"), true;
+        }
+        const data = await plazaDb.createUserMemorySuggestion(user.id, body || {}, user.id);
+        json(res, 201, data);
+        return true;
+      }
+      const sugActionMatch = pathname.match(/^\/bot-plaza\/user-memory\/suggestions\/([^/]+)\/(accept|dismiss)$/);
+      if (sugActionMatch && method === "POST") {
+        const sugId = decodeURIComponent(sugActionMatch[1]);
+        const action = sugActionMatch[2];
+        const data =
+          action === "accept"
+            ? await plazaDb.acceptUserMemorySuggestion(user.id, sugId, user.id)
+            : await plazaDb.dismissUserMemorySuggestion(user.id, sugId, user.id);
+        json(res, 200, data);
+        return true;
+      }
+      if (pathname === "/bot-plaza/user-memory/bot-memories" && method === "GET") {
+        const data = await plazaDb.listUserBotMemories(user.id, user.id);
+        json(res, 200, data);
+        return true;
+      }
+    } catch (error) {
+      fail(res, Number(error?.status) || 400, error?.message || "个人记忆操作失败");
+      return true;
+    }
+    return false;
+  }
+
   const memMatch = pathname.match(/^\/bot-plaza\/bots\/([^/]+)\/memory(?:\/(toggle|items|versions|rollback))?$/);
   if (memMatch) {
     if (!plazaDb) return fail(res, 503, "记忆服务需要 PostgreSQL 控制面支持"), true;
@@ -154,13 +370,16 @@ export async function handleBotMemoryRoute({
       if (assertVisibleBot) await assertVisibleBot(user, agentId);
       if (method === "GET" && sub === "proposals") {
         const status = String(url.searchParams.get("status") || "").trim();
-        const data = await plazaDb.listEvolutionProposals(agentId, { status });
+        const data = await plazaDb.listEvolutionProposals(agentId, status);
         json(res, 200, data);
         return true;
       }
       if (method === "POST" && sub === "proposals") {
         const body = await readJson(req);
-        const kind = String(body?.kind || "").trim();
+        const kind = String(body?.kind || "").trim().toLowerCase();
+        if (kind !== "system_prompt" && kind !== "public_knowledge") {
+          return fail(res, 400, "kind 仅支持 system_prompt 或 public_knowledge"), true;
+        }
         const title = String(body?.title || "").trim();
         const proposedContent = String(body?.proposed_content || "").trim();
         if (!title || !proposedContent) return fail(res, 400, "请填写提案标题与建议内容"), true;

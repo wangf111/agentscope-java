@@ -457,6 +457,44 @@ export const api = {
       method: "POST",
       body: JSON.stringify(body),
     }),
+  userMemory: () =>
+    request<any>("/bot-plaza/user-memory"),
+  updateUserMemoryProfile: (patch: Record<string, unknown>) =>
+    request<any>("/bot-plaza/user-memory/profile", {
+      method: "PUT",
+      body: JSON.stringify(patch),
+    }),
+  createUserProject: (payload: { name: string; summary: string; enabled?: boolean }) =>
+    request<any>("/bot-plaza/user-memory/projects", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+  updateUserProject: (projectId: string, patch: { name?: string; summary?: string; enabled?: boolean }) =>
+    request<any>(`/bot-plaza/user-memory/projects/${encodeURIComponent(projectId)}`, {
+      method: "PATCH",
+      body: JSON.stringify(patch),
+    }),
+  deleteUserProject: (projectId: string) =>
+    request<any>(`/bot-plaza/user-memory/projects/${encodeURIComponent(projectId)}`, {
+      method: "DELETE",
+    }),
+  listUserMemorySuggestions: (status = "pending") =>
+    request<any>(`/bot-plaza/user-memory/suggestions?status=${encodeURIComponent(status)}`),
+  createUserMemorySuggestion: (payload: Record<string, unknown>) =>
+    request<any>("/bot-plaza/user-memory/suggestions", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+  acceptUserMemorySuggestion: (suggestionId: string) =>
+    request<any>(`/bot-plaza/user-memory/suggestions/${encodeURIComponent(suggestionId)}/accept`, {
+      method: "POST",
+    }),
+  dismissUserMemorySuggestion: (suggestionId: string) =>
+    request<any>(`/bot-plaza/user-memory/suggestions/${encodeURIComponent(suggestionId)}/dismiss`, {
+      method: "POST",
+    }),
+  listUserBotMemories: () =>
+    request<any>("/bot-plaza/user-memory/bot-memories"),
   botMemory: (agentId: string) =>
     request<any>(`/bot-plaza/bots/${encodeURIComponent(agentId)}/memory`),
   toggleBotMemory: (agentId: string, enabled: boolean) =>

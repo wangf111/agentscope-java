@@ -18,6 +18,7 @@ export type View =
   | { kind: "model-config" }
   | { kind: "quota-audit" }
   | { kind: "desktop-releases" }
+  | { kind: "user-memory" }
   | { kind: "channel-center"; initialTab?: "channels" | "targets" }
   | { kind: "template-center" }
   | { kind: "shared-kb" }
@@ -117,6 +118,7 @@ export function Sidebar({
   onModelConfig,
   onQuotaAudit,
   onDesktopReleases,
+  onUserMemory,
   onChannelCenter,
   onTemplateCenter,
   onSharedKb,
@@ -134,6 +136,7 @@ export function Sidebar({
   onModelConfig?: () => void;
   onQuotaAudit?: () => void;
   onDesktopReleases?: () => void;
+  onUserMemory?: () => void;
   onChannelCenter?: () => void;
   onTemplateCenter?: () => void;
   onSharedKb?: () => void;
@@ -855,6 +858,9 @@ export function Sidebar({
           <div className="user-menu">
             <button className="sheet-item" onClick={() => { setUserMenu(false); onPlaza(); }}>Bot 广场</button>
             <button className="sheet-item" onClick={() => { setUserMenu(false); onConnectors(); }}>连接器市场</button>
+            {onUserMemory ? (
+              <button className="sheet-item" onClick={() => { setUserMenu(false); onUserMemory(); }}>我的记忆与偏好</button>
+            ) : null}
             {onChannelCenter ? (
               <button className="sheet-item" onClick={() => { setUserMenu(false); onChannelCenter(); }}>通道中心</button>
             ) : null}

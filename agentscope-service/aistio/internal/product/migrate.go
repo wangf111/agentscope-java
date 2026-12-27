@@ -446,6 +446,9 @@ func migrate(ctx context.Context, db *DB) error {
 	if _, err := db.Pool.Exec(ctx, dwsAvatarMigrationSQL); err != nil {
 		return fmt.Errorf("migrate dws avatar: %w", err)
 	}
+	if _, err := db.Pool.Exec(ctx, userMemoryMigrationSQL); err != nil {
+		return fmt.Errorf("migrate user memory: %w", err)
+	}
 	if err := seedBuiltinConnectorTemplates(ctx, db); err != nil {
 		return fmt.Errorf("seed connector templates: %w", err)
 	}

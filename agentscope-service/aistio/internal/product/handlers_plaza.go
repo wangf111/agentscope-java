@@ -212,6 +212,7 @@ func (s *Server) registerPlaza(r gin.IRouter) {
 		s.registerTemplatesKBRoutes(p)
 		s.registerDingTalkBriefingRoutes(p)
 		s.registerDWSAvatarRoutes(p)
+		s.registerUserMemoryRoutes(p)
 	}
 }
 

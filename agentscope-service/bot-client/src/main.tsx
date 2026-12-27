@@ -5,6 +5,7 @@ import "./styles.css";
 import "./connectors.css";
 import "./bot-portal.css";
 import "./bot-memory.css";
+import "./user-memory.css";
 import "./desktop-settings.css";
 import "./desktop-releases.css";
 import "./floating-question-popover.css";

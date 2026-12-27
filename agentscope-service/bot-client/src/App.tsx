@@ -13,6 +13,7 @@ import {
   collectPendingConfirmations,
 } from "./toolConfirmation";
 import { ChannelCenterView } from "./ChannelCenterView";
+import { UserMemoryCenterView } from "./UserMemoryCenterView";
 import { VisualSchedulePicker } from "./VisualSchedulePicker";
 import { buildCronFromVisual, defaultVisualSchedule, describeScheduleHuman, formatBeijingDateTime, type VisualScheduleConfig } from "./scheduleCron";
 import { progressModeLabel } from "./components/DingTalkProgressFields";
@@ -336,6 +337,10 @@ export default function App() {
           setView({ kind: "desktop-releases" });
           setNavOpen(false);
         }}
+        onUserMemory={() => {
+          setView({ kind: "user-memory" });
+          setNavOpen(false);
+        }}
         onChannelCenter={() => {
           setView({ kind: "channel-center", initialTab: "channels" });
           setNavOpen(false);
@@ -433,6 +438,9 @@ export default function App() {
               </div>
             </div>
           )
+        ) : null}
+        {view.kind === "user-memory" ? (
+          <UserMemoryCenterView onBack={() => setView({ kind: "plaza" })} />
         ) : null}
         {view.kind === "channel-center" ? (
           <ChannelCenterView
