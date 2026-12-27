@@ -1581,6 +1581,14 @@ function GroupChat({ groupId, home }: { groupId: string; home: any }) {
     );
   }
 
+  function isClarifyMsg(msg: any) {
+    return (
+      msg?.kind === "clarify" ||
+      msg?.message_kind === "clarify" ||
+      (msg?.sender_type === "system" && msg?.sender_id === "clarify")
+    );
+  }
+
   function isConclusionMsg(msg: any) {
     return (
       msg?.kind === "conclusion" ||
@@ -1589,6 +1597,14 @@ function GroupChat({ groupId, home }: { groupId: string; home: any }) {
       msg?.message_kind === "summary" ||
       (msg?.sender_type === "system" && (msg?.sender_id === "conclusion" || msg?.sender_id === "summary"))
     );
+  }
+
+  function isDefaultVisibleMsg(msg: any) {
+    if (!msg) return false;
+    if (msg.sender_type === "user") return true;
+    if (msg.sender_type === "bot") return true; // direct @ single bot replies
+    if (isIntakeMsg(msg) || isConclusionMsg(msg) || isClarifyMsg(msg)) return true;
+    return false; // hide 熔断/系统提示等
   }
 
   async function toggleProcess(roundId: string) {
@@ -1641,14 +1657,14 @@ function GroupChat({ groupId, home }: { groupId: string; home: any }) {
       {error ? <div className="error error-padded">{error}</div> : null}
       <div className="messages" ref={stick.ref} onScroll={stick.onScroll}>
         <div className="messages-inner" ref={stick.innerRef}>
-        {(data?.messages || []).length ? (data?.messages || []).map((msg: any) =>
-          isIntakeMsg(msg) || isConclusionMsg(msg) ? (
-            <div className={isConclusionMsg(msg) ? "summary-card conclusion-card" : "summary-card intake-card"} key={msg.id}>
+        {(data?.messages || []).filter(isDefaultVisibleMsg).length ? (data?.messages || []).filter(isDefaultVisibleMsg).map((msg: any) =>
+          isIntakeMsg(msg) || isConclusionMsg(msg) || isClarifyMsg(msg) ? (
+            <div className={isConclusionMsg(msg) ? "summary-card conclusion-card" : isClarifyMsg(msg) ? "summary-card clarify-card" : "summary-card intake-card"} key={msg.id}>
               <div className="summary-card-head">
-                <span className={isConclusionMsg(msg) ? "summary-badge" : "intake-badge"}>
-                  {isConclusionMsg(msg) ? "结论" : "接手"}
+                <span className={isConclusionMsg(msg) ? "summary-badge" : isClarifyMsg(msg) ? "clarify-badge" : "intake-badge"}>
+                  {isConclusionMsg(msg) ? "结论" : isClarifyMsg(msg) ? "提问" : "接手"}
                 </span>
-                <span className="summary-by">{msg.sender_name || (isConclusionMsg(msg) ? "结论" : "接手说明")}</span>
+                <span className="summary-by">{msg.sender_name || (isConclusionMsg(msg) ? "结论" : isClarifyMsg(msg) ? "需要确认" : "接手说明")}</span>
                 {msg.round_id ? (
                   <button
                     type="button"
@@ -1686,8 +1702,6 @@ function GroupChat({ groupId, home }: { groupId: string; home: any }) {
                 </div>
               ) : null}
             </div>
-          ) : msg.sender_type === "system" ? (
-            <div className="system-msg" key={msg.id}>{msg.content}</div>
           ) : (
             <div className={"msg " + (msg.sender_type === "user" ? "mine" : "bot")} key={msg.id}>
               <div className="who">{msg.sender_name}</div>

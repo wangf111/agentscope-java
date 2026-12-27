@@ -495,7 +495,7 @@ async function withPreference(user, agentId, text) {
   });
 }
 
-async function waitForReply(token, sessionId, afterSeq, timeoutMs = 120000) {
+async function waitForReply(token, sessionId, afterSeq, timeoutMs = 300000) {
   const started = Date.now();
   while (Date.now() - started < timeoutMs) {
     const events = await listEvents(token, sessionId);
@@ -1604,8 +1604,14 @@ async function handle(req, res) {
         });
       }
       const enriched = messages.map((m) => {
-        if (m.sender_type === "system" && m.sender_id === "summary") {
-          return { ...m, kind: "summary", message_kind: "summary" };
+        if (m.sender_type === "system" && (m.sender_id === "summary" || m.sender_id === "conclusion")) {
+          return { ...m, kind: "conclusion", message_kind: "conclusion" };
+        }
+        if (m.sender_type === "system" && (m.sender_id === "intake" || m.sender_id === "assignment")) {
+          return { ...m, kind: "intake", message_kind: "intake" };
+        }
+        if (m.sender_type === "system" && m.sender_id === "clarify") {
+          return { ...m, kind: "clarify", message_kind: "clarify" };
         }
         return m;
       });

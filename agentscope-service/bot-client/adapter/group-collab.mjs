@@ -189,8 +189,9 @@ export function buildExecutorPrompt({ groupName, botName, taskText, userText, co
     "要求：",
     "1. 只回答你负责的部分，给出可被汇总的实质结果与简要依据。",
     "2. 不要 @ 其他 Bot，不要客套寒暄，不要讨论分工。",
-    "3. 不要向用户追问；缺信息时在结果里写明假设。",
+    "3. 不要向用户提问。预算、权重等可自行写明假设的非必要信息，请直接写假设后继续。",
     "4. 你的回复不会直接出现在群聊里，而是交给协调 Bot 收口。",
+    "5. 不要调用工具去起子代理，不要把工作转交给其他 Bot。",
   ]
     .filter(Boolean)
     .join("\n");
@@ -213,15 +214,18 @@ export function buildIntakePrompt({ groupName, memberListText, userText, restric
       ? `只能从以下成员中分派：${restrictToNames.map((n) => "@" + n).join("、")}。`
       : `可从群成员中分派：${memberListText}。`;
   return [
-    `你是工作群「${groupName}」的协调 Bot。用户刚交代了一件事，你需要接手并分派。`,
+    `你是工作群「${groupName}」的协调 Bot。用户刚交代了一件事，你只负责分派或提问，不要自己长篇作答。`,
     `用户原话：${userText}`,
     restrict,
-    "请用尽量少的行写出分派，每行一个：`@名字 具体任务`。",
-    "要求：",
-    "1. 不要自己长篇作答，不要客套。",
-    "2. 至少分派 2 个执行 Bot（若成员不足则全部分派）。",
-    "3. 不要 @ 用户，不要追问用户。",
-    "4. 不要写汇总结论，只要分派。",
+    "先判断：有没有「缺了就给不出用户要的最终交付」的关键信息（例如选型却没给竞品名称）。",
+    "- 预算、权重、篇幅等可以写明假设的，不算关键信息，不要问。",
+    "- 若缺关键信息，且群内上下文也没有：只问一句，问清那一项即可，然后停止，不要分派。",
+    "- 若不缺：把工作拆成至少 2 个彼此独立、可同时开工的任务。每个任务只靠用户原话就能做完，禁止「基于调研结果 / 根据上一位产出 / 核对事实清单后给推荐结论」这类依赖。核对与最终推荐留给你收口时做。",
+    "只输出一个 JSON 对象，不要其它文字、不要 Markdown 代码围栏、不要调用工具、不要起子代理：",
+    '{"action":"clarify","question":"只一句问清关键信息"}',
+    "或",
+    '{"action":"assign","assignments":[{"bot":"成员显示名","task":"独立具体任务","depends_on":[]}]}',
+    "assign 时：bot 必须逐字等于上面群成员显示名（例如正好是「调研员」「分析师」），禁止编造人名或其它称呼；depends_on 一律给空数组；task 必须彼此独立；至少 2 项（成员不足则能派几个派几个）。",
   ].join("\n");
 }
 
@@ -238,16 +242,20 @@ export function buildConclusionPrompt({
   contextText,
 }) {
   return [
-    `你是工作群「${groupName}」的协调 Bot。执行 Bot 已完成各自部分，请给出一条可直接使用的结论。`,
+    `你是工作群「${groupName}」的协调 Bot。执行 Bot 已完成各自部分，请给出一条结论。`,
     `用户原话：${userText || ""}`,
     processText ? `各执行 Bot 的过程结果：\n${processText}` : "",
     contextText ? `群内可见消息：\n${contextText}` : "",
     `群成员：${memberListText}`,
-    "请严格按下面三节输出（缺一不可）：",
+    "先判断关键输入是否仍缺失（缺了就做不到用户要求的最终交付，例如没给竞品名称却要求选型结论）。",
+    "- 若仍缺失：不要编框架充数，不要自称可直接使用或可直接发老板。只输出一句提问：",
+    '{"action":"clarify","question":"只一句问清关键信息"}',
+    "- 若不缺失：输出可直接使用的结论（针对用户已给出的具体对象），严格三节：",
     "【结果】……",
     "【依据】……",
     "【未完成】……（若全部完成写「无」）",
-    "要求：不要再 @ 任何 Bot，不要客套，不要让用户再追问才能用。",
+    "要求：不要再 @ 任何 Bot，不要客套；不要调用工具、不要起子代理。",
+    "若执行结果声明「等待他人产出」或只是空框架，把该部分写入【未完成】，不要当成已完成。",
   ]
     .filter(Boolean)
     .join("\n");
@@ -264,8 +272,113 @@ export function buildSummaryPrompt({ groupName, memberListText, contextText, man
   });
 }
 
+/**
+ * Extract a JSON object from model text (raw or fenced). Returns null if none.
+ */
+export function extractJsonObject(text) {
+  const raw = String(text || "").trim();
+  if (!raw) return null;
+  const tryParse = (s) => {
+    try {
+      return JSON.parse(s);
+    } catch {
+      return null;
+    }
+  };
+  let parsed = tryParse(raw);
+  if (parsed && typeof parsed === "object") return parsed;
+  const fence = raw.match(/```(?:json)?\s*([\s\S]*?)```/i);
+  if (fence) {
+    parsed = tryParse(fence[1].trim());
+    if (parsed && typeof parsed === "object") return parsed;
+  }
+  const start = raw.indexOf("{");
+  const end = raw.lastIndexOf("}");
+  if (start >= 0 && end > start) {
+    parsed = tryParse(raw.slice(start, end + 1));
+    if (parsed && typeof parsed === "object") return parsed;
+  }
+  return null;
+}
+
+/**
+ * Parse coordinator intake/conclusion structured result.
+ * @returns {{ ok: boolean, action: 'clarify'|'assign'|'conclude'|'fail', question?: string, assignments?: array, conclusionText?: string, reason?: string }}
+ */
+export function parseIntakeResult(replyText, botMembers) {
+  const text = String(replyText || "").trim();
+  if (!text || text === "（回复超时）") {
+    return { ok: false, action: "fail", reason: "empty_or_timeout", assignments: [] };
+  }
+  const obj = extractJsonObject(text);
+  if (obj) {
+    const action = String(obj.action || "").toLowerCase();
+    if (action === "clarify") {
+      const question = String(obj.question || obj.ask || "").trim();
+      if (!question) return { ok: false, action: "fail", reason: "clarify_missing_question", assignments: [] };
+      return { ok: true, action: "clarify", question, assignments: [] };
+    }
+    if (action === "assign") {
+      const rows = Array.isArray(obj.assignments) ? obj.assignments : [];
+      const assignments = [];
+      const used = new Set();
+      for (const row of rows) {
+        const botName = String(row.bot || row.botName || row.name || "").trim();
+        const taskText = String(row.task || row.taskText || "").trim();
+        if (!botName || !taskText) continue;
+        const m =
+          botMembers.find((x) => String(x.display_name || "").trim() === botName) ||
+          botMembers.find((x) => x.member_id === botName);
+        if (!m?.member_id || used.has(m.member_id)) continue;
+        used.add(m.member_id);
+        const dependsOn = Array.isArray(row.depends_on || row.dependsOn)
+          ? (row.depends_on || row.dependsOn).map(String).filter(Boolean)
+          : [];
+        assignments.push({
+          botId: m.member_id,
+          botName: String(m.display_name || m.member_id),
+          taskText,
+          dependsOn,
+        });
+      }
+      if (!assignments.length) {
+        return { ok: false, action: "fail", reason: "assign_empty", assignments: [] };
+      }
+      return { ok: true, action: "assign", assignments };
+    }
+  }
+
+  // Fallback: line-based @Name task (still valid structured-ish); never invent tasks.
+  const parsed = parseExplicitAssignments(text, botMembers);
+  if (parsed.ok && parsed.assignments?.length) {
+    return {
+      ok: true,
+      action: "assign",
+      assignments: parsed.assignments.map((a) => ({ ...a, dependsOn: a.dependsOn || [] })),
+    };
+  }
+
+  // Plain clarify sentence heuristic: short question ending with ?/？ and no @ assignments
+  if (/[？?]/.test(text) && text.length <= 200 && !parseBotMentions(text, botMembers).length) {
+    return { ok: true, action: "clarify", question: text.replace(/^协调[^：:]*[：:]\s*/, "").trim(), assignments: [] };
+  }
+
+  // Conclusion body (【结果】…)
+  if (/【结果】/.test(text)) {
+    return { ok: true, action: "conclude", conclusionText: text, assignments: [] };
+  }
+
+  return { ok: false, action: "fail", reason: "unparsed", assignments: [] };
+}
+
+/** Filter to assignments that do not depend on other executors' outputs. */
+export function selectIndependentAssignments(assignments) {
+  return (assignments || []).filter((a) => !Array.isArray(a.dependsOn) || a.dependsOn.length === 0);
+}
+
 export const INTAKE_KIND = "intake";
 export const CONCLUSION_KIND = "conclusion";
+export const CLARIFY_KIND = "clarify";
 export const SUMMARY_KIND = CONCLUSION_KIND; // backward-compatible alias
 export const ASSIGNMENT_NOTICE_KIND = INTAKE_KIND;
 
@@ -273,6 +386,12 @@ export function isIntakeMessage(msg) {
   if (!msg) return false;
   if (msg.kind === INTAKE_KIND || msg.message_kind === INTAKE_KIND) return true;
   return msg.sender_type === "system" && (msg.sender_id === "intake" || msg.sender_id === "assignment");
+}
+
+export function isClarifyMessage(msg) {
+  if (!msg) return false;
+  if (msg.kind === CLARIFY_KIND || msg.message_kind === CLARIFY_KIND) return true;
+  return msg.sender_type === "system" && msg.sender_id === "clarify";
 }
 
 export function isConclusionMessage(msg) {
@@ -287,6 +406,24 @@ export function isConclusionMessage(msg) {
 
 export function isSummaryMessage(msg) {
   return isConclusionMessage(msg);
+}
+
+export function isProcessSystemNotice(msg) {
+  if (!msg) return false;
+  if (msg.sender_type !== "system") return false;
+  if (isIntakeMessage(msg) || isConclusionMessage(msg) || isClarifyMessage(msg)) return false;
+  return true;
+}
+
+export function isBusySessionError(err) {
+  if (!err) return false;
+  const status = Number(err.status || err.statusCode || 0);
+  const msg = String(err.message || err || "");
+  // Exact managed-session busy (status may be 503, 409, or missing when wrapped)
+  if (/managed session is busy/i.test(msg)) return true;
+  if (status === 503 && /\bbusy\b/i.test(msg)) return true;
+  if (/\b503\b/.test(msg) && /\bbusy\b/i.test(msg)) return true;
+  return false;
 }
 
 export function isTrivialAck(text) {

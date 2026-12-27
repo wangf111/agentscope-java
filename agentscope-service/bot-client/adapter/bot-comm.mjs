@@ -3,12 +3,16 @@ import { SlidingWindowLimiter, CircuitBreaker } from "./rate-limiter.mjs";
 import {
   parseBotMentions,
   parseExplicitAssignments,
+  parseIntakeResult,
+  selectIndependentAssignments,
   formatIntakeNotice,
   buildExecutorPrompt,
   buildIntakePrompt,
   buildConclusionPrompt,
+  isBusySessionError,
   INTAKE_KIND,
   CONCLUSION_KIND,
+  CLARIFY_KIND,
   groupBotPartitionKey,
 } from "./group-collab.mjs";
 
@@ -392,6 +396,57 @@ export class BotCommOrchestrator {
       botMembers[0]?.member_id ||
       "";
 
+    // Same-round continue after coordinator asked one clarifying question.
+    const currentRoundId = detail.group.current_round_id || "";
+    if (currentRoundId && coord) {
+      const waitingPlan = await this._loadPlan(groupId, currentRoundId);
+      if (waitingPlan.mode === "awaiting_clarify") {
+        const posted = await this.db.postGroupMessage(groupId, {
+          start_round: false,
+          round_id: currentRoundId,
+          sender_type: "user",
+          sender_id: user.id,
+          sender_name: user.display_name || user.id,
+          content: text,
+          mentions: [],
+        });
+        this.groupHub.broadcast(groupId, "message", posted.message);
+        const combined =
+          (waitingPlan.userText || "") +
+          "\n用户补充：" +
+          text +
+          (waitingPlan.clarifyQuestion ? "\n（此前提问：" + waitingPlan.clarifyQuestion + "）" : "");
+        await this._persistPlan(groupId, currentRoundId, {
+          mode: "work_group",
+          userText: combined,
+          assignments: [],
+          summaryEnqueued: false,
+          summaryDone: false,
+        });
+        await this.db.enqueueDispatch({
+          kind: "group_relay",
+          partition_key: groupBotPartitionKey(groupId, coord),
+          user_id: user.id,
+          group_id: groupId,
+          round_id: currentRoundId,
+          target_bot_id: coord,
+          payload: {
+            user_id: user.id,
+            group_id: groupId,
+            round_id: currentRoundId,
+            target_bot_id: coord,
+            role: "coordinator_intake",
+            user_text: combined,
+            triggered_by_type: "user",
+            triggered_by_id: user.id,
+            triggered_by_name: user.display_name || user.id,
+          },
+        });
+        this.worker?.nudge();
+        return { message: posted.message, round_id: currentRoundId, continued: true };
+      }
+    }
+
     const everyone = text.includes("@所有人") || text.toLowerCase().includes("@everyone");
     let mentionedIds = [];
     if (everyone) {
@@ -555,6 +610,7 @@ export class BotCommOrchestrator {
     const targetBotId = payload.target_bot_id || item.target_bot_id;
     const userId = payload.user_id || item.user_id;
     const role = String(payload.role || "");
+    const executionToken = item.execution_token || item.executionToken || "";
 
     const detail = await this.db.getGroup(groupId);
     const group = detail.group;
@@ -565,7 +621,7 @@ export class BotCommOrchestrator {
 
     const gLimit = this.limiter.consumeGroupReply(groupId);
     if (!gLimit.allowed) {
-      await this._postSystemNotice(groupId, roundId, "触发单群发言频率上限，已暂停本轮后续自动处理。");
+      await this._recordProcessNotice(groupId, roundId, "触发单群发言频率上限，已暂停本轮后续自动处理。");
       await this.db.cancelDispatch(groupId, "");
       return;
     }
@@ -579,80 +635,155 @@ export class BotCommOrchestrator {
     const memberListText = botMembers.map((m) => "@" + (m.display_name || m.member_id)).join("、");
     const plan = await this._loadPlan(groupId, roundId);
 
+    // Late duplicate intake (stale reclaim): if intake already posted for this round, skip.
+    if (role === "coordinator_intake" && plan.mode && plan.mode !== "legacy" && plan.mode !== "awaiting_clarify") {
+      if (Array.isArray(plan.assignments) && plan.assignments.length) {
+        return; // already dispatched
+      }
+      if (plan.mode === "clarified" || plan.summaryEnqueued || plan.summaryDone) {
+        return;
+      }
+    }
+
     const cb = this.circuitBreaker.canExecute(targetBotId);
     if (!cb.allowed) {
-      await this._postSystemNotice(groupId, roundId, "Bot（" + botName + "）连续异常触发熔断冷却，跳过。");
-      if (role === "executor") {
-        await this._markProcess(groupId, roundId, {
-          botId: targetBotId,
-          botName,
-          role: "executor",
-          status: "failed",
-          content: "熔断跳过",
-          markEnd: true,
-        });
-        await this._maybeEnqueueConclusion({ user, groupId, roundId, detail });
-      }
-      return;
+      await this._recordProcessNotice(
+        groupId,
+        roundId,
+        "Bot（" + botName + "）连续异常触发熔断冷却，本任务将稍后重试，不会提前收口。",
+      );
+      // Do NOT mark executor failed / enqueue conclusion; requeue instead of completing.
+      return { requeue: true, delayMs: Math.max(1000, cb.retryAfterMs || 3000), reason: "circuit_open:" + botName };
     }
 
     if (role === "coordinator_intake") {
       this.groupHub.setBotRunning(groupId, targetBotId, botName, true);
       try {
-        let assignments = Array.isArray(payload.pre_assignments) ? payload.pre_assignments.slice() : [];
-        if (!assignments.length) {
-          const restrictIds = Array.isArray(payload.restrict_to) ? payload.restrict_to : [];
-          const restrictToNames = restrictIds
-            .map((id) => botMembers.find((m) => m.member_id === id)?.display_name || id)
+        const restrictIds = Array.isArray(payload.restrict_to) ? payload.restrict_to : [];
+        const restrictToNames = restrictIds
+          .map((id) => botMembers.find((m) => m.member_id === id)?.display_name || id)
+          .filter(Boolean);
+        const userText = payload.user_text || plan.userText || "";
+        const prompt = buildIntakePrompt({
+          groupName: group.name,
+          memberListText,
+          userText,
+          restrictToNames,
+        });
+
+        let replyText = "";
+        let parsed = null;
+        let promptToUse = prompt;
+        for (let attempt = 0; attempt < 2; attempt++) {
+          const reply = await this.runBotTurnScoped(user, targetBotId, promptToUse, "group:" + groupId + ":coord");
+          replyText = String(reply || "").trim();
+          if (replyText === "（回复超时）") {
+            parsed = { ok: false, action: "fail", reason: "timeout", assignments: [] };
+            break;
+          }
+          parsed = parseIntakeResult(replyText, botMembers);
+          if (parsed.ok) break;
+          // Correction retry: model often invents people names instead of member display names.
+          const names = botMembers
+            .filter((m) => m.member_id !== targetBotId)
+            .map((m) => String(m.display_name || m.member_id).trim())
             .filter(Boolean);
-          const prompt = buildIntakePrompt({
-            groupName: group.name,
-            memberListText,
-            userText: payload.user_text || plan.userText || "",
-            restrictToNames,
+          promptToUse = [
+            prompt,
+            "",
+            "上一份输出无法匹配群成员，请重发。",
+            "bot 字段只能是这些显示名之一（逐字复制）：" + names.map((n) => "「" + n + "」").join("、") + "。",
+            "不要写人名，不要写其它称呼。只输出 JSON。",
+          ].join("\n");
+        }
+        this.circuitBreaker.recordSuccess(targetBotId);
+
+        if (!parsed?.ok) {
+          await this._recordProcessNotice(
+            groupId,
+            roundId,
+            "协调官分派解析失败（" + (parsed?.reason || "unknown") + "），本轮未派出执行 Bot。原始回复已记入过程。",
+          );
+          await this._markProcess(groupId, roundId, {
+            botId: targetBotId,
+            botName,
+            role: "coordinator_intake",
+            status: "failed",
+            content: replyText.slice(0, 4000),
+            markStart: true,
+            markEnd: true,
           });
-          const reply = await this.runBotTurnScoped(user, targetBotId, prompt, "group:" + groupId + ":coord");
-          this.circuitBreaker.recordSuccess(targetBotId);
-          const replyText = String(reply || "").trim();
-          const parsed = parseExplicitAssignments(replyText, botMembers);
-          if (parsed.ok && parsed.assignments.length) {
-            assignments = parsed.assignments;
-          } else {
-            const pool = (restrictIds.length ? restrictIds : botMembers.map((m) => m.member_id)).filter(
-              (id) => id && id !== targetBotId,
-            );
-            assignments = pool.slice(0, Math.max(2, Math.min(3, pool.length || 1))).map((id, idx) => ({
-              botId: id,
-              botName: botMembers.find((m) => m.member_id === id)?.display_name || id,
-              taskText:
-                idx === 0
-                  ? payload.user_text || plan.userText || "完成用户交代的主要部分"
-                  : "补充分析与核对",
-            }));
-          }
-          if (restrictIds.length) {
-            const allow = new Set(restrictIds);
-            assignments = assignments.filter((a) => allow.has(a.botId));
-          }
+          await this._persistPlan(groupId, roundId, {
+            mode: "intake_failed",
+            userText,
+            assignments: [],
+            summaryEnqueued: false,
+            summaryDone: false,
+          });
+          return;
         }
 
-        assignments = assignments.filter((a) => a.botId && a.botId !== targetBotId);
+        if (parsed.action === "clarify") {
+          await this._postClarifyMessage(groupId, roundId, parsed.question, botName);
+          await this._persistPlan(groupId, roundId, {
+            mode: "awaiting_clarify",
+            userText,
+            assignments: [],
+            summaryEnqueued: false,
+            summaryDone: false,
+            clarifyQuestion: parsed.question,
+          });
+          await this._markProcess(groupId, roundId, {
+            botId: targetBotId,
+            botName,
+            role: "coordinator_intake",
+            status: "done",
+            content: "提问：" + parsed.question,
+            markStart: true,
+            markEnd: true,
+          });
+          return;
+        }
+
+        let assignments = (parsed.assignments || []).filter((a) => a.botId && a.botId !== targetBotId);
+        if (restrictIds.length) {
+          const allow = new Set(restrictIds);
+          assignments = assignments.filter((a) => allow.has(a.botId));
+        }
+        // Drop dependent tasks — coordination does verify at conclusion time.
+        assignments = selectIndependentAssignments(assignments);
+
         if (!assignments.length) {
           const alonePrompt = buildConclusionPrompt({
             groupName: group.name,
             memberListText,
-            userText: payload.user_text || plan.userText || "",
+            userText,
             processText: "（无其他执行 Bot，由协调 Bot 直接处理）",
             contextText: "",
           });
-          const alone = String(
+          const aloneRaw = String(
             (await this.runBotTurnScoped(user, targetBotId, alonePrompt, "group:" + groupId + ":coord")) || "",
           ).trim();
+          const aloneParsed = parseIntakeResult(aloneRaw, botMembers);
+          if (aloneParsed.action === "clarify") {
+            await this._postClarifyMessage(groupId, roundId, aloneParsed.question, botName);
+            await this._persistPlan(groupId, roundId, {
+              mode: "awaiting_clarify",
+              userText,
+              assignments: [],
+              clarifyQuestion: aloneParsed.question,
+            });
+            return;
+          }
           await this._postIntakeMessage(groupId, roundId, formatIntakeNotice([], botName), botName);
-          await this._postConclusionMessage(groupId, roundId, alone || "（暂无结论）", botName);
+          const conclusionText =
+            aloneParsed.action === "conclude" ? aloneParsed.conclusionText : aloneRaw;
+          if (conclusionText && conclusionText !== "（回复超时）") {
+            await this._postConclusionMessage(groupId, roundId, conclusionText || "（暂无结论）", botName);
+          }
           await this._persistPlan(groupId, roundId, {
             mode: "work_group",
-            userText: payload.user_text || plan.userText || "",
+            userText,
             assignments: [],
             summaryEnqueued: true,
             summaryDone: true,
@@ -664,7 +795,7 @@ export class BotCommOrchestrator {
         await this._postIntakeMessage(groupId, roundId, intakeText, botName);
         await this._persistPlan(groupId, roundId, {
           mode: "work_group",
-          userText: payload.user_text || plan.userText || "",
+          userText,
           assignments: assignments.map((a) => ({ ...a, status: "pending" })),
           summaryEnqueued: false,
           summaryDone: false,
@@ -696,7 +827,7 @@ export class BotCommOrchestrator {
               target_bot_id: a.botId,
               role: "executor",
               assignment_task: a.taskText || "",
-              user_text: payload.user_text || plan.userText || "",
+              user_text: userText,
               triggered_by_type: "bot",
               triggered_by_id: targetBotId,
               triggered_by_name: botName,
@@ -705,7 +836,9 @@ export class BotCommOrchestrator {
         }
         this.worker?.nudge();
       } catch (err) {
-        if (Number(err?.status) !== 409) this.circuitBreaker.recordFailure(targetBotId);
+        if (!isBusySessionError(err) && Number(err?.status) !== 409) {
+          this.circuitBreaker.recordFailure(targetBotId);
+        }
         throw err;
       } finally {
         this.groupHub.setBotRunning(groupId, targetBotId, botName, false);
@@ -714,6 +847,15 @@ export class BotCommOrchestrator {
     }
 
     if (role === "executor") {
+      // Skip if this executor already finished (avoids busy loops after timeout/failure).
+      const prior = await this.db.listRoundProcess(groupId, roundId).catch(() => ({ items: [] }));
+      const priorItem = (prior.items || []).find(
+        (it) => it.bot_id === targetBotId && it.role === "executor",
+      );
+      if (priorItem && (priorItem.status === "done" || priorItem.status === "failed")) {
+        await this._maybeEnqueueConclusion({ user, groupId, roundId, detail });
+        return;
+      }
       this.groupHub.setBotRunning(groupId, targetBotId, botName, true);
       await this._markProcess(groupId, roundId, {
         botId: targetBotId,
@@ -730,55 +872,84 @@ export class BotCommOrchestrator {
           botName,
           taskText: payload.assignment_task || "",
           userText: payload.user_text || plan.userText || "",
-          contextText: (detail.messages || [])
-            .slice(-8)
-            .map((m) => "[" + m.sender_name + "] " + m.content)
-            .join("\n"),
+          contextText: "",
         });
-        const reply = await this.runBotTurnScoped(
-          user,
-          targetBotId,
-          prompt,
-          "group:" + groupId + ":exec:" + targetBotId,
-        );
+        const reply = await this.runBotTurnScoped(user, targetBotId, prompt, "group:" + groupId + ":exec:" + targetBotId);
+        const replyText = String(reply || "").trim();
+        if (replyText === "（回复超时）") {
+          // Terminal for this queue item: do not throw (avoids busy retry storms on the same session).
+          await this._markProcess(groupId, roundId, {
+            botId: targetBotId,
+            botName,
+            role: "executor",
+            taskText: payload.assignment_task || "",
+            status: "failed",
+            content: "executor_reply_timeout",
+            markEnd: true,
+          });
+          const freshT = await this._loadPlan(groupId, roundId);
+          await this._persistPlan(groupId, roundId, {
+            mode: freshT.mode || "work_group",
+            userText: freshT.userText || payload.user_text || "",
+            assignments: (freshT.assignments || []).map((a) =>
+              a.botId === targetBotId ? { ...a, status: "failed" } : a,
+            ),
+            summaryEnqueued: freshT.summaryEnqueued,
+            summaryDone: freshT.summaryDone,
+          });
+          await this._maybeEnqueueConclusion({ user, groupId, roundId, detail });
+          return;
+        }
         this.circuitBreaker.recordSuccess(targetBotId);
-        const replyText = String(reply || "").trim() || "（无回复内容）";
         await this._markProcess(groupId, roundId, {
           botId: targetBotId,
           botName,
           role: "executor",
+          taskText: payload.assignment_task || "",
           status: "done",
           content: replyText,
           markEnd: true,
         });
-        const nextAssignments = (plan.assignments || []).map((a) =>
-          a.botId === targetBotId ? { ...a, status: "replied" } : a,
+        const fresh = await this._loadPlan(groupId, roundId);
+        const nextAssignments = (fresh.assignments || []).map((a) =>
+          a.botId === targetBotId ? { ...a, status: "done" } : a,
         );
         await this._persistPlan(groupId, roundId, {
-          mode: plan.mode || "work_group",
-          userText: plan.userText || payload.user_text || "",
+          mode: fresh.mode || "work_group",
+          userText: fresh.userText || payload.user_text || "",
           assignments: nextAssignments,
-          summaryEnqueued: plan.summaryEnqueued,
-          summaryDone: plan.summaryDone,
+          summaryEnqueued: fresh.summaryEnqueued,
+          summaryDone: fresh.summaryDone,
         });
-        this.groupHub.broadcast(groupId, "process", {
-          round_id: roundId,
-          bot_id: targetBotId,
-          status: "done",
-        });
-        this.groupHub.broadcast(groupId, "assignments", { round_id: roundId, assignments: nextAssignments });
         await this._maybeEnqueueConclusion({ user, groupId, roundId, detail });
       } catch (err) {
+        if (isBusySessionError(err) || Number(err?.status) === 409) {
+          // Leave process as-is; queue will retry without counting as circuit failure.
+          throw err;
+        }
+        this.circuitBreaker.recordFailure(targetBotId);
         await this._markProcess(groupId, roundId, {
           botId: targetBotId,
           botName,
           role: "executor",
+          taskText: payload.assignment_task || "",
           status: "failed",
-          content: String(err?.message || err || "failed"),
+          content: String(err?.message || err).slice(0, 1000),
           markEnd: true,
-        }).catch(() => undefined);
-        if (Number(err?.status) !== 409) this.circuitBreaker.recordFailure(targetBotId);
-        throw err;
+        });
+        const freshF = await this._loadPlan(groupId, roundId);
+        await this._persistPlan(groupId, roundId, {
+          mode: freshF.mode || "work_group",
+          userText: freshF.userText || payload.user_text || "",
+          assignments: (freshF.assignments || []).map((a) =>
+            a.botId === targetBotId ? { ...a, status: "failed" } : a,
+          ),
+          summaryEnqueued: freshF.summaryEnqueued,
+          summaryDone: freshF.summaryDone,
+        });
+        await this._maybeEnqueueConclusion({ user, groupId, roundId, detail });
+        // Non-busy terminal failure: complete queue item (do not retry forever).
+        return;
       } finally {
         this.groupHub.setBotRunning(groupId, targetBotId, botName, false);
       }
@@ -786,46 +957,77 @@ export class BotCommOrchestrator {
     }
 
     if (role === "conclusion" || role === "summary") {
+      // Enqueue path already claimed summary_enqueued. Writer must not re-claim that flag
+      // (re-claim would always fail and skip posting while the queue item still completes).
+      const freshPlan = await this._loadPlan(groupId, roundId);
+      if (freshPlan.summaryDone) return;
+
+      // Refresh group messages for idempotent write
+      const latest = await this.db.getGroup(groupId).catch(() => detail);
+      const msgs = latest?.messages || detail.messages || [];
+      const existing = msgs.filter(
+        (m) =>
+          m.round_id === roundId &&
+          m.sender_type === "system" &&
+          (m.sender_id === "conclusion" || m.sender_id === "summary"),
+      );
+      if (existing.length) {
+        await this._persistPlan(groupId, roundId, {
+          mode: freshPlan.mode || plan.mode || "work_group",
+          userText: freshPlan.userText || plan.userText || "",
+          assignments: freshPlan.assignments || plan.assignments || [],
+          summaryEnqueued: true,
+          summaryDone: true,
+        });
+        return;
+      }
+
       this.groupHub.setBotRunning(groupId, targetBotId, botName, true);
       try {
         const proc = await this.db.listRoundProcess(groupId, roundId).catch(() => ({ items: [] }));
         const processText = (proc.items || [])
           .filter((it) => it.role === "executor")
-          .map(
-            (it) =>
-              "[@" +
-              (it.bot_name || it.bot_id) +
-              "] 任务：" +
-              (it.task_text || "") +
-              "\n状态：" +
-              it.status +
-              "\n结果：" +
-              (it.content || "（空）"),
-          )
+          .map((it) => "[" + (it.bot_name || it.bot_id) + "] (" + it.status + ") " + (it.content || ""))
           .join("\n\n");
         const prompt = buildConclusionPrompt({
           groupName: group.name,
           memberListText,
-          userText: plan.userText || payload.user_text || "",
+          userText: payload.user_text || plan.userText || "",
           processText,
-          contextText: (detail.messages || [])
-            .filter((m) => m.round_id === roundId)
-            .map((m) => "[" + m.sender_name + "] " + m.content)
-            .join("\n"),
+          contextText: "",
         });
         const reply = await this.runBotTurnScoped(user, targetBotId, prompt, "group:" + groupId + ":coord");
+        const replyText = String(reply || "").trim();
+        if (replyText === "（回复超时）") {
+          throw new Error("conclusion_reply_timeout");
+        }
         this.circuitBreaker.recordSuccess(targetBotId);
-        const replyText = String(reply || "").trim() || "（本轮暂无可用结论）";
-        await this._postConclusionMessage(groupId, roundId, replyText, botName);
+        const parsed = parseIntakeResult(replyText, botMembers);
+        if (parsed.action === "clarify") {
+          await this._postClarifyMessage(groupId, roundId, parsed.question, botName);
+          await this._persistPlan(groupId, roundId, {
+            mode: "awaiting_clarify",
+            userText: plan.userText || payload.user_text || "",
+            assignments: plan.assignments || [],
+            summaryEnqueued: false,
+            summaryDone: false,
+            clarifyQuestion: parsed.question,
+          });
+          return;
+        }
+        const conclusionText = parsed.action === "conclude" ? parsed.conclusionText : replyText;
+        await this._postConclusionMessage(groupId, roundId, conclusionText || "（本轮暂无可用结论）", botName);
         await this._persistPlan(groupId, roundId, {
           mode: plan.mode || "work_group",
-          userText: plan.userText || "",
+          userText: plan.userText || payload.user_text || "",
           assignments: plan.assignments || [],
           summaryEnqueued: true,
           summaryDone: true,
         });
       } catch (err) {
-        if (Number(err?.status) !== 409) this.circuitBreaker.recordFailure(targetBotId);
+        if (!isBusySessionError(err) && Number(err?.status) !== 409) {
+          this.circuitBreaker.recordFailure(targetBotId);
+        }
         throw err;
       } finally {
         this.groupHub.setBotRunning(groupId, targetBotId, botName, false);
@@ -833,60 +1035,43 @@ export class BotCommOrchestrator {
       return;
     }
 
-    // direct single-@ public reply
-    {
-      const hopRes = await this.db.incrementGroupHop(groupId, roundId);
-      if (!hopRes.allowed) {
-        if (hopRes.reason === "max_hops_exceeded") {
-          await this._postSystemNotice(
-            groupId,
-            roundId,
-            "已达本回合最大接力上限（" + hopRes.max_hops + " 跳）。",
-          );
-        }
-        return;
+    // Legacy / direct single-bot reply path
+    this.groupHub.setBotRunning(groupId, targetBotId, botName, true);
+    try {
+      const prompt = String(payload.prompt || payload.user_text || plan.userText || "").trim();
+      const reply = await this.runBotTurnScoped(user, targetBotId, prompt, "group:" + groupId + ":direct:" + targetBotId);
+      const replyText = String(reply || "").trim();
+      if (replyText && replyText !== "（回复超时）" && !isTrivialAck(replyText)) {
+        await this.postBotGroupMessage(user, groupId, targetBotId, replyText);
       }
-      this.groupHub.setBotRunning(groupId, targetBotId, botName, true);
-      try {
-        const prompt = buildExecutorPrompt({
-          groupName: group.name,
-          botName,
-          taskText: payload.assignment_task || payload.user_text || plan.userText || "",
-          userText: payload.user_text || plan.userText || "",
-          contextText: (detail.messages || [])
-            .slice(-12)
-            .map((m) => "[" + m.sender_name + "] " + m.content)
-            .join("\n"),
-        });
-        const reply = await this.runBotTurnScoped(user, targetBotId, prompt, "group:" + groupId);
-        this.circuitBreaker.recordSuccess(targetBotId);
-        const replyText = String(reply || "").trim() || "（无回复内容）";
-        const saved = await this.db.postGroupMessage(groupId, {
-          round_id: roundId,
-          sender_type: "bot",
-          sender_id: targetBotId,
-          sender_name: botName,
-          content: replyText,
-          mentions: [],
-        });
-        await this.db.updateMemberCursor(groupId, "bot", targetBotId, saved.message.id).catch(() => undefined);
-        this.groupHub.broadcast(groupId, "message", saved.message);
-      } catch (err) {
-        if (Number(err?.status) !== 409) this.circuitBreaker.recordFailure(targetBotId);
-        throw err;
-      } finally {
-        this.groupHub.setBotRunning(groupId, targetBotId, botName, false);
+      this.circuitBreaker.recordSuccess(targetBotId);
+    } catch (err) {
+      if (!isBusySessionError(err) && Number(err?.status) !== 409) {
+        this.circuitBreaker.recordFailure(targetBotId);
       }
+      throw err;
+    } finally {
+      this.groupHub.setBotRunning(groupId, targetBotId, botName, false);
     }
   }
 
-  async _persistPlan(groupId, roundId, { mode, userText, assignments, summaryEnqueued = false, summaryDone = false }) {
+  async _persistPlan(groupId, roundId, {
+    mode,
+    userText,
+    assignments,
+    summaryEnqueued = false,
+    summaryDone = false,
+    clarifyQuestion = "",
+  }) {
+    const prev = (this.roundPlans && this.roundPlans.get(groupId + "::" + roundId)) || {};
     const plan = {
-      mode: mode || "work_group",
-      user_text: userText || "",
-      assignments: assignments || [],
-      summary_enqueued: Boolean(summaryEnqueued),
-      summary_done: Boolean(summaryDone),
+      mode: mode || prev.mode || "work_group",
+      user_text: userText != null ? userText : prev.userText || "",
+      assignments: assignments != null ? assignments : prev.assignments || [],
+      // Never clear true flags from a stale writer
+      summary_enqueued: Boolean(summaryEnqueued) || Boolean(prev.summaryEnqueued),
+      summary_done: Boolean(summaryDone) || Boolean(prev.summaryDone),
+      clarify_question: clarifyQuestion || prev.clarifyQuestion || "",
     };
     if (!this.roundPlans) this.roundPlans = new Map();
     this.roundPlans.set(groupId + "::" + roundId, {
@@ -895,6 +1080,7 @@ export class BotCommOrchestrator {
       assignments: plan.assignments,
       summaryEnqueued: plan.summary_enqueued,
       summaryDone: plan.summary_done,
+      clarifyQuestion: plan.clarify_question,
     });
     await this.db.upsertRoundPlan(groupId, roundId, plan).catch(() => undefined);
     return plan;
@@ -906,7 +1092,7 @@ export class BotCommOrchestrator {
     const resp = await this.db.getRoundPlan(groupId, roundId).catch(() => null);
     const p = resp?.plan;
     if (!p) {
-      return { mode: "legacy", userText: "", assignments: [], summaryEnqueued: false, summaryDone: false };
+      return { mode: "legacy", userText: "", assignments: [], summaryEnqueued: false, summaryDone: false, clarifyQuestion: "" };
     }
     let assignments = p.assignments;
     if (!Array.isArray(assignments)) {
@@ -922,6 +1108,7 @@ export class BotCommOrchestrator {
       assignments,
       summaryEnqueued: Boolean(p.summary_enqueued),
       summaryDone: Boolean(p.summary_done),
+      clarifyQuestion: p.clarify_question || "",
     };
     if (!this.roundPlans) this.roundPlans = new Map();
     this.roundPlans.set(key, plan);
@@ -976,7 +1163,7 @@ export class BotCommOrchestrator {
 
   async _maybeEnqueueConclusion({ user, groupId, roundId, detail }) {
     const plan = await this._loadPlan(groupId, roundId);
-    if (plan.summaryEnqueued || plan.summaryDone) return;
+    if (plan.summaryDone) return;
     if (!plan.assignments?.length) return;
 
     const proc = await this.db.listRoundProcess(groupId, roundId).catch(() => ({ items: [] }));
@@ -988,6 +1175,10 @@ export class BotCommOrchestrator {
     });
     if (!allDone) return;
 
+    // Still-running executors: never conclude early
+    const anyRunning = items.some((it) => it.status === "running" || it.status === "pending");
+    if (anyRunning) return;
+
     const botMembers = (detail.members || []).filter((m) => m.member_type === "bot");
     const coord =
       detail.group.coordinator_bot_id ||
@@ -995,13 +1186,23 @@ export class BotCommOrchestrator {
       botMembers[0]?.member_id;
     if (!coord) return;
 
-    await this._persistPlan(groupId, roundId, {
-      mode: plan.mode || "work_group",
-      userText: plan.userText || "",
-      assignments: plan.assignments,
-      summaryEnqueued: true,
-      summaryDone: false,
-    });
+    let claimed = true;
+    if (typeof this.db.claimRoundConclusion === "function") {
+      const claim = await this.db.claimRoundConclusion(groupId, roundId).catch(() => null);
+      claimed = Boolean(claim?.claimed);
+    } else if (plan.summaryEnqueued) {
+      claimed = false;
+    } else {
+      await this._persistPlan(groupId, roundId, {
+        mode: plan.mode || "work_group",
+        userText: plan.userText || "",
+        assignments: plan.assignments,
+        summaryEnqueued: true,
+        summaryDone: false,
+      });
+    }
+    if (!claimed) return;
+
     await this.db.enqueueDispatch({
       kind: "group_relay",
       partition_key: groupBotPartitionKey(groupId, coord),
@@ -1132,18 +1333,37 @@ export class BotCommOrchestrator {
     return { ok: true, canceled_pending: haltRes.canceled_pending || 0 };
   }
 
-  async _postSystemNotice(groupId, roundId, content) {
+  async _postClarifyMessage(groupId, roundId, question, coordinatorName = "") {
     const saved = await this.db.postGroupMessage(groupId, {
       round_id: roundId,
       sender_type: "system",
-      sender_id: "system",
-      sender_name: "系统提示",
-      content,
+      sender_id: "clarify",
+      sender_name: coordinatorName ? "提问 · " + coordinatorName : "需要确认",
+      content: String(question || "").trim() || "请补充关键信息。",
       mentions: [],
     });
-    this.groupHub.broadcast(groupId, "message", saved.message);
-    this.groupHub.broadcast(groupId, "system", saved.message);
-    return saved.message;
+    const msg = { ...saved.message, kind: CLARIFY_KIND, message_kind: CLARIFY_KIND };
+    this.groupHub.broadcast(groupId, "message", msg);
+    this.groupHub.broadcast(groupId, "clarify", msg);
+    return msg;
+  }
+
+  async _recordProcessNotice(groupId, roundId, content) {
+    // System notices (熔断等) go to process only — default chat view stays clean.
+    await this._markProcess(groupId, roundId, {
+      botId: "system",
+      botName: "系统",
+      role: "system_notice",
+      status: "done",
+      content: String(content || "").trim(),
+      markStart: true,
+      markEnd: true,
+    });
+  }
+
+  async _postSystemNotice(groupId, roundId, content) {
+    // Default chat view hides system notices; keep them in process panel.
+    return this._recordProcessNotice(groupId, roundId, content);
   }
 
   async handleDeadLetter(item, err) {

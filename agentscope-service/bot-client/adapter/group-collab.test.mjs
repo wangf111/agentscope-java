@@ -72,6 +72,7 @@ test("executor prompt forbids cross-bot chatter", () => {
   assert.match(a, /查三家竞品价格/);
   assert.match(a, /不要 @ 其他 Bot/);
   assert.match(a, /不会直接出现在群聊/);
+  assert.doesNotMatch(a, /不要向用户追问/);
 });
 
 test("intake prompt asks for assignments only", () => {
@@ -81,8 +82,10 @@ test("intake prompt asks for assignments only", () => {
     userText: "做竞品对比",
   });
   assert.match(d, /协调 Bot/);
-  assert.match(d, /@名字/);
+  assert.match(d, /action":"assign"/);
   assert.match(d, /不要自己长篇作答/);
+  assert.doesNotMatch(d, /不要追问用户/);
+  assert.match(d, /关键信息/);
 });
 
 test("conclusion prompt requires 结果/依据/未完成", () => {
@@ -97,6 +100,8 @@ test("conclusion prompt requires 结果/依据/未完成", () => {
   assert.match(s, /【依据】/);
   assert.match(s, /【未完成】/);
   assert.match(s, /不要再 @ 任何 Bot/);
+  assert.doesNotMatch(s, /不要让用户再追问才能用/);
+  assert.match(s, /可直接发老板/);
 });
 
 test("message kind helpers", () => {
@@ -112,4 +117,63 @@ test("per-bot partition keys differ for parallel executors", () => {
   const b = groupBotPartitionKey("g1", "bot-b");
   assert.notEqual(a, b);
   assert.match(a, /^group:g1:bot:bot-a$/);
+});
+
+import {
+  parseIntakeResult,
+  selectIndependentAssignments,
+  isBusySessionError,
+  isClarifyMessage,
+  isProcessSystemNotice,
+  extractJsonObject,
+} from "./group-collab.mjs";
+
+test("parseIntakeResult clarify json", () => {
+  const r = parseIntakeResult('{"action":"clarify","question":"请给出三家竞品名称？"}', [
+    { member_id: "b1", display_name: "调研员" },
+  ]);
+  assert.equal(r.ok, true);
+  assert.equal(r.action, "clarify");
+  assert.match(r.question, /三家/);
+});
+
+test("parseIntakeResult assign json independent", () => {
+  const members = [
+    { member_id: "b1", display_name: "调研员" },
+    { member_id: "b2", display_name: "分析师" },
+  ];
+  const r = parseIntakeResult(
+    '{"action":"assign","assignments":[{"bot":"调研员","task":"整理A/B/C对比","depends_on":[]},{"bot":"分析师","task":"风险与口径","depends_on":[]}]}',
+    members,
+  );
+  assert.equal(r.ok, true);
+  assert.equal(r.action, "assign");
+  assert.equal(r.assignments.length, 2);
+  assert.equal(selectIndependentAssignments(r.assignments).length, 2);
+});
+
+test("parseIntakeResult does not invent fallback tasks", () => {
+  const r = parseIntakeResult("我来想想怎么分", [
+    { member_id: "b1", display_name: "调研员" },
+    { member_id: "b2", display_name: "分析师" },
+  ]);
+  assert.equal(r.ok, false);
+});
+
+test("isBusySessionError recognizes 503 managed session is busy", () => {
+  const err = new Error("managed session is busy");
+  err.status = 503;
+  assert.equal(isBusySessionError(err), true);
+  const msgOnly = new Error("managed session is busy");
+  assert.equal(isBusySessionError(msgOnly), true);
+  const other = new Error("boom");
+  other.status = 500;
+  assert.equal(isBusySessionError(other), false);
+});
+
+test("clarify and process notice helpers", () => {
+  assert.equal(isClarifyMessage({ sender_type: "system", sender_id: "clarify" }), true);
+  assert.equal(isProcessSystemNotice({ sender_type: "system", sender_id: "system" }), true);
+  assert.equal(isProcessSystemNotice({ sender_type: "system", sender_id: "intake" }), false);
+  assert.ok(extractJsonObject('note {"action":"clarify","question":"x?"} trailing'));
 });

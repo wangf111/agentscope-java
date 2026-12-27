@@ -108,12 +108,32 @@ export class PlazaDbClient {
 
   // Dispatch Queue
   enqueueDispatch(payload) { return this.request("POST", "/queue/enqueue", payload); }
-  claimDispatch(leaseMs = 60_000) { return this.request("POST", "/queue/claim", { lease_ms: leaseMs }); }
-  completeDispatch(id) { return this.request("POST", `/queue/${encodeURIComponent(id)}/complete`); }
-  retryDispatch(id, delayMs, error) { return this.request("POST", `/queue/${encodeURIComponent(id)}/retry`, { delay_ms: delayMs, error: String(error || "") }); }
+  claimDispatch(leaseMs = 180_000) { return this.request("POST", "/queue/claim", { lease_ms: leaseMs }); }
+  renewDispatch(id, leaseMs = 180_000, executionToken = "") {
+    return this.request("POST", `/queue/${encodeURIComponent(id)}/renew`, {
+      lease_ms: leaseMs,
+      execution_token: executionToken || "",
+    });
+  }
+  completeDispatch(id, executionToken = "") {
+    return this.request("POST", `/queue/${encodeURIComponent(id)}/complete`, {
+      execution_token: executionToken || "",
+    });
+  }
+  retryDispatch(id, delayMs, error, executionToken = "", opts = {}) {
+    return this.request("POST", `/queue/${encodeURIComponent(id)}/retry`, {
+      delay_ms: delayMs,
+      error: String(error || ""),
+      execution_token: executionToken || "",
+      busy: Boolean(opts?.busy),
+    });
+  }
   deadLetterDispatch(id, error) { return this.request("POST", `/queue/${encodeURIComponent(id)}/dead-letter`, { error: String(error || "") }); }
   cancelDispatch(groupId, excludeRoundId = "") { return this.request("POST", "/queue/cancel", { group_id: groupId, exclude_round_id: excludeRoundId }); }
   queueStats() { return this.request("GET", "/queue/stats"); }
+  claimRoundConclusion(groupId, roundId) {
+    return this.request("POST", `/groups/${encodeURIComponent(groupId)}/rounds/${encodeURIComponent(roundId)}/claim-conclusion`, {});
+  }
 
   // Group round plan + process (collapsed work trail)
   upsertRoundPlan(groupId, roundId, plan) {

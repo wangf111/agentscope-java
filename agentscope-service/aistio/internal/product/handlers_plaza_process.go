@@ -59,6 +59,12 @@ CREATE TABLE IF NOT EXISTS cp.plaza_group_round_process (
 );
 CREATE INDEX IF NOT EXISTS idx_plaza_group_round_process_round
     ON cp.plaza_group_round_process (group_id, round_id, created_at);
+
+-- Incremental: queue execution token + one conclusion per round (non-destructive)
+ALTER TABLE cp.plaza_dispatch_queue ADD COLUMN IF NOT EXISTS execution_token TEXT NOT NULL DEFAULT '';
+CREATE UNIQUE INDEX IF NOT EXISTS idx_plaza_one_conclusion_per_round
+    ON cp.plaza_group_messages (group_id, round_id)
+    WHERE sender_type = 'system' AND sender_id IN ('conclusion', 'summary');
 `
 
 type plazaRoundPlan struct {
@@ -132,8 +138,8 @@ func (s *Server) plazaUpsertRoundPlan(c *gin.Context) {
 		    mode = EXCLUDED.mode,
 		    user_text = EXCLUDED.user_text,
 		    assignments_json = EXCLUDED.assignments_json,
-		    summary_enqueued = EXCLUDED.summary_enqueued,
-		    summary_done = EXCLUDED.summary_done,
+		    summary_enqueued = cp.plaza_group_round_plans.summary_enqueued OR EXCLUDED.summary_enqueued,
+		    summary_done = cp.plaza_group_round_plans.summary_done OR EXCLUDED.summary_done,
 		    updated_at = NOW()
 	`, groupID, roundID, mode, body.UserText, string(assignments), enqueued, done)
 	if err != nil {
@@ -229,7 +235,12 @@ func (s *Server) plazaUpsertRoundProcess(c *gin.Context) {
 		ON CONFLICT (group_id, round_id, bot_id, role) DO UPDATE SET
 		    bot_name = COALESCE(NULLIF(EXCLUDED.bot_name, ''), cp.plaza_group_round_process.bot_name),
 		    task_text = CASE WHEN EXCLUDED.task_text <> '' THEN EXCLUDED.task_text ELSE cp.plaza_group_round_process.task_text END,
-		    status = EXCLUDED.status,
+		    status = CASE
+		        WHEN cp.plaza_group_round_process.status IN ('done', 'failed')
+		             AND EXCLUDED.status = 'running'
+		        THEN cp.plaza_group_round_process.status
+		        ELSE EXCLUDED.status
+		    END,
 		    content = CASE WHEN EXCLUDED.content <> '' THEN EXCLUDED.content ELSE cp.plaza_group_round_process.content END,
 		    started_at = CASE
 		        WHEN $10 AND cp.plaza_group_round_process.started_at IS NULL THEN NOW()
@@ -296,4 +307,27 @@ func (s *Server) loadRoundProcessItem(ctx context.Context, groupID, roundID, bot
 		return nil, err
 	}
 	return &it, nil
+}
+
+
+func (s *Server) plazaClaimRoundConclusion(c *gin.Context) {
+	groupID := c.Param("id")
+	roundID := c.Param("roundId")
+	if strings.TrimSpace(groupID) == "" || strings.TrimSpace(roundID) == "" {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "group_id and round_id required"})
+		return
+	}
+	ctx := c.Request.Context()
+	tag, err := s.db.Pool.Exec(ctx, `
+		UPDATE cp.plaza_group_round_plans
+		SET summary_enqueued = TRUE, updated_at = NOW()
+		WHERE group_id = $1 AND round_id = $2 AND summary_enqueued = FALSE AND summary_done = FALSE
+	`, groupID, roundID)
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		return
+	}
+	claimed := tag.RowsAffected() > 0
+	plan, _ := s.loadRoundPlan(ctx, groupID, roundID)
+	c.JSON(http.StatusOK, gin.H{"claimed": claimed, "plan": plan})
 }

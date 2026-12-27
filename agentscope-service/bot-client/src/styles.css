@@ -1621,6 +1621,22 @@ img { display: block; }
 .intake-card {
   border-color: rgba(52, 199, 89, 0.28);
 }
+
+.clarify-card {
+  border-color: rgba(255, 149, 0, 0.35);
+  background: linear-gradient(180deg, rgba(255, 149, 0, 0.08), rgba(255, 255, 255, 0.92));
+}
+.clarify-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 600;
+  color: #9a5b00;
+  background: rgba(255, 149, 0, 0.16);
+}
+
 .conclusion-card {
   border-color: rgba(0, 102, 214, 0.28);
 }
