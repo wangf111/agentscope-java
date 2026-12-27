@@ -397,6 +397,37 @@ export const api = {
     request<any>(`/bot-plaza/bots/${agentId}/connectors/${encodeURIComponent(bindingId)}`, {
       method: "DELETE",
     }),
+  globalConnectors: (scope: "all" | "org" | "personal" = "all") =>
+    request<any>(`/bot-plaza/global-connectors?scope=${encodeURIComponent(scope)}`),
+  createGlobalConnector: (body: Record<string, unknown>) =>
+    request<any>("/bot-plaza/global-connectors", {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
+  patchGlobalConnector: (connectorId: string, body: Record<string, unknown>) =>
+    request<any>(`/bot-plaza/global-connectors/${encodeURIComponent(connectorId)}`, {
+      method: "PATCH",
+      body: JSON.stringify(body),
+    }),
+  deleteGlobalConnector: (connectorId: string) =>
+    request<any>(`/bot-plaza/global-connectors/${encodeURIComponent(connectorId)}`, {
+      method: "DELETE",
+    }),
+  testGlobalConnector: (connectorId: string) =>
+    request<any>(`/bot-plaza/global-connectors/${encodeURIComponent(connectorId)}/test`, {
+      method: "POST",
+      body: JSON.stringify({}),
+    }),
+  botConnectorPolicy: (agentId: string) =>
+    request<any>(`/bot-plaza/bots/${encodeURIComponent(agentId)}/connector-policy`),
+  updateBotConnectorPolicy: (
+    agentId: string,
+    body: { mode: "inherit_all" | "allowlist"; allowedConnectorIds: string[] },
+  ) =>
+    request<any>(`/bot-plaza/bots/${encodeURIComponent(agentId)}/connector-policy`, {
+      method: "PUT",
+      body: JSON.stringify(body),
+    }),
   botMcp: (agentId: string) =>
     request<any>(`/bot-plaza/bots/${agentId}/mcp`),
   saveBotMcp: (agentId: string, mcp_servers: unknown[]) =>

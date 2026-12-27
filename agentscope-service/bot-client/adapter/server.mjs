@@ -42,6 +42,13 @@ import {
   createBotConnector,
   updateBotConnector,
   deleteBotConnector,
+  listGlobalConnectors,
+  createGlobalConnector,
+  updateGlobalConnector,
+  deleteGlobalConnector,
+  testGlobalConnector,
+  getBotConnectorPolicy,
+  updateBotConnectorPolicy,
   createConnectorSubmission,
   listMyConnectorSubmissions,
   updateConnectorSubmission,
@@ -82,6 +89,7 @@ import {
   redactSecretsDeep,
   forwardedDefaultAgentId,
   buildConnectorBindingPayload,
+  buildGlobalConnectorPayload,
   sanitizeConnectorBindingResponse,
 } from "./plaza-config.mjs";
 import {
@@ -2276,6 +2284,107 @@ async function handle(req, res) {
       return;
     }
     return fail(res, 405, "不支持的连接器提交审批操作");
+  }
+
+  const sanitizeGlobalConnector = (item) => {
+    const clean = sanitizeConnectorBindingResponse(item);
+    if (clean && typeof clean === "object" && clean.template && typeof clean.template === "object") {
+      clean.template = sanitizeConnectorTemplateResponse(clean.template);
+    }
+    return clean;
+  };
+
+  const globalConnectorTestMatch = pathname.match(/^\/bot-plaza\/global-connectors\/([^/]+)\/test$/);
+  if (globalConnectorTestMatch && method === "POST") {
+    const connectorId = decodeURIComponent(globalConnectorTestMatch[1]);
+    const upstreamToken = canManageBots(user) && !user.is_platform_admin ? await getAistioAdminToken() : user.token;
+    const result = await testGlobalConnector(upstreamToken, connectorId, { realActorUserId: user.id });
+    json(res, 200, result);
+    return;
+  }
+
+  const globalConnectorMatch = pathname.match(/^\/bot-plaza\/global-connectors(?:\/([^/]+))?$/);
+  if (globalConnectorMatch) {
+    const connectorId = globalConnectorMatch[1] ? decodeURIComponent(globalConnectorMatch[1]) : "";
+    if (method === "GET" && !connectorId) {
+      const scope = url.searchParams.get("scope") || "all";
+      const { items, canManageOrg } = await listGlobalConnectors(user.token, { scope, realActorUserId: user.id });
+      json(res, 200, {
+        items: items.map(sanitizeGlobalConnector),
+        canManageOrg: Boolean(canManageOrg) || canManageBots(user),
+      });
+      return;
+    }
+    if (method === "POST" && !connectorId) {
+      const body = await readJson(req);
+      const payload = buildGlobalConnectorPayload(body);
+      const scope = payload.scope || "personal";
+      payload.scope = scope;
+      if (scope === "org") {
+        requireEnterpriseRole(user, "bot_admin", "admin");
+        const upstreamToken = user.is_platform_admin ? user.token : await getAistioAdminToken();
+        const created = await createGlobalConnector(upstreamToken, payload, { realActorUserId: user.id });
+        json(res, 201, sanitizeGlobalConnector(created));
+        return;
+      }
+      const created = await createGlobalConnector(user.token, payload, { realActorUserId: user.id });
+      json(res, 201, sanitizeGlobalConnector(created));
+      return;
+    }
+    if (method === "PATCH" && connectorId) {
+      const body = await readJson(req);
+      const payload = buildGlobalConnectorPayload(body);
+      const upstreamToken = canManageBots(user) && !user.is_platform_admin ? await getAistioAdminToken() : user.token;
+      const updated = await updateGlobalConnector(upstreamToken, connectorId, payload, { realActorUserId: user.id });
+      json(res, 200, sanitizeGlobalConnector(updated));
+      return;
+    }
+    if (method === "DELETE" && connectorId) {
+      const upstreamToken = canManageBots(user) && !user.is_platform_admin ? await getAistioAdminToken() : user.token;
+      const deleted = await deleteGlobalConnector(upstreamToken, connectorId, { realActorUserId: user.id });
+      json(res, 200, deleted);
+      return;
+    }
+    return fail(res, 405, "不支持的全局连接器操作");
+  }
+
+  const botConnectorPolicyMatch = pathname.match(/^\/bot-plaza\/bots\/([^/]+)\/connector-policy$/);
+  if (botConnectorPolicyMatch) {
+    const agentId = botConnectorPolicyMatch[1];
+    const sanitizePolicy = (data) => {
+      if (!data || typeof data !== "object") return data;
+      return {
+        ...data,
+        effectiveGlobalConnectors: Array.isArray(data.effectiveGlobalConnectors)
+          ? data.effectiveGlobalConnectors.map(sanitizeGlobalConnector)
+          : [],
+        availableGlobalConnectors: Array.isArray(data.availableGlobalConnectors)
+          ? data.availableGlobalConnectors.map(sanitizeGlobalConnector)
+          : [],
+      };
+    };
+    if (method === "GET") {
+      const data = await getBotConnectorPolicy(user.token, agentId, { realActorUserId: user.id });
+      json(res, 200, sanitizePolicy(data));
+      return;
+    }
+    if (method === "PUT") {
+      const body = await readJson(req);
+      const updated = await updateBotConnectorPolicy(
+        user.token,
+        agentId,
+        {
+          mode: typeof body?.mode === "string" ? body.mode.trim() : "inherit_all",
+          allowedConnectorIds: Array.isArray(body?.allowedConnectorIds)
+            ? body.allowedConnectorIds.filter((id) => typeof id === "string" && id.trim()).map((id) => id.trim())
+            : [],
+        },
+        { realActorUserId: user.id },
+      );
+      json(res, 200, sanitizePolicy(updated));
+      return;
+    }
+    return fail(res, 405, "不支持的 Bot 连接器策略操作");
   }
 
   const botConnectorMatch = pathname.match(/^\/bot-plaza\/bots\/([^/]+)\/connectors(?:\/([^/]+))?$/);

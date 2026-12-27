@@ -2193,11 +2193,12 @@ function Detail({
                   setMcpUrl={setMcpUrl}
                   mcpError={mcpError}
                   setMcpError={setMcpError}
+                  onOpenConnectorCenter={() => onOpen({ kind: "connectors" })}
                 />
               ) : (
                 <>
                   <h3>连接器（MCP）</h3>
-                  <div className="muted">打开一个 Bot 后可从连接器市场选配、填参与启停。</div>
+                  <div className="muted">打开一个 Bot 后可查看全局连接器生效状态并按需配置白名单。</div>
                 </>
               )}
             </div>

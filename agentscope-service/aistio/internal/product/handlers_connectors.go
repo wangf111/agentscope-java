@@ -467,6 +467,7 @@ func (s *Server) registerConnectors(r gin.IRouter) {
 
 	r.GET("/api/internal/agents/:ownerId/:agentId/connectors/runtime", s.internalAgentConnectorsRuntime)
 	r.GET("/api/internal/connectors/runtime", s.internalAgentConnectorsRuntime)
+	s.registerGlobalConnectors(r)
 }
 
 func normalizeConnectorTransport(transport string) (string, error) {
@@ -1480,24 +1481,11 @@ func (s *Server) internalAgentConnectorsRuntime(c *gin.Context) {
 		writeErr(c, http.StatusBadRequest, "agent id and ownerId are required")
 		return
 	}
-	bindings, err := s.loadBotConnectorBindings(c.Request.Context(), ownerID, agentID, true)
+	servers, revision, err := s.resolveRuntimeConnectors(c.Request.Context(), ownerID, agentID)
 	if err != nil {
 		writeErr(c, http.StatusInternalServerError, err.Error())
 		return
 	}
-	servers := make([]runtimeConnectorServer, 0, len(bindings))
-	for _, b := range bindings {
-		secrets, err := s.decryptConnectorSecrets(b.SecretsCiphertext)
-		if err != nil {
-			continue
-		}
-		spec, err := renderConnectorSpec(b.Template, b.ServerName, b.Params, secrets)
-		if err != nil {
-			continue
-		}
-		servers = append(servers, spec)
-	}
-	revision := computeRuntimeConnectorsRevision(bindings)
 	c.JSON(http.StatusOK, gin.H{
 		"ownerId":  ownerID,
 		"agentId":  agentID,
