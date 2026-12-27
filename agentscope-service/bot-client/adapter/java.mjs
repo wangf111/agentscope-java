@@ -460,6 +460,75 @@ export async function deleteBotConnector(token, agentId, bindingId) {
   );
 }
 
+export async function listGlobalConnectors(token, { scope = "all", realActorUserId = "", baseUrl = "" } = {}) {
+  const qs = scope && scope !== "all" ? `?scope=${encodeURIComponent(scope)}` : "";
+  const data = await javaFetch(`/api/global-connectors${qs}`, {
+    token,
+    headers: realActorHeaders(realActorUserId),
+    baseUrl: baseUrl || resolveControlBase(),
+  });
+  const items = Array.isArray(data?.items) ? data.items : Array.isArray(data) ? data : [];
+  const canManageOrg = Boolean(data?.canManageOrg);
+  return { items, canManageOrg };
+}
+
+export async function createGlobalConnector(token, body, { realActorUserId = "", baseUrl = "" } = {}) {
+  return javaFetch("/api/global-connectors", {
+    method: "POST",
+    token,
+    body,
+    headers: realActorHeaders(realActorUserId),
+    baseUrl: baseUrl || resolveControlBase(),
+  });
+}
+
+export async function updateGlobalConnector(token, connectorId, body, { realActorUserId = "", baseUrl = "" } = {}) {
+  return javaFetch(`/api/global-connectors/${encodeURIComponent(connectorId)}`, {
+    method: "PATCH",
+    token,
+    body,
+    headers: realActorHeaders(realActorUserId),
+    baseUrl: baseUrl || resolveControlBase(),
+  });
+}
+
+export async function deleteGlobalConnector(token, connectorId, { realActorUserId = "", baseUrl = "" } = {}) {
+  return javaFetch(`/api/global-connectors/${encodeURIComponent(connectorId)}`, {
+    method: "DELETE",
+    token,
+    headers: realActorHeaders(realActorUserId),
+    baseUrl: baseUrl || resolveControlBase(),
+  });
+}
+
+export async function testGlobalConnector(token, connectorId, { realActorUserId = "", baseUrl = "" } = {}) {
+  return javaFetch(`/api/global-connectors/${encodeURIComponent(connectorId)}/test`, {
+    method: "POST",
+    token,
+    body: {},
+    headers: realActorHeaders(realActorUserId),
+    baseUrl: baseUrl || resolveControlBase(),
+  });
+}
+
+export async function getBotConnectorPolicy(token, agentId, { realActorUserId = "", baseUrl = "" } = {}) {
+  return javaFetch(`/api/agents/${encodeURIComponent(agentId)}/connector-policy`, {
+    token,
+    headers: realActorHeaders(realActorUserId),
+    baseUrl: baseUrl || resolveControlBase(),
+  });
+}
+
+export async function updateBotConnectorPolicy(token, agentId, body, { realActorUserId = "", baseUrl = "" } = {}) {
+  return javaFetch(`/api/agents/${encodeURIComponent(agentId)}/connector-policy`, {
+    method: "PUT",
+    token,
+    body,
+    headers: realActorHeaders(realActorUserId),
+    baseUrl: baseUrl || resolveControlBase(),
+  });
+}
+
 export async function createConnectorSubmission(token, body) {
   return javaFetch("/api/connectors/submissions", { method: "POST", token, body });
 }

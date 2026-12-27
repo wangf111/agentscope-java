@@ -859,7 +859,7 @@ export function Sidebar({
         {userMenu ? (
           <div className="user-menu">
             <button className="sheet-item" onClick={() => { setUserMenu(false); onPlaza(); }}>Bot 广场</button>
-            <button className="sheet-item" onClick={() => { setUserMenu(false); onConnectors(); }}>连接器市场</button>
+            <button className="sheet-item" onClick={() => { setUserMenu(false); onConnectors(); }}>连接器中心</button>
             {onUserMemory ? (
               <button className="sheet-item" onClick={() => { setUserMenu(false); onUserMemory(); }}>我的记忆</button>
             ) : null}

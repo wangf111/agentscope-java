@@ -139,3 +139,82 @@ test("F2: connector template & submission response sanitization masks literal se
   assert.equal(sub.manifest.headersTemplate.Authorization, "Bearer ****");
   assert.equal(sub.manifest.headersTemplate["X-Keep"], "Bearer {{KEEP_ME}}");
 });
+
+import {
+  listGlobalConnectors,
+  createGlobalConnector,
+  updateGlobalConnector,
+  deleteGlobalConnector,
+  testGlobalConnector,
+  getBotConnectorPolicy,
+  updateBotConnectorPolicy,
+} from "./java.mjs";
+import { buildGlobalConnectorPayload, sanitizeConnectorBindingResponse } from "./plaza-config.mjs";
+
+test("PR #13: global connector & bot policy adapter proxy passes real-actor headers and sanitizes secrets", async (t) => {
+  const hits = [];
+  const ctrl = await listenServer((req, res) => {
+    let raw = "";
+    req.on("data", (chunk) => { raw += chunk; });
+    req.on("end", () => {
+      hits.push({
+        method: req.method,
+        url: req.url,
+        internalToken: req.headers["x-builder-internal-token"] || "",
+        realActor: req.headers["x-builder-real-actor"] || "",
+        body: raw ? JSON.parse(raw) : null,
+      });
+      res.writeHead(200, { "Content-Type": "application/json" });
+      res.end(JSON.stringify({ ok: true, items: [], canManageOrg: true, mode: "allowlist", allowedConnectorIds: ["gc_1"] }));
+    });
+  });
+
+  const prevControl = process.env.PLAZA_CONTROL_BASE;
+  const prevInternal = process.env.BUILDER_INTERNAL_TOKEN;
+  process.env.PLAZA_CONTROL_BASE = ctrl.url;
+  process.env.BUILDER_INTERNAL_TOKEN = "test-pr13-internal-token";
+
+  t.after(async () => {
+    if (prevControl === undefined) delete process.env.PLAZA_CONTROL_BASE;
+    else process.env.PLAZA_CONTROL_BASE = prevControl;
+    if (prevInternal === undefined) delete process.env.BUILDER_INTERNAL_TOKEN;
+    else process.env.BUILDER_INTERNAL_TOKEN = prevInternal;
+    await new Promise((r) => ctrl.server.close(r));
+  });
+
+  const payload = buildGlobalConnectorPayload({
+    scope: "ORG",
+    templateId: "github-mcp",
+    serverName: "gh-org",
+    displayName: "企业 GitHub",
+    enabled: true,
+    secrets: { token: "********", apiKey: "real-secret-value" },
+  });
+  assert.equal(payload.scope, "org");
+  assert.equal(payload.displayName, "企业 GitHub");
+  assert.equal(payload.secrets.token, undefined, "masked secret should be dropped on payload build");
+  assert.equal(payload.secrets.apiKey, "real-secret-value");
+
+  const sanitized = sanitizeConnectorBindingResponse({
+    connectorId: "gc_1",
+    secrets: { apiKey: "real-secret-value" },
+  });
+  assert.equal(sanitized.secrets.apiKey, "********");
+
+  await listGlobalConnectors("jwt-1", { scope: "personal", realActorUserId: "u-1" });
+  await createGlobalConnector("jwt-1", payload, { realActorUserId: "u-1" });
+  await updateGlobalConnector("jwt-1", "gc_1", { enabled: false }, { realActorUserId: "u-1" });
+  await testGlobalConnector("jwt-1", "gc_1", { realActorUserId: "u-1" });
+  await deleteGlobalConnector("jwt-1", "gc_1", { realActorUserId: "u-1" });
+  await getBotConnectorPolicy("jwt-1", "bot-1", { realActorUserId: "u-1" });
+  await updateBotConnectorPolicy("jwt-1", "bot-1", { mode: "allowlist", allowedConnectorIds: ["gc_1"] }, { realActorUserId: "u-1" });
+
+  assert.equal(hits.length, 7);
+  for (const h of hits) {
+    assert.equal(h.internalToken, "test-pr13-internal-token");
+    assert.equal(h.realActor, "u-1");
+  }
+  assert.equal(hits[0].url, "/api/global-connectors?scope=personal");
+  assert.equal(hits[3].url, "/api/global-connectors/gc_1/test");
+  assert.equal(hits[6].url, "/api/agents/bot-1/connector-policy");
+});

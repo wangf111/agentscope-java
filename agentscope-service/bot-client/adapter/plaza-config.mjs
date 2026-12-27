@@ -410,6 +410,17 @@ export function buildConnectorBindingPayload(body = {}) {
   return payload;
 }
 
+export function buildGlobalConnectorPayload(body = {}) {
+  const payload = buildConnectorBindingPayload(body);
+  if (typeof body.scope === "string" && body.scope.trim()) {
+    payload.scope = body.scope.trim().toLowerCase();
+  }
+  if (typeof body.displayName === "string") {
+    payload.displayName = body.displayName.trim();
+  }
+  return payload;
+}
+
 export function sanitizeConnectorBindingResponse(binding) {
   if (!binding || typeof binding !== "object") return binding;
   const secrets = {};

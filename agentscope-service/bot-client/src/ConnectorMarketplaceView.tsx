@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { api } from "./api";
 import { ConnectorApprovalPanel } from "./ConnectorApprovalPanel";
+import { GlobalConnectorsPanel } from "./GlobalConnectorsPanel";
 
 type ParamField = {
   key: string;
@@ -35,7 +36,8 @@ export function ConnectorMarketplaceView({
 }) {
   const allowTemplates = canManageTemplates ?? isAdmin;
   const allowReview = canReview ?? isAdmin;
-  const [activeTab, setActiveTab] = useState<"browse" | "mine" | "admin">("browse");
+  const [activeTab, setActiveTab] = useState<"global" | "browse" | "mine" | "admin">("global");
+  const [presetGlobalTemplateId, setPresetGlobalTemplateId] = useState("");
   const [pendingCount, setPendingCount] = useState(0);
   const [templates, setTemplates] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
@@ -201,8 +203,8 @@ export function ConnectorMarketplaceView({
     <div className="cm-page">
       <header className="cm-header">
         <div className="cm-header-text">
-          <h2>连接器市场</h2>
-          <p>浏览、提交与审批远程 MCP 连接器模板；在任意 Bot 详情右侧栏即可一键选配、填参与启停。</p>
+          <h2>连接器中心</h2>
+          <p>全局开启后全平台所有 Bot 默认可用，无需逐个 Bot 重复配置；如需收敛权限可在单个 Bot 右侧栏按需设置白名单。</p>
         </div>
         <div className="cm-header-actions">
           {allowTemplates && activeTab === "browse" && (
@@ -220,13 +222,20 @@ export function ConnectorMarketplaceView({
         </div>
       </header>
 
-      <nav className="cm-tabs" aria-label="连接器市场视图切换">
+      <nav className="cm-tabs" aria-label="连接器中心视图切换">
+        <button
+          type="button"
+          className={`cm-tab ${activeTab === "global" ? "active" : ""}`}
+          onClick={() => setActiveTab("global")}
+        >
+          全局连接器
+        </button>
         <button
           type="button"
           className={`cm-tab ${activeTab === "browse" ? "active" : ""}`}
           onClick={() => setActiveTab("browse")}
         >
-          浏览市场
+          连接器市场
         </button>
         {allowTemplates && (
           <button
@@ -248,6 +257,14 @@ export function ConnectorMarketplaceView({
           </button>
         )}
       </nav>
+
+      {activeTab === "global" && (
+        <GlobalConnectorsPanel
+          templates={templates}
+          initialTemplateId={presetGlobalTemplateId}
+          onClearInitialTemplate={() => setPresetGlobalTemplateId("")}
+        />
+      )}
 
       {activeTab === "mine" && allowTemplates && (
         <ConnectorApprovalPanel mode="mine" onApproved={() => void load()} />
@@ -568,6 +585,18 @@ export function ConnectorMarketplaceView({
 
                     <div className="cm-card-foot">
                       <div className="cm-card-actions">
+                        {tpl.published && (
+                          <button
+                            type="button"
+                            className="cm-btn cm-btn-sm cm-btn-primary"
+                            onClick={() => {
+                              setPresetGlobalTemplateId(tpl.templateId);
+                              setActiveTab("global");
+                            }}
+                          >
+                            启用到全局
+                          </button>
+                        )}
                         <button
                           type="button"
                           className="cm-btn cm-btn-sm"
