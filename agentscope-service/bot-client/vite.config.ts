@@ -1,7 +1,7 @@
 import { defineConfig } from "vite";
 import react from "@vitejs/plugin-react";
 
-const adapter = "http://127.0.0.1:52775";
+const adapter = process.env.BOT_ADAPTER_URL || "http://127.0.0.1:52775";
 
 export default defineConfig({
   plugins: [react()],

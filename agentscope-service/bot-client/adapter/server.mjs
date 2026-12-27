@@ -121,6 +121,7 @@ import { handleModelConfigRoute } from "./model-config-routes.mjs";
 import { checkQuotaBeforeChat, handleQuotaAuditRoute } from "./quota-audit-routes.mjs";
 import { createTemplatesKbControlClient, handleTemplatesKbRoute } from "./templates-kb-routes.mjs";
 import { createDingtalkBriefingControlClient, handleDingtalkBriefingRoute, handlePlazaChannelCreate } from "./dingtalk-briefing-routes.mjs";
+import { createDwsAvatarControlClient, handleDwsAvatarRoute } from "./dws-avatar-routes.mjs";
 import { injectSharedKnowledgeContextForTurn } from "./shared-kb-store.mjs";
 import { createDesktopReleaseManager } from "./desktop-releases.mjs";
 import { captureExplicitTurnMemories, handleBotMemoryRoute, injectMemoryContextForTurn } from "./bot-memory-routes.mjs";
@@ -132,6 +133,7 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(__dirname, "..");
 const templatesKbControl = createTemplatesKbControlClient();
 const dingtalkBriefingControl = createDingtalkBriefingControlClient();
+const dwsAvatarControl = createDwsAvatarControlClient();
 const DATA_DIR = process.env.BOT_DATA_DIR || path.join(ROOT, "data");
 const desktopReleases = createDesktopReleaseManager({ dataDir: DATA_DIR });
 const PORT = Number(process.env.BOT_ADAPTER_PORT || 52775);
@@ -1068,6 +1070,20 @@ async function handle(req, res) {
     method,
     user,
     controlClient: dingtalkBriefingControl,
+    json,
+    fail,
+    readJson,
+  })) {
+    return;
+  }
+  if (await handleDwsAvatarRoute({
+    req,
+    res,
+    url,
+    pathname,
+    method,
+    user,
+    controlClient: dwsAvatarControl,
     json,
     fail,
     readJson,
