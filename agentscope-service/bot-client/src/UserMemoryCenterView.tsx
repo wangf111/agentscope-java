@@ -1,28 +1,33 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { api } from "./api";
 
 type AutoMemoryMode = "auto" | "confirm" | "off";
-type ReplyStyle = "concise" | "detailed" | "custom";
+type FactCategory = "profile" | "behavior" | "project";
+type FilterTab = "all" | FactCategory | "bots";
 
 type UserMemoryProfile = {
   user_id: string;
   global_enabled: boolean;
   auto_memory_mode: AutoMemoryMode;
   role_title: string;
-  reply_style: ReplyStyle;
+  reply_style: string;
   reply_style_custom: string;
   custom_rules: string;
   created_at: number;
   updated_at: number;
 };
 
-type UserProject = {
+type UserMemoryFact = {
   id: string;
   user_id: string;
-  name: string;
-  summary: string;
-  enabled: boolean;
-  sort_order: number;
+  category: FactCategory;
+  fact: string;
+  previous_fact: string;
+  source: "auto" | "manual";
+  last_action: "created" | "updated";
+  last_session_id: string;
+  last_agent_id: string;
+  notice_dismissed: boolean;
   created_at: number;
   updated_at: number;
 };
@@ -30,7 +35,7 @@ type UserProject = {
 type UserSuggestion = {
   id: string;
   user_id: string;
-  scope: "profile" | "project" | "bot_private";
+  scope: "profile" | "behavior" | "project" | "bot_private";
   agent_id: string;
   target_path: string;
   title: string;
@@ -61,8 +66,8 @@ type BotMemoryOverview = {
   items: BotMemoryItem[];
 };
 
-function formatBeijingTime(ms?: number | null): string {
-  if (!ms || ms <= 0) return "尚未记录";
+function formatBeijingDateTime(ms?: number | null): string {
+  if (!ms || ms <= 0) return "";
   try {
     const formatted = new Intl.DateTimeFormat("zh-CN", {
       timeZone: "Asia/Shanghai",
@@ -79,15 +84,22 @@ function formatBeijingTime(ms?: number | null): string {
   }
 }
 
-function scopeLabel(scope: UserSuggestion["scope"]): string {
-  if (scope === "project") return "项目背景";
-  if (scope === "profile") return "个人偏好";
-  return "Bot 专属记忆";
+function categoryLabel(cat: string): string {
+  if (cat === "profile") return "关于我";
+  if (cat === "behavior") return "偏好与规矩";
+  if (cat === "project") return "项目与决策";
+  return "Bot 专属";
+}
+
+function categoryTagClass(cat: string): string {
+  if (cat === "profile") return "um-tag um-tag-profile";
+  if (cat === "behavior") return "um-tag um-tag-behavior";
+  if (cat === "project") return "um-tag um-tag-project";
+  return "um-tag um-tag-blue";
 }
 
 export function UserMemoryCenterView({ onBack }: { onBack: () => void }) {
   const [loading, setLoading] = useState(true);
-  const [savingProfile, setSavingProfile] = useState(false);
   const [notice, setNotice] = useState<{ kind: "ok" | "err"; text: string } | null>(null);
 
   const [profile, setProfile] = useState<UserMemoryProfile>({
@@ -101,22 +113,26 @@ export function UserMemoryCenterView({ onBack }: { onBack: () => void }) {
     created_at: 0,
     updated_at: 0,
   });
-  const [projects, setProjects] = useState<UserProject[]>([]);
+  const [facts, setFacts] = useState<UserMemoryFact[]>([]);
   const [suggestions, setSuggestions] = useState<UserSuggestion[]>([]);
   const [botMemories, setBotMemories] = useState<BotMemoryOverview[]>([]);
 
-  // Add / edit project form (minimal 2 fields)
-  const [addProjectOpen, setAddProjectOpen] = useState(false);
-  const [projectName, setProjectName] = useState("");
-  const [projectSummary, setProjectSummary] = useState("");
-  const [savingProject, setSavingProject] = useState(false);
+  const [activeTab, setActiveTab] = useState<FilterTab>("all");
+  const [searchQuery, setSearchQuery] = useState("");
 
-  const [editingProjectId, setEditingProjectId] = useState("");
-  const [editProjectName, setEditProjectName] = useState("");
-  const [editProjectSummary, setEditProjectSummary] = useState("");
-  const [confirmDeleteProjectId, setConfirmDeleteProjectId] = useState("");
+  // Compact 1-line quick add (hidden until user clicks "+ 补一条")
+  const [addOpen, setAddOpen] = useState(false);
+  const [newCategory, setNewCategory] = useState<FactCategory>("behavior");
+  const [newFactText, setNewFactText] = useState("");
+  const [savingNew, setSavingNew] = useState(false);
 
-  // In-page confirmation for deleting bot memory item
+  // Inline edit / delete state for facts
+  const [editingFactId, setEditingFactId] = useState("");
+  const [editFactCategory, setEditFactCategory] = useState<FactCategory>("behavior");
+  const [editFactText, setEditFactText] = useState("");
+  const [confirmDeleteFactId, setConfirmDeleteFactId] = useState("");
+
+  // In-page delete confirmation for bot memory item
   const [confirmDeleteBotMem, setConfirmDeleteBotMem] = useState<{ agentId: string; path: string } | null>(null);
   const [busyId, setBusyId] = useState("");
 
@@ -127,14 +143,12 @@ export function UserMemoryCenterView({ onBack }: { onBack: () => void }) {
         api.userMemory(),
         api.listUserBotMemories(),
       ]);
-      if (bundle?.profile) {
-        setProfile(bundle.profile);
-      }
-      setProjects(Array.isArray(bundle?.projects) ? bundle.projects : []);
+      if (bundle?.profile) setProfile(bundle.profile);
+      setFacts(Array.isArray(bundle?.facts) ? bundle.facts : []);
       setSuggestions(Array.isArray(bundle?.suggestions) ? bundle.suggestions : []);
       setBotMemories(Array.isArray(botsRes?.bots) ? botsRes.bots : []);
     } catch (err: any) {
-      setNotice({ kind: "err", text: err?.message || "加载个人记忆与偏好失败" });
+      setNotice({ kind: "err", text: err?.message || "加载个人记忆失败" });
     } finally {
       setLoading(false);
     }
@@ -147,8 +161,7 @@ export function UserMemoryCenterView({ onBack }: { onBack: () => void }) {
   const patchTopControl = async (patch: Partial<UserMemoryProfile>, okText: string) => {
     setNotice(null);
     const prev = profile;
-    const optimistic = { ...profile, ...patch };
-    setProfile(optimistic);
+    setProfile((cur) => ({ ...cur, ...patch }));
     try {
       const res = await api.updateUserMemoryProfile(patch);
       if (res?.profile) {
@@ -166,99 +179,70 @@ export function UserMemoryCenterView({ onBack }: { onBack: () => void }) {
     }
   };
 
-  const handleSaveProfile = async () => {
-    setSavingProfile(true);
+  const handleAddFact = async () => {
+    const text = newFactText.trim();
+    if (!text) {
+      setNotice({ kind: "err", text: "请先输入一条需要记住的事实" });
+      return;
+    }
+    setSavingNew(true);
     setNotice(null);
     try {
-      const res = await api.updateUserMemoryProfile({
-        role_title: profile.role_title,
-        reply_style: profile.reply_style,
-        reply_style_custom: profile.reply_style_custom,
-        custom_rules: profile.custom_rules,
+      const res = await api.upsertUserMemoryFact({
+        category: newCategory,
+        fact: text,
+        source: "manual",
       });
-      if (res?.profile) setProfile(res.profile);
-      setNotice({ kind: "ok", text: "个人偏好已保存，将跨 Bot 自动生效" });
+      if (res?.fact) {
+        setFacts((prev) => [res.fact, ...prev.filter((f) => f.id !== res.fact.id)]);
+      } else {
+        await loadAll();
+      }
+      setNewFactText("");
+      setAddOpen(false);
+      setNotice({ kind: "ok", text: "已记住该条事实，将跨 Bot 自动生效" });
     } catch (err: any) {
-      setNotice({ kind: "err", text: err?.message || "保存个人偏好失败" });
+      setNotice({ kind: "err", text: err?.message || "保存记忆失败" });
     } finally {
-      setSavingProfile(false);
+      setSavingNew(false);
     }
   };
 
-  const handleCreateProject = async () => {
-    const name = projectName.trim();
-    const summary = projectSummary.trim();
-    if (!name || !summary) {
-      setNotice({ kind: "err", text: "请填写项目名称和一句话背景" });
+  const handleSaveEditFact = async (factId: string) => {
+    const text = editFactText.trim();
+    if (!text) {
+      setNotice({ kind: "err", text: "记忆内容不能为空" });
       return;
     }
-    setSavingProject(true);
+    setBusyId(factId);
     setNotice(null);
     try {
-      const res = await api.createUserProject({ name, summary, enabled: true });
-      if (res?.project) {
-        setProjects((prev) => [res.project, ...prev]);
+      const res = await api.updateUserMemoryFact(factId, {
+        category: editFactCategory,
+        fact: text,
+      });
+      if (res?.fact) {
+        setFacts((prev) => prev.map((f) => (f.id === factId ? res.fact : f)));
       }
-      setProjectName("");
-      setProjectSummary("");
-      setAddProjectOpen(false);
-      setNotice({ kind: "ok", text: `已添加项目背景「${name}」` });
+      setEditingFactId("");
+      setNotice({ kind: "ok", text: "已更新该条记忆" });
     } catch (err: any) {
-      setNotice({ kind: "err", text: err?.message || "添加项目背景失败" });
-    } finally {
-      setSavingProject(false);
-    }
-  };
-
-  const handleToggleProject = async (proj: UserProject) => {
-    setBusyId(proj.id);
-    setNotice(null);
-    try {
-      const res = await api.updateUserProject(proj.id, { enabled: !proj.enabled });
-      if (res?.project) {
-        setProjects((prev) => prev.map((p) => (p.id === proj.id ? res.project : p)));
-      }
-      setNotice({ kind: "ok", text: proj.enabled ? `已停用项目「${proj.name}」` : `已启用项目「${proj.name}」` });
-    } catch (err: any) {
-      setNotice({ kind: "err", text: err?.message || "切换项目状态失败" });
+      setNotice({ kind: "err", text: err?.message || "更新记忆失败" });
     } finally {
       setBusyId("");
     }
   };
 
-  const handleSaveEditProject = async (projId: string) => {
-    const name = editProjectName.trim();
-    const summary = editProjectSummary.trim();
-    if (!name || !summary) {
-      setNotice({ kind: "err", text: "项目名称和背景不能为空" });
-      return;
-    }
-    setBusyId(projId);
+  const handleDeleteFact = async (factId: string) => {
+    setBusyId(factId);
     setNotice(null);
     try {
-      const res = await api.updateUserProject(projId, { name, summary });
-      if (res?.project) {
-        setProjects((prev) => prev.map((p) => (p.id === projId ? res.project : p)));
-      }
-      setEditingProjectId("");
-      setNotice({ kind: "ok", text: "项目背景已更新" });
+      await api.deleteUserMemoryFact(factId);
+      setFacts((prev) => prev.filter((f) => f.id !== factId));
+      setConfirmDeleteFactId("");
+      setNotice({ kind: "ok", text: "已删除该条记忆" });
     } catch (err: any) {
-      setNotice({ kind: "err", text: err?.message || "更新项目失败" });
-    } finally {
-      setBusyId("");
-    }
-  };
-
-  const handleDeleteProject = async (projId: string) => {
-    setBusyId(projId);
-    setNotice(null);
-    try {
-      await api.deleteUserProject(projId);
-      setProjects((prev) => prev.filter((p) => p.id !== projId));
-      setConfirmDeleteProjectId("");
-      setNotice({ kind: "ok", text: "已删除该项目背景" });
-    } catch (err: any) {
-      setNotice({ kind: "err", text: err?.message || "删除项目失败" });
+      setNotice({ kind: "err", text: err?.message || "删除记忆失败" });
     } finally {
       setBusyId("");
     }
@@ -271,11 +255,11 @@ export function UserMemoryCenterView({ onBack }: { onBack: () => void }) {
       if (action === "accept") {
         await api.acceptUserMemorySuggestion(sug.id);
         await loadAll();
-        setNotice({ kind: "ok", text: "已采纳该记忆建议并写入对应记忆库" });
+        setNotice({ kind: "ok", text: "已采纳并写入长期记忆" });
       } else {
         await api.dismissUserMemorySuggestion(sug.id);
         setSuggestions((prev) => prev.filter((s) => s.id !== sug.id));
-        setNotice({ kind: "ok", text: "已忽略该记忆建议" });
+        setNotice({ kind: "ok", text: "已忽略该条建议" });
       }
     } catch (err: any) {
       setNotice({ kind: "err", text: err?.message || "处理记忆建议失败" });
@@ -315,29 +299,44 @@ export function UserMemoryCenterView({ onBack }: { onBack: () => void }) {
     }
   };
 
+  const filteredFacts = useMemo(() => {
+    const kw = searchQuery.trim().toLowerCase();
+    return facts.filter((item) => {
+      if (activeTab !== "all" && activeTab !== "bots" && item.category !== activeTab) {
+        return false;
+      }
+      if (kw && !item.fact.toLowerCase().includes(kw)) {
+        return false;
+      }
+      return true;
+    });
+  }, [facts, activeTab, searchQuery]);
+
   const totalBotMemoryItems = botMemories.reduce((acc, b) => acc + (b.items?.length || 0), 0);
 
   return (
     <div className="um-page" data-testid="user-memory-center">
       <div className="um-shell">
-        {/* Top Control Card */}
+        {/* Top Compact Control Bar */}
         <section className="um-card">
           <div className="um-header-row">
             <div>
-              <h1 className="um-title">我的记忆与偏好</h1>
+              <div className="um-title-group">
+                <h1 className="um-title">我的记忆</h1>
+                <span className="um-privacy-pill">严格仅本人可见 · 管理员不可查看</span>
+              </div>
               <p className="um-subtitle">
-                跨 Bot 自动记住你的个人偏好与项目背景，无需在每个对话中重复说明。
+                像老同事一样自然记住你的偏好与项目背景，无需填表；系统自动拦截明文密钥、手机号与银行卡号。
               </p>
-              <span className="um-privacy-pill">严格仅本人可见 · 管理员不可查看</span>
             </div>
             <button type="button" className="um-btn-secondary" onClick={onBack}>
               返回工作台
             </button>
           </div>
 
-          <div className="um-controls-grid">
+          <div className="um-controls-row">
             <div className="um-control-group">
-              <span className="um-control-label">全局记忆开关</span>
+              <span className="um-control-label">全局记忆</span>
               <button
                 type="button"
                 data-testid="um-global-toggle"
@@ -346,8 +345,8 @@ export function UserMemoryCenterView({ onBack }: { onBack: () => void }) {
                   void patchTopControl(
                     { global_enabled: !profile.global_enabled },
                     profile.global_enabled
-                      ? "已关闭全局记忆，下一轮对话起不再注入个人偏好与记忆"
-                      : "已开启全局记忆，跨 Bot 偏好与项目背景即时生效",
+                      ? "已暂停全局记忆，下一轮对话起不再注入个人记忆"
+                      : "已开启全局记忆，跨 Bot 即时生效",
                   )
                 }
               >
@@ -356,7 +355,7 @@ export function UserMemoryCenterView({ onBack }: { onBack: () => void }) {
             </div>
 
             <div className="um-control-group">
-              <span className="um-control-label">自动记忆模式</span>
+              <span className="um-control-label">自动记忆</span>
               <div className="um-pill-group" role="radiogroup" aria-label="自动记忆模式">
                 {(
                   [
@@ -397,454 +396,370 @@ export function UserMemoryCenterView({ onBack }: { onBack: () => void }) {
           </div>
         ) : null}
 
+        {/* Pending Suggestions Box: ONLY rendered when pending suggestions > 0 */}
+        {suggestions.length > 0 ? (
+          <section className="um-card um-card-highlight" data-testid="um-suggestions-card">
+            <div className="um-section-head">
+              <div>
+                <h2 className="um-section-title">待确认记忆（{suggestions.length} 条）</h2>
+                <p className="um-section-hint">对话中识别到的长期事实，点「采纳」立即写入清单。</p>
+              </div>
+            </div>
+            <div className="um-list">
+              {suggestions.map((sug) => (
+                <div key={sug.id} className="um-item-card" data-testid={`um-suggestion-${sug.id}`}>
+                  <div className="um-item-top">
+                    <div className="um-item-title-row">
+                      <span className={categoryTagClass(sug.scope)}>{categoryLabel(sug.scope)}</span>
+                      {sug.title ? <span className="um-item-name">{sug.title}</span> : null}
+                    </div>
+                    <div className="um-actions-row">
+                      <button
+                        type="button"
+                        data-testid={`um-accept-${sug.id}`}
+                        className="um-btn-primary um-btn-sm"
+                        disabled={busyId === sug.id}
+                        onClick={() => void handleSuggestionAction(sug, "accept")}
+                      >
+                        采纳
+                      </button>
+                      <button
+                        type="button"
+                        data-testid={`um-dismiss-${sug.id}`}
+                        className="um-btn-secondary um-btn-sm"
+                        disabled={busyId === sug.id}
+                        onClick={() => void handleSuggestionAction(sug, "dismiss")}
+                      >
+                        忽略
+                      </button>
+                    </div>
+                  </div>
+                  <p className="um-item-summary">{sug.content}</p>
+                  <span className="um-item-meta">捕获于 {formatBeijingDateTime(sug.created_at)}</span>
+                </div>
+              ))}
+            </div>
+          </section>
+        ) : null}
+
+        {/* Filter Pills + Search + "+ 补一条" Toolbar */}
+        <div className="um-toolbar">
+          <div className="um-pill-group" role="tablist" aria-label="记忆分类">
+            {(
+              [
+                { id: "all", label: `全部 (${facts.length})` },
+                { id: "profile", label: "关于我" },
+                { id: "behavior", label: "偏好与规矩" },
+                { id: "project", label: "项目与决策" },
+                { id: "bots", label: `各 Bot 专属 (${totalBotMemoryItems})` },
+              ] as const
+            ).map((tab) => (
+              <button
+                key={tab.id}
+                type="button"
+                role="tab"
+                aria-selected={activeTab === tab.id}
+                data-testid={`um-tab-${tab.id}`}
+                className={`um-pill ${activeTab === tab.id ? "active" : ""}`}
+                onClick={() => setActiveTab(tab.id)}
+              >
+                {tab.label}
+              </button>
+            ))}
+          </div>
+
+          <div className="um-toolbar-right">
+            <input
+              type="search"
+              data-testid="um-search-input"
+              className="um-search-input"
+              placeholder="搜索记忆…"
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+            />
+            <button
+              type="button"
+              data-testid="um-quick-add-btn"
+              className="um-btn-primary"
+              onClick={() => setAddOpen((v) => !v)}
+            >
+              {addOpen ? "收起" : "+ 补一条"}
+            </button>
+          </div>
+        </div>
+
+        {/* Single-line Quick Add Row (expanded only when "+ 补一条" clicked) */}
+        {addOpen ? (
+          <div className="um-quick-add" data-testid="um-quick-add-row">
+            <div className="um-pill-group">
+              {(
+                [
+                  { id: "profile", label: "关于我" },
+                  { id: "behavior", label: "偏好与规矩" },
+                  { id: "project", label: "项目与决策" },
+                ] as const
+              ).map((cat) => (
+                <button
+                  key={cat.id}
+                  type="button"
+                  data-testid={`um-add-cat-${cat.id}`}
+                  className={`um-pill ${newCategory === cat.id ? "active" : ""}`}
+                  onClick={() => setNewCategory(cat.id)}
+                >
+                  {cat.label}
+                </button>
+              ))}
+            </div>
+            <input
+              type="text"
+              data-testid="um-quick-add-input"
+              className="um-quick-input"
+              maxLength={400}
+              placeholder="用一句话写下长期事实，例如：所有汇报先给三点结论，时间统一用北京时间"
+              value={newFactText}
+              onChange={(e) => setNewFactText(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === "Enter") void handleAddFact();
+                if (e.key === "Escape") setAddOpen(false);
+              }}
+            />
+            <button
+              type="button"
+              data-testid="um-quick-add-save"
+              className="um-btn-primary um-btn-sm"
+              disabled={savingNew}
+              onClick={() => void handleAddFact()}
+            >
+              {savingNew ? "保存中…" : "保存"}
+            </button>
+            <button
+              type="button"
+              className="um-btn-secondary um-btn-sm"
+              onClick={() => {
+                setAddOpen(false);
+                setNewFactText("");
+              }}
+            >
+              取消
+            </button>
+          </div>
+        ) : null}
+
+        {/* Main Content: Light Fact Checklist OR Per-Bot Exclusive Memories */}
         {loading ? (
           <section className="um-card">
-            <div className="um-empty">正在加载你的个人记忆与偏好…</div>
+            <div className="um-empty">正在加载你的记忆清单…</div>
           </section>
-        ) : (
-          <>
-            {/* Card 1: Personal Preferences */}
-            <section className="um-card">
-              <div className="um-section-head">
-                <div>
-                  <h2 className="um-section-title">我的个人偏好</h2>
-                  <p className="um-section-hint">
-                    所有 Bot 回复都会参考这里的身份、风格与长期规则（系统自动拦截明文密钥）。
-                  </p>
-                </div>
-                {profile.updated_at > 0 ? (
-                  <span className="um-item-meta">更新于 {formatBeijingTime(profile.updated_at)}</span>
-                ) : null}
+        ) : activeTab === "bots" ? (
+          <section className="um-card" data-testid="um-bot-memories-panel">
+            {botMemories.length === 0 ? (
+              <div className="um-empty">
+                暂无单 Bot 专属记忆。你也可以在任意 Bot 对话右侧栏「记忆与可控进化」中查看与管理。
               </div>
-
-              <div className="um-form-grid">
-                <div className="um-field">
-                  <label className="um-field-label" htmlFor="um-role-title">
-                    称呼与岗位
-                  </label>
-                  <input
-                    id="um-role-title"
-                    className="um-input"
-                    type="text"
-                    maxLength={120}
-                    placeholder="例如：研究院研发负责人 / 产品经理"
-                    value={profile.role_title}
-                    onChange={(e) => setProfile((prev) => ({ ...prev, role_title: e.target.value }))}
-                  />
-                </div>
-
-                <div className="um-field">
-                  <span className="um-field-label">回复风格</span>
-                  <div className="um-pill-group" role="radiogroup" aria-label="回复风格">
-                    {(
-                      [
-                        { id: "concise", label: "简洁结论优先" },
-                        { id: "detailed", label: "详细展开" },
-                        { id: "custom", label: "自定义" },
-                      ] as const
-                    ).map((opt) => (
+            ) : (
+              <div className="um-list">
+                {botMemories.map((bot) => (
+                  <div key={bot.agent_id} className="um-bot-group">
+                    <div className="um-item-top">
+                      <div className="um-item-title-row">
+                        <span className="um-item-name">{bot.bot_name || bot.agent_id}</span>
+                        <span className={`um-tag ${bot.enabled ? "um-tag-on" : ""}`}>
+                          {bot.enabled ? "已启用" : "已暂停"}
+                        </span>
+                        <span className="um-item-meta">
+                          {bot.item_count} 条 · {formatBeijingDateTime(bot.updated_at)}
+                        </span>
+                      </div>
                       <button
-                        key={opt.id}
                         type="button"
-                        role="radio"
-                        aria-checked={profile.reply_style === opt.id}
-                        data-testid={`um-style-${opt.id}`}
-                        className={`um-pill ${profile.reply_style === opt.id ? "active" : ""}`}
-                        onClick={() => setProfile((prev) => ({ ...prev, reply_style: opt.id }))}
+                        className="um-btn-secondary um-btn-sm"
+                        disabled={busyId === `bot:${bot.agent_id}`}
+                        onClick={() => void handleToggleBotMemory(bot)}
                       >
-                        {opt.label}
+                        {bot.enabled ? "暂停该 Bot 记忆" : "恢复该 Bot 记忆"}
                       </button>
-                    ))}
-                  </div>
-                  {profile.reply_style === "custom" ? (
-                    <input
-                      className="um-input"
-                      type="text"
-                      maxLength={200}
-                      placeholder="用一句话描述你希望的回复风格，例如：先给表格对比再给建议"
-                      value={profile.reply_style_custom}
-                      onChange={(e) =>
-                        setProfile((prev) => ({ ...prev, reply_style_custom: e.target.value }))
-                      }
-                    />
-                  ) : null}
-                </div>
-
-                <div className="um-field">
-                  <label className="um-field-label" htmlFor="um-custom-rules">
-                    补充长期规则（选填）
-                  </label>
-                  <textarea
-                    id="um-custom-rules"
-                    className="um-textarea"
-                    maxLength={2000}
-                    placeholder="例如：所有时间默认按北京时间展示；汇报优先用三点清单。"
-                    value={profile.custom_rules}
-                    onChange={(e) => setProfile((prev) => ({ ...prev, custom_rules: e.target.value }))}
-                  />
-                </div>
-
-                <div className="um-actions-row">
-                  <button
-                    type="button"
-                    data-testid="um-save-profile"
-                    className="um-btn-primary"
-                    disabled={savingProfile}
-                    onClick={() => void handleSaveProfile()}
-                  >
-                    {savingProfile ? "保存中…" : "保存个人偏好"}
-                  </button>
-                </div>
-              </div>
-            </section>
-
-            {/* Card 2: Project Contexts */}
-            <section className="um-card">
-              <div className="um-section-head">
-                <div>
-                  <h2 className="um-section-title">我的项目背景</h2>
-                  <p className="um-section-hint">
-                    把正在推进的项目写在这里，切换任何 Bot 都能立刻懂你的上下文。
-                  </p>
-                </div>
-                <button
-                  type="button"
-                  data-testid="um-add-project-btn"
-                  className="um-btn-primary"
-                  onClick={() => setAddProjectOpen((v) => !v)}
-                >
-                  {addProjectOpen ? "收起表单" : "+ 添加项目"}
-                </button>
-              </div>
-
-              {addProjectOpen ? (
-                <div className="um-inline-form" data-testid="um-add-project-form">
-                  <div className="um-field">
-                    <label className="um-field-label" htmlFor="um-proj-name">
-                      项目名称
-                    </label>
-                    <input
-                      id="um-proj-name"
-                      className="um-input"
-                      type="text"
-                      maxLength={80}
-                      placeholder="例如：智能体 Harness 平台"
-                      value={projectName}
-                      onChange={(e) => setProjectName(e.target.value)}
-                    />
-                  </div>
-                  <div className="um-field">
-                    <label className="um-field-label" htmlFor="um-proj-summary">
-                      一句话背景
-                    </label>
-                    <textarea
-                      id="um-proj-summary"
-                      className="um-textarea"
-                      maxLength={600}
-                      placeholder="例如：面向院内员工建设安全隔离的企业 Bot 广场与多端协同平台。"
-                      value={projectSummary}
-                      onChange={(e) => setProjectSummary(e.target.value)}
-                    />
-                  </div>
-                  <div className="um-actions-row">
-                    <button
-                      type="button"
-                      data-testid="um-save-project-btn"
-                      className="um-btn-primary"
-                      disabled={savingProject}
-                      onClick={() => void handleCreateProject()}
-                    >
-                      {savingProject ? "保存中…" : "保存项目"}
-                    </button>
-                    <button
-                      type="button"
-                      className="um-btn-secondary"
-                      onClick={() => {
-                        setAddProjectOpen(false);
-                        setProjectName("");
-                        setProjectSummary("");
-                      }}
-                    >
-                      取消
-                    </button>
-                  </div>
-                </div>
-              ) : null}
-
-              {projects.length === 0 ? (
-                <div className="um-empty">
-                  还没有添加项目背景。点击右上角「+ 添加项目」，填 2 项即可跨 Bot 生效。
-                </div>
-              ) : (
-                <div className="um-list">
-                  {projects.map((proj) => {
-                    const isEditing = editingProjectId === proj.id;
-                    const isConfirmingDel = confirmDeleteProjectId === proj.id;
-                    return (
-                      <div
-                        key={proj.id}
-                        className={`um-item-card ${proj.enabled ? "" : "paused"}`}
-                        data-testid={`um-project-${proj.id}`}
-                      >
-                        {isEditing ? (
-                          <div className="um-form-grid">
-                            <input
-                              className="um-input"
-                              type="text"
-                              maxLength={80}
-                              value={editProjectName}
-                              onChange={(e) => setEditProjectName(e.target.value)}
-                            />
-                            <textarea
-                              className="um-textarea"
-                              maxLength={600}
-                              value={editProjectSummary}
-                              onChange={(e) => setEditProjectSummary(e.target.value)}
-                            />
-                            <div className="um-actions-row">
-                              <button
-                                type="button"
-                                className="um-btn-primary um-btn-sm"
-                                disabled={busyId === proj.id}
-                                onClick={() => void handleSaveEditProject(proj.id)}
-                              >
-                                保存修改
-                              </button>
-                              <button
-                                type="button"
-                                className="um-btn-secondary um-btn-sm"
-                                onClick={() => setEditingProjectId("")}
-                              >
-                                取消
-                              </button>
-                            </div>
-                          </div>
-                        ) : (
-                          <>
-                            <div className="um-item-top">
-                              <div className="um-item-title-row">
-                                <span className="um-item-name">{proj.name}</span>
-                                <span className={`um-tag ${proj.enabled ? "um-tag-on" : ""}`}>
-                                  {proj.enabled ? "跨 Bot 生效中" : "已停用"}
-                                </span>
-                              </div>
-                              <div className="um-actions-row">
-                                <button
-                                  type="button"
-                                  className="um-btn-secondary um-btn-sm"
-                                  disabled={busyId === proj.id}
-                                  onClick={() => void handleToggleProject(proj)}
-                                >
-                                  {proj.enabled ? "停用" : "启用"}
-                                </button>
-                                <button
-                                  type="button"
-                                  className="um-btn-secondary um-btn-sm"
-                                  onClick={() => {
-                                    setEditingProjectId(proj.id);
-                                    setEditProjectName(proj.name);
-                                    setEditProjectSummary(proj.summary);
-                                    setConfirmDeleteProjectId("");
-                                  }}
-                                >
-                                  编辑
-                                </button>
-                                <button
-                                  type="button"
-                                  className="um-btn-danger um-btn-sm"
-                                  onClick={() => setConfirmDeleteProjectId(proj.id)}
-                                >
-                                  删除
-                                </button>
-                              </div>
-                            </div>
-                            <p className="um-item-summary">{proj.summary}</p>
-                            <span className="um-item-meta">更新于 {formatBeijingTime(proj.updated_at)}</span>
-                            {isConfirmingDel ? (
+                    </div>
+                    {bot.items.map((item) => {
+                      const confirming =
+                        confirmDeleteBotMem?.agentId === bot.agent_id &&
+                        confirmDeleteBotMem?.path === item.path;
+                      return (
+                        <div key={item.memory_id || item.path} className="um-bot-mem-row">
+                          <div className="um-bot-mem-text">
+                            <div className="um-bot-mem-path">{item.path}</div>
+                            <p className="um-item-summary">{item.content}</p>
+                            <span className="um-item-meta">
+                              更新于 {formatBeijingDateTime(item.updated_at)}
+                            </span>
+                            {confirming ? (
                               <div className="um-confirm-bar">
-                                <span>确定删除项目「{proj.name}」吗？删除后不再注入上下文。</span>
+                                <span>确认删除「{item.path}」？</span>
                                 <div className="um-actions-row">
                                   <button
                                     type="button"
-                                    data-testid={`um-confirm-del-${proj.id}`}
                                     className="um-btn-danger um-btn-sm"
-                                    disabled={busyId === proj.id}
-                                    onClick={() => void handleDeleteProject(proj.id)}
+                                    disabled={busyId === `mem:${bot.agent_id}:${item.path}`}
+                                    onClick={() => void handleDeleteBotMemoryItem(bot.agent_id, item.path)}
                                   >
                                     确认删除
                                   </button>
                                   <button
                                     type="button"
                                     className="um-btn-secondary um-btn-sm"
-                                    onClick={() => setConfirmDeleteProjectId("")}
+                                    onClick={() => setConfirmDeleteBotMem(null)}
                                   >
                                     取消
                                   </button>
                                 </div>
                               </div>
                             ) : null}
-                          </>
-                        )}
-                      </div>
-                    );
-                  })}
-                </div>
-              )}
-            </section>
-
-            {/* Card 3A: Pending Suggestions (highlighted when non-empty, lightweight collapsed when empty) */}
-            {suggestions.length > 0 ? (
-              <section className="um-card um-card-highlight" data-testid="um-suggestions-card">
-                <div className="um-section-head">
-                  <div>
-                    <h2 className="um-section-title">
-                      待确认记忆建议（{suggestions.length} 条）
-                    </h2>
-                    <p className="um-section-hint">
-                      在对话中识别到的偏好或项目背景，点「采纳」后立即写入你的长期记忆。
-                    </p>
-                  </div>
-                </div>
-                <div className="um-list">
-                  {suggestions.map((sug) => (
-                    <div key={sug.id} className="um-item-card" data-testid={`um-suggestion-${sug.id}`}>
-                      <div className="um-item-top">
-                        <div className="um-item-title-row">
-                          <span className="um-tag um-tag-blue">{scopeLabel(sug.scope)}</span>
-                          {sug.title ? <span className="um-item-name">{sug.title}</span> : null}
-                        </div>
-                        <div className="um-actions-row">
-                          <button
-                            type="button"
-                            data-testid={`um-accept-${sug.id}`}
-                            className="um-btn-primary um-btn-sm"
-                            disabled={busyId === sug.id}
-                            onClick={() => void handleSuggestionAction(sug, "accept")}
-                          >
-                            采纳
-                          </button>
-                          <button
-                            type="button"
-                            data-testid={`um-dismiss-${sug.id}`}
-                            className="um-btn-secondary um-btn-sm"
-                            disabled={busyId === sug.id}
-                            onClick={() => void handleSuggestionAction(sug, "dismiss")}
-                          >
-                            忽略
-                          </button>
-                        </div>
-                      </div>
-                      <p className="um-item-summary">{sug.content}</p>
-                      <span className="um-item-meta">捕获于 {formatBeijingTime(sug.created_at)}</span>
-                    </div>
-                  ))}
-                </div>
-              </section>
-            ) : (
-              <details className="um-collapse" data-testid="um-suggestions-empty">
-                <summary className="um-collapse-summary">
-                  <span>待确认记忆建议</span>
-                  <span className="um-item-meta">暂无待处理项（0 条）</span>
-                </summary>
-                <div className="um-collapse-body">
-                  <div className="um-empty">
-                    当自动记忆模式设为「先提醒我确认」时，对话中识别到的新偏好与项目背景会出现在这里等你一键确认。
-                  </div>
-                </div>
-              </details>
-            )}
-
-            {/* Card 3B: Per-Bot Exclusive Memory Overview (lightweight collapsible, synced with BotMemoryEvolutionPanel) */}
-            <details className="um-collapse" data-testid="um-bot-memories-section">
-              <summary className="um-collapse-summary">
-                <span>各 Bot 专属记忆总览</span>
-                <span className="um-item-meta">
-                  {botMemories.length} 个 Bot · 共 {totalBotMemoryItems} 条记忆
-                </span>
-              </summary>
-              <div className="um-collapse-body">
-                {botMemories.length === 0 ? (
-                  <div className="um-empty">
-                    暂无单 Bot 专属记忆。你也可以在任意 Bot 对话右侧栏「记忆与可控进化」中查看和管理。
-                  </div>
-                ) : (
-                  <div className="um-list">
-                    {botMemories.map((bot) => (
-                      <div key={bot.agent_id} className="um-bot-group">
-                        <div className="um-item-top">
-                          <div className="um-item-title-row">
-                            <span className="um-item-name">{bot.bot_name || bot.agent_id}</span>
-                            <span className={`um-tag ${bot.enabled ? "um-tag-on" : ""}`}>
-                              {bot.enabled ? "已启用" : "已暂停"}
-                            </span>
-                            <span className="um-item-meta">
-                              {bot.item_count} 条 · 更新于 {formatBeijingTime(bot.updated_at)}
-                            </span>
                           </div>
+                          {!confirming ? (
+                            <button
+                              type="button"
+                              className="um-btn-danger um-btn-sm"
+                              onClick={() => setConfirmDeleteBotMem({ agentId: bot.agent_id, path: item.path })}
+                            >
+                              删除
+                            </button>
+                          ) : null}
+                        </div>
+                      );
+                    })}
+                  </div>
+                ))}
+              </div>
+            )}
+          </section>
+        ) : (
+          <section className="um-card" data-testid="um-facts-card">
+            {filteredFacts.length === 0 ? (
+              <div className="um-empty">
+                {searchQuery.trim()
+                  ? "没有匹配的记忆条目。"
+                  : "还没有记下任何长期事实。正常和任意 Bot 对话即可自动记住，或点右上角「+ 补一条」。"}
+              </div>
+            ) : (
+              <div className="um-fact-list">
+                {filteredFacts.map((item) => {
+                  const isEditing = editingFactId === item.id;
+                  const isConfirmDel = confirmDeleteFactId === item.id;
+                  return (
+                    <div key={item.id} className="um-fact-row" data-testid={`um-fact-${item.id}`}>
+                      {isEditing ? (
+                        <div className="um-actions-row">
+                          <div className="um-pill-group">
+                            {(
+                              [
+                                { id: "profile", label: "关于我" },
+                                { id: "behavior", label: "偏好与规矩" },
+                                { id: "project", label: "项目与决策" },
+                              ] as const
+                            ).map((cat) => (
+                              <button
+                                key={cat.id}
+                                type="button"
+                                className={`um-pill ${editFactCategory === cat.id ? "active" : ""}`}
+                                onClick={() => setEditFactCategory(cat.id)}
+                              >
+                                {cat.label}
+                              </button>
+                            ))}
+                          </div>
+                          <input
+                            type="text"
+                            className="um-quick-input"
+                            maxLength={400}
+                            value={editFactText}
+                            onChange={(e) => setEditFactText(e.target.value)}
+                          />
+                          <button
+                            type="button"
+                            className="um-btn-primary um-btn-sm"
+                            disabled={busyId === item.id}
+                            onClick={() => void handleSaveEditFact(item.id)}
+                          >
+                            保存
+                          </button>
                           <button
                             type="button"
                             className="um-btn-secondary um-btn-sm"
-                            disabled={busyId === `bot:${bot.agent_id}`}
-                            onClick={() => void handleToggleBotMemory(bot)}
+                            onClick={() => setEditingFactId("")}
                           >
-                            {bot.enabled ? "暂停该 Bot 记忆" : "恢复该 Bot 记忆"}
+                            取消
                           </button>
                         </div>
-
-                        {bot.items.map((item) => {
-                          const confirming =
-                            confirmDeleteBotMem?.agentId === bot.agent_id &&
-                            confirmDeleteBotMem?.path === item.path;
-                          return (
-                            <div key={item.memory_id || item.path} className="um-bot-mem-row">
-                              <div className="um-bot-mem-text">
-                                <div className="um-bot-mem-path">{item.path}</div>
-                                <p className="um-item-summary">{item.content}</p>
-                                <span className="um-item-meta">
-                                  更新于 {formatBeijingTime(item.updated_at)}
+                      ) : (
+                        <>
+                          <div className="um-fact-main">
+                            <div className="um-fact-body">
+                              <p className="um-fact-text">{item.fact}</p>
+                              <div className="um-fact-meta">
+                                <span className={categoryTagClass(item.category)}>
+                                  {categoryLabel(item.category)}
                                 </span>
-                                {confirming ? (
-                                  <div className="um-confirm-bar">
-                                    <span>确认删除「{item.path}」？</span>
-                                    <div className="um-actions-row">
-                                      <button
-                                        type="button"
-                                        className="um-btn-danger um-btn-sm"
-                                        disabled={busyId === `mem:${bot.agent_id}:${item.path}`}
-                                        onClick={() => void handleDeleteBotMemoryItem(bot.agent_id, item.path)}
-                                      >
-                                        确认删除
-                                      </button>
-                                      <button
-                                        type="button"
-                                        className="um-btn-secondary um-btn-sm"
-                                        onClick={() => setConfirmDeleteBotMem(null)}
-                                      >
-                                        取消
-                                      </button>
-                                    </div>
-                                  </div>
+                                <span className="um-tag">
+                                  {item.source === "auto" ? "自动记住" : "手动"}
+                                </span>
+                                {item.previous_fact ? (
+                                  <span className="um-tag um-tag-updated">已更新</span>
                                 ) : null}
+                                <span>{formatBeijingDateTime(item.updated_at)}</span>
                               </div>
-                              {!confirming ? (
+                            </div>
+                            <div className="um-actions-row">
+                              <button
+                                type="button"
+                                className="um-btn-secondary um-btn-sm"
+                                onClick={() => {
+                                  setEditingFactId(item.id);
+                                  setEditFactCategory(item.category);
+                                  setEditFactText(item.fact);
+                                  setConfirmDeleteFactId("");
+                                }}
+                              >
+                                编辑
+                              </button>
+                              <button
+                                type="button"
+                                className="um-btn-danger um-btn-sm"
+                                onClick={() => setConfirmDeleteFactId(item.id)}
+                              >
+                                删除
+                              </button>
+                            </div>
+                          </div>
+                          {isConfirmDel ? (
+                            <div className="um-confirm-bar">
+                              <span>确定删除这条记忆吗？删除后下一轮对话不再注入。</span>
+                              <div className="um-actions-row">
                                 <button
                                   type="button"
+                                  data-testid={`um-confirm-del-${item.id}`}
                                   className="um-btn-danger um-btn-sm"
-                                  onClick={() => setConfirmDeleteBotMem({ agentId: bot.agent_id, path: item.path })}
+                                  disabled={busyId === item.id}
+                                  onClick={() => void handleDeleteFact(item.id)}
                                 >
-                                  删除
+                                  确认删除
                                 </button>
-                              ) : null}
+                                <button
+                                  type="button"
+                                  className="um-btn-secondary um-btn-sm"
+                                  onClick={() => setConfirmDeleteFactId("")}
+                                >
+                                  取消
+                                </button>
+                              </div>
                             </div>
-                          );
-                        })}
-                      </div>
-                    ))}
-                  </div>
-                )}
+                          ) : null}
+                        </>
+                      )}
+                    </div>
+                  );
+                })}
               </div>
-            </details>
-          </>
+            )}
+          </section>
         )}
       </div>
     </div>

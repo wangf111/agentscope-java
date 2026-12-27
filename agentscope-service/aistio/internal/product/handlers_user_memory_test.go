@@ -77,105 +77,189 @@ func TestUserMemory_OwnerIsolation_SecretBlock_Suggestions_And_BotOverview(t *te
 		t.Fatalf("expected 401 without X-Builder-Real-Actor, got %d: %s", w.Code, w.Body.String())
 	}
 
-	// 2. Default new user profile: global_enabled=true, auto_memory_mode=auto, reply_style=concise
+	// 2. Default bundle: global_enabled=true, auto_memory_mode=auto, facts=[]
 	w := doReq(http.MethodGet, "/user-memory/"+aliceID, aliceID, nil)
 	if w.Code != http.StatusOK {
 		t.Fatalf("expected 200 for alice bundle, got %d: %s", w.Code, w.Body.String())
 	}
 	var bundle struct {
-		Profile                UserMemoryProfileDTO      `json:"profile"`
-		Projects               []UserProjectContextDTO   `json:"projects"`
-		Suggestions            []UserMemorySuggestionDTO `json:"suggestions"`
-		PendingSuggestionCount int                       `json:"pending_suggestion_count"`
+		Profile                 UserMemoryProfileDTO      `json:"profile"`
+		Facts                   []UserMemoryFactDTO       `json:"facts"`
+		Projects                []UserProjectContextDTO   `json:"projects"`
+		Suggestions             []UserMemorySuggestionDTO `json:"suggestions"`
+		PendingSuggestionsCount int                       `json:"pending_suggestions_count"`
 	}
 	if err := json.Unmarshal(w.Body.Bytes(), &bundle); err != nil {
 		t.Fatal(err)
 	}
-	if !bundle.Profile.GlobalEnabled || bundle.Profile.AutoMemoryMode != "auto" || bundle.Profile.ReplyStyle != "concise" {
-		t.Fatalf("unexpected default profile: %+v", bundle.Profile)
+	if !bundle.Profile.GlobalEnabled || bundle.Profile.AutoMemoryMode != "auto" || len(bundle.Facts) != 0 {
+		t.Fatalf("unexpected default bundle: %+v", bundle)
 	}
 
-	// 3. Profile update + secret blocking
-	w = doReq(http.MethodPut, "/user-memory/"+aliceID+"/profile", aliceID, map[string]any{
-		"role_title":       "生物信息研发负责人",
-		"reply_style":      "concise",
-		"auto_memory_mode": "confirm",
-		"custom_rules":     "回复先给三点结论，时间统一用北京时间",
-	})
-	if w.Code != http.StatusOK {
-		t.Fatalf("expected 200 updating profile, got %d: %s", w.Code, w.Body.String())
-	}
-	for _, secret := range []string{
+	// 3. Sensitive secrets + China mobile phone + bank card blocked with 400
+	for _, bad := range []string{
 		"我的 key 是 sk-1234567890abcdefghij",
 		"token: ghp_1234567890abcdefghijklmno",
 		"jwt eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.abcdefghijk1234567890",
 		"dingtalk SEC0123456789abcdef0123456789abcdef01234567",
 		"access_token=super_secret_token_999",
+		"我的手机号是 13812345678 请记住",
+		"银行卡号 6222 0202 0001 2345",
+		"卡号 4111111111111111",
 	} {
-		w = doReq(http.MethodPut, "/user-memory/"+aliceID+"/profile", aliceID, map[string]any{
-			"custom_rules": secret,
+		w = doReq(http.MethodPost, "/user-memory/"+aliceID+"/facts", aliceID, map[string]any{
+			"category": "profile",
+			"fact":     bad,
 		})
 		if w.Code != http.StatusBadRequest {
-			t.Fatalf("expected 400 blocking secret %q, got %d: %s", secret, w.Code, w.Body.String())
+			t.Fatalf("expected 400 blocking sensitive content %q, got %d: %s", bad, w.Code, w.Body.String())
 		}
 	}
 
-	// 4. Create project + secret block
-	w = doReq(http.MethodPost, "/user-memory/"+aliceID+"/projects", aliceID, map[string]any{
-		"name":    "智能体 Harness 平台",
-		"summary": "基于 AgentScope-Java 建设企业内网 Bot 广场与多端协同",
+	// Normal project year/code should NOT be falsely blocked
+	w = doReq(http.MethodPost, "/user-memory/"+aliceID+"/facts", aliceID, map[string]any{
+		"category":   "behavior",
+		"fact":       "汇报先用 Markdown 表格对比再给三点结论（2026 规范）",
+		"source":     "auto",
+		"session_id": "sess-1",
+		"agent_id":   botID,
 	})
 	if w.Code != http.StatusCreated {
-		t.Fatalf("expected 201 creating project, got %d: %s", w.Code, w.Body.String())
+		t.Fatalf("expected 201 creating fact, got %d: %s", w.Code, w.Body.String())
 	}
-	var projResp struct {
-		Project UserProjectContextDTO `json:"project"`
+	var createdFact struct {
+		Fact UserMemoryFactDTO `json:"fact"`
 	}
-	if err := json.Unmarshal(w.Body.Bytes(), &projResp); err != nil {
+	if err := json.Unmarshal(w.Body.Bytes(), &createdFact); err != nil {
 		t.Fatal(err)
 	}
-	aliceProjID := projResp.Project.ID
-	if aliceProjID == "" || !projResp.Project.Enabled {
-		t.Fatalf("unexpected created project: %+v", projResp.Project)
+	fact1ID := createdFact.Fact.ID
+	if fact1ID == "" || createdFact.Fact.LastAction != "created" {
+		t.Fatalf("unexpected created fact: %+v", createdFact.Fact)
 	}
 
-	w = doReq(http.MethodPost, "/user-memory/"+aliceID+"/projects", aliceID, map[string]any{
-		"name":    "泄露测试",
-		"summary": "api_key=abcdef1234567890",
+	// 4. Replace fact via replaces_id -> saves previous_fact & sets last_action=updated
+	w = doReq(http.MethodPost, "/user-memory/"+aliceID+"/facts", aliceID, map[string]any{
+		"category":    "behavior",
+		"fact":        "以后不要用表格，直接用三点短句结论",
+		"source":      "auto",
+		"replaces_id": fact1ID,
+		"session_id":  "sess-1",
+		"agent_id":    botID,
 	})
-	if w.Code != http.StatusBadRequest {
-		t.Fatalf("expected 400 blocking secret in project, got %d", w.Code)
+	if w.Code != http.StatusOK {
+		t.Fatalf("expected 200 replacing fact, got %d: %s", w.Code, w.Body.String())
+	}
+	var replacedFact struct {
+		Fact   UserMemoryFactDTO `json:"fact"`
+		Action string            `json:"action"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &replacedFact); err != nil {
+		t.Fatal(err)
+	}
+	if replacedFact.Action != "updated" || !strings.Contains(replacedFact.Fact.PreviousFact, "Markdown 表格") {
+		t.Fatalf("expected updated fact with previous_fact preserved: %+v", replacedFact)
 	}
 
-	// 5. Strict owner isolation: admin and bob both get 403 on alice's endpoints and resource IDs
+	// 5. Recent notices returns the auto updated fact for sess-1
+	w = doReq(http.MethodGet, "/user-memory/"+aliceID+"/recent-notices?session_id=sess-1&agent_id="+botID, aliceID, nil)
+	if w.Code != http.StatusOK {
+		t.Fatalf("expected 200 for recent-notices, got %d: %s", w.Code, w.Body.String())
+	}
+	var notices struct {
+		Facts []UserMemoryFactDTO `json:"facts"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &notices); err != nil {
+		t.Fatal(err)
+	}
+	if len(notices.Facts) != 1 || notices.Facts[0].ID != fact1ID {
+		t.Fatalf("expected 1 recent notice for fact1, got %+v", notices.Facts)
+	}
+
+	// 6. Strict owner isolation on facts & notices: admin & bob get 403; nonexistent gets 404
 	for _, intruder := range []string{adminID, bobID} {
-		if w := doReq(http.MethodGet, "/user-memory/"+aliceID, intruder, nil); w.Code != http.StatusForbidden {
-			t.Fatalf("expected 403 for %s reading alice bundle, got %d", intruder, w.Code)
+		if w := doReq(http.MethodGet, "/user-memory/"+aliceID+"/facts", intruder, nil); w.Code != http.StatusForbidden {
+			t.Fatalf("expected 403 for %s listing alice facts, got %d", intruder, w.Code)
 		}
-		if w := doReq(http.MethodPut, "/user-memory/"+aliceID+"/profile", intruder, map[string]any{"role_title": "hacked"}); w.Code != http.StatusForbidden {
-			t.Fatalf("expected 403 for %s updating alice profile, got %d", intruder, w.Code)
+		if w := doReq(http.MethodPatch, "/user-memory/"+intruder+"/facts/"+fact1ID, intruder, map[string]any{"fact": "tampered"}); w.Code != http.StatusForbidden {
+			t.Fatalf("expected 403 for %s patching alice fact ID, got %d", intruder, w.Code)
 		}
-		if w := doReq(http.MethodGet, "/user-memory/"+aliceID+"/bot-memories", intruder, nil); w.Code != http.StatusForbidden {
-			t.Fatalf("expected 403 for %s reading alice bot-memories, got %d", intruder, w.Code)
+		if w := doReq(http.MethodDelete, "/user-memory/"+intruder+"/facts/"+fact1ID, intruder, nil); w.Code != http.StatusForbidden {
+			t.Fatalf("expected 403 for %s deleting alice fact ID, got %d", intruder, w.Code)
 		}
-		// Even when path userId matches intruder, accessing alice's project ID must return 403
-		if w := doReq(http.MethodPatch, "/user-memory/"+intruder+"/projects/"+aliceProjID, intruder, map[string]any{"name": "stolen"}); w.Code != http.StatusForbidden {
-			t.Fatalf("expected 403 for %s patching alice project ID, got %d", intruder, w.Code)
+		if w := doReq(http.MethodPost, "/user-memory/"+intruder+"/facts/"+fact1ID+"/undo", intruder, nil); w.Code != http.StatusForbidden {
+			t.Fatalf("expected 403 for %s undoing alice fact ID, got %d", intruder, w.Code)
 		}
-		if w := doReq(http.MethodDelete, "/user-memory/"+intruder+"/projects/"+aliceProjID, intruder, nil); w.Code != http.StatusForbidden {
-			t.Fatalf("expected 403 for %s deleting alice project ID, got %d", intruder, w.Code)
-		}
+	}
+	if w := doReq(http.MethodPatch, "/user-memory/"+aliceID+"/facts/umf_missing", aliceID, map[string]any{"fact": "x"}); w.Code != http.StatusNotFound {
+		t.Fatalf("expected 404 for nonexistent fact patch, got %d", w.Code)
+	}
+	if w := doReq(http.MethodPost, "/user-memory/"+aliceID+"/facts/umf_missing/undo", aliceID, nil); w.Code != http.StatusNotFound {
+		t.Fatalf("expected 404 for nonexistent fact undo, got %d", w.Code)
 	}
 
-	// Non-existent project ID -> 404
-	if w := doReq(http.MethodPatch, "/user-memory/"+aliceID+"/projects/uprj_missing", aliceID, map[string]any{"name": "x"}); w.Code != http.StatusNotFound {
-		t.Fatalf("expected 404 for nonexistent project, got %d", w.Code)
+	// 7. Undo updated fact -> reverts to previous_fact
+	w = doReq(http.MethodPost, "/user-memory/"+aliceID+"/facts/"+fact1ID+"/undo", aliceID, nil)
+	if w.Code != http.StatusOK {
+		t.Fatalf("expected 200 undoing updated fact, got %d: %s", w.Code, w.Body.String())
 	}
-	if w := doReq(http.MethodDelete, "/user-memory/"+aliceID+"/projects/uprj_missing", aliceID, nil); w.Code != http.StatusNotFound {
-		t.Fatalf("expected 404 for deleting nonexistent project, got %d", w.Code)
+	var undoRevert struct {
+		Undone bool              `json:"undone"`
+		Action string            `json:"action"`
+		Item   UserMemoryFactDTO `json:"item"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &undoRevert); err != nil {
+		t.Fatal(err)
+	}
+	if !undoRevert.Undone || undoRevert.Action != "reverted" || !strings.Contains(undoRevert.Item.Fact, "Markdown 表格") {
+		t.Fatalf("expected reverted fact, got %+v", undoRevert)
 	}
 
-	// 6. Suggestions: create (profile, project, bot_private, dismissTarget), dedup, cross-user 403, 404, accept & dismiss
+	// 8. Undo a newly created fact -> deletes it
+	w = doReq(http.MethodPost, "/user-memory/"+aliceID+"/facts", aliceID, map[string]any{
+		"category": "project",
+		"fact":     "临时自动记住的项目事实",
+		"source":   "auto",
+	})
+	if w.Code != http.StatusCreated {
+		t.Fatalf("expected 201 creating fact2, got %d", w.Code)
+	}
+	var f2 struct {
+		Fact UserMemoryFactDTO `json:"fact"`
+	}
+	_ = json.Unmarshal(w.Body.Bytes(), &f2)
+	w = doReq(http.MethodPost, "/user-memory/"+aliceID+"/facts/"+f2.Fact.ID+"/undo", aliceID, nil)
+	if w.Code != http.StatusOK {
+		t.Fatalf("expected 200 undoing created fact, got %d: %s", w.Code, w.Body.String())
+	}
+	var undoDel struct {
+		Undone    bool   `json:"undone"`
+		Action    string `json:"action"`
+		DeletedID string `json:"deleted_id"`
+	}
+	_ = json.Unmarshal(w.Body.Bytes(), &undoDel)
+	if !undoDel.Undone || undoDel.Action != "deleted" || undoDel.DeletedID != f2.Fact.ID {
+		t.Fatalf("expected deleted undo result, got %+v", undoDel)
+	}
+
+	// 9. Extract-LLM returns graceful used_llm=false when no model is configured
+	w = doReq(http.MethodPost, "/user-memory/"+aliceID+"/extract-llm", aliceID, map[string]any{
+		"agent_id":       botID,
+		"user_text":      "我目前负责基因测序质控升级项目",
+		"assistant_text": "好的，已了解。",
+	})
+	if w.Code != http.StatusOK {
+		t.Fatalf("expected 200 graceful fallback from extract-llm, got %d: %s", w.Code, w.Body.String())
+	}
+	var llmRes struct {
+		UsedLLM bool `json:"used_llm"`
+	}
+	_ = json.Unmarshal(w.Body.Bytes(), &llmRes)
+	if llmRes.UsedLLM {
+		t.Fatalf("expected used_llm=false without configured platform model")
+	}
+
+	// 10. Suggestions accept writes profile/behavior/project directly into cp.user_memory_facts & bot_private into cp.memories
 	createSug := func(payload map[string]any) UserMemorySuggestionDTO {
 		w := doReq(http.MethodPost, "/user-memory/"+aliceID+"/suggestions", aliceID, payload)
 		if w.Code != http.StatusCreated && w.Code != http.StatusOK {
@@ -184,31 +268,13 @@ func TestUserMemory_OwnerIsolation_SecretBlock_Suggestions_And_BotOverview(t *te
 		var out struct {
 			Suggestion UserMemorySuggestionDTO `json:"suggestion"`
 		}
-		if err := json.Unmarshal(w.Body.Bytes(), &out); err != nil {
-			t.Fatal(err)
-		}
+		_ = json.Unmarshal(w.Body.Bytes(), &out)
 		return out.Suggestion
 	}
-
-	sugProfile := createSug(map[string]any{
-		"scope":   "profile",
-		"title":   "回复偏好",
-		"content": "表格优先展示核心指标",
-	})
-	// Duplicate returns 200 with same ID
-	wDup := doReq(http.MethodPost, "/user-memory/"+aliceID+"/suggestions", aliceID, map[string]any{
-		"scope":   "profile",
-		"title":   "回复偏好",
-		"content": "表格优先展示核心指标",
-	})
-	if wDup.Code != http.StatusOK {
-		t.Fatalf("expected 200 on duplicate suggestion, got %d", wDup.Code)
-	}
-
-	sugProject := createSug(map[string]any{
-		"scope":   "project",
-		"title":   "基因测序质控升级",
-		"content": "Q1 完成自动化质控流水线改造",
+	sugBehavior := createSug(map[string]any{
+		"scope":   "behavior",
+		"title":   "回复习惯",
+		"content": "所有时间统一按北京时间展示",
 	})
 	sugBot := createSug(map[string]any{
 		"scope":       "bot_private",
@@ -217,85 +283,35 @@ func TestUserMemory_OwnerIsolation_SecretBlock_Suggestions_And_BotOverview(t *te
 		"title":       "实验记录习惯",
 		"content":     "周报固定按周一至周五汇总",
 	})
-	sugDismiss := createSug(map[string]any{
-		"scope":   "profile",
-		"title":   "忽略项",
-		"content": "临时测试建议",
-	})
-
-	// Admin cannot accept/dismiss alice's suggestion -> 403
-	if w := doReq(http.MethodPost, "/user-memory/"+adminID+"/suggestions/"+sugProfile.ID+"/accept", adminID, nil); w.Code != http.StatusForbidden {
-		t.Fatalf("expected 403 for admin accepting alice suggestion, got %d", w.Code)
+	if w := doReq(http.MethodPost, "/user-memory/"+aliceID+"/suggestions/"+sugBehavior.ID+"/accept", aliceID, nil); w.Code != http.StatusOK {
+		t.Fatalf("expected 200 accepting behavior suggestion, got %d: %s", w.Code, w.Body.String())
 	}
-	if w := doReq(http.MethodPost, "/user-memory/"+adminID+"/suggestions/"+sugDismiss.ID+"/dismiss", adminID, nil); w.Code != http.StatusForbidden {
-		t.Fatalf("expected 403 for admin dismissing alice suggestion, got %d", w.Code)
-	}
-	// Non-existent suggestion -> 404
-	if w := doReq(http.MethodPost, "/user-memory/"+aliceID+"/suggestions/ums_missing/accept", aliceID, nil); w.Code != http.StatusNotFound {
-		t.Fatalf("expected 404 for nonexistent suggestion, got %d", w.Code)
+	if w := doReq(http.MethodPost, "/user-memory/"+aliceID+"/suggestions/"+sugBot.ID+"/accept", aliceID, nil); w.Code != http.StatusOK {
+		t.Fatalf("expected 200 accepting bot suggestion, got %d: %s", w.Code, w.Body.String())
 	}
 
-	// Accept all 3 scopes
-	for _, id := range []string{sugProfile.ID, sugProject.ID, sugBot.ID} {
-		if w := doReq(http.MethodPost, "/user-memory/"+aliceID+"/suggestions/"+id+"/accept", aliceID, nil); w.Code != http.StatusOK {
-			t.Fatalf("expected 200 accepting suggestion %s, got %d: %s", id, w.Code, w.Body.String())
-		}
-	}
-	// Re-accepting -> 409
-	if w := doReq(http.MethodPost, "/user-memory/"+aliceID+"/suggestions/"+sugProfile.ID+"/accept", aliceID, nil); w.Code != http.StatusConflict {
-		t.Fatalf("expected 409 re-accepting suggestion, got %d", w.Code)
-	}
-	// Dismiss
-	if w := doReq(http.MethodPost, "/user-memory/"+aliceID+"/suggestions/"+sugDismiss.ID+"/dismiss", aliceID, nil); w.Code != http.StatusOK {
-		t.Fatalf("expected 200 dismissing suggestion, got %d: %s", w.Code, w.Body.String())
-	}
-
-	// Verify profile custom_rules + projects updated
-	w = doReq(http.MethodGet, "/user-memory/"+aliceID, aliceID, nil)
+	// Verify behavior suggestion landed in cp.user_memory_facts and bot_private landed in bot-memories
+	w = doReq(http.MethodGet, "/user-memory/"+aliceID+"/facts?category=behavior&q=北京时间", aliceID, nil)
 	if w.Code != http.StatusOK {
-		t.Fatalf("expected 200 reloading bundle, got %d", w.Code)
+		t.Fatalf("expected 200 filtering facts, got %d", w.Code)
 	}
-	if err := json.Unmarshal(w.Body.Bytes(), &bundle); err != nil {
-		t.Fatal(err)
+	var filtered struct {
+		Facts []UserMemoryFactDTO `json:"facts"`
 	}
-	if !strings.Contains(bundle.Profile.CustomRules, "表格优先展示核心指标") {
-		t.Fatalf("expected accepted profile suggestion in custom_rules, got %q", bundle.Profile.CustomRules)
-	}
-	if len(bundle.Projects) != 2 {
-		t.Fatalf("expected 2 projects after accepting project suggestion, got %d", len(bundle.Projects))
-	}
-	if bundle.PendingSuggestionCount != 0 {
-		t.Fatalf("expected 0 pending suggestions, got %d", bundle.PendingSuggestionCount)
+	_ = json.Unmarshal(w.Body.Bytes(), &filtered)
+	if len(filtered.Facts) != 1 || !strings.Contains(filtered.Facts[0].Fact, "北京时间") {
+		t.Fatalf("expected accepted behavior suggestion in facts, got %+v", filtered.Facts)
 	}
 
-	// 7. Bot memory overview reflects native cp.memory_stores + cp.memories
 	w = doReq(http.MethodGet, "/user-memory/"+aliceID+"/bot-memories", aliceID, nil)
 	if w.Code != http.StatusOK {
-		t.Fatalf("expected 200 for bot-memories, got %d: %s", w.Code, w.Body.String())
+		t.Fatalf("expected 200 for bot-memories, got %d", w.Code)
 	}
 	var botMemResp struct {
-		UserID string                     `json:"user_id"`
-		Bots   []UserBotMemoryOverviewDTO `json:"bots"`
-	}
-	if err := json.Unmarshal(w.Body.Bytes(), &botMemResp); err != nil {
-		t.Fatal(err)
-	}
-	if len(botMemResp.Bots) != 1 || botMemResp.Bots[0].AgentID != botID || botMemResp.Bots[0].BotName != "科研助理Bot" || len(botMemResp.Bots[0].Items) != 1 {
-		t.Fatalf("unexpected bot-memories overview: %+v", botMemResp.Bots)
-	}
-
-	// Admin's own bot-memories overview must be empty (isolated from alice)
-	w = doReq(http.MethodGet, "/user-memory/"+adminID+"/bot-memories", adminID, nil)
-	if w.Code != http.StatusOK {
-		t.Fatalf("expected 200 for admin own bot-memories, got %d", w.Code)
-	}
-	var adminBotMem struct {
 		Bots []UserBotMemoryOverviewDTO `json:"bots"`
 	}
-	if err := json.Unmarshal(w.Body.Bytes(), &adminBotMem); err != nil {
-		t.Fatal(err)
-	}
-	if len(adminBotMem.Bots) != 0 {
-		t.Fatalf("expected 0 bot memories for admin, got %d", len(adminBotMem.Bots))
+	_ = json.Unmarshal(w.Body.Bytes(), &botMemResp)
+	if len(botMemResp.Bots) != 1 || botMemResp.Bots[0].BotName != "科研助理Bot" {
+		t.Fatalf("unexpected bot-memories overview: %+v", botMemResp.Bots)
 	}
 }

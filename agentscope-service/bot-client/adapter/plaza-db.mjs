@@ -378,4 +378,36 @@ export class PlazaDbClient {
   listUserBotMemories(userId, actorUserId = userId) {
     return this.request("GET", `/user-memory/${encodeURIComponent(userId)}/bot-memories`, undefined, this._userMemoryHeaders(actorUserId));
   }
+  listUserMemoryFacts(userId, { category = "", q = "" } = {}, actorUserId = userId) {
+    const qs = new URLSearchParams();
+    if (category) qs.set("category", String(category));
+    if (q) qs.set("q", String(q));
+    const suffix = qs.toString() ? `?${qs.toString()}` : "";
+    return this.request("GET", `/user-memory/${encodeURIComponent(userId)}/facts${suffix}`, undefined, this._userMemoryHeaders(actorUserId));
+  }
+  upsertUserMemoryFact(userId, payload, actorUserId = userId) {
+    return this.request("POST", `/user-memory/${encodeURIComponent(userId)}/facts`, payload, this._userMemoryHeaders(actorUserId));
+  }
+  updateUserMemoryFact(userId, factId, patch, actorUserId = userId) {
+    return this.request("PATCH", `/user-memory/${encodeURIComponent(userId)}/facts/${encodeURIComponent(factId)}`, patch, this._userMemoryHeaders(actorUserId));
+  }
+  deleteUserMemoryFact(userId, factId, actorUserId = userId) {
+    return this.request("DELETE", `/user-memory/${encodeURIComponent(userId)}/facts/${encodeURIComponent(factId)}`, undefined, this._userMemoryHeaders(actorUserId));
+  }
+  undoUserMemoryFact(userId, factId, actorUserId = userId) {
+    return this.request("POST", `/user-memory/${encodeURIComponent(userId)}/facts/${encodeURIComponent(factId)}/undo`, {}, this._userMemoryHeaders(actorUserId));
+  }
+  getUserMemoryRecentNotices(userId, { sessionId = "", agentId = "" } = {}, actorUserId = userId) {
+    const qs = new URLSearchParams();
+    if (sessionId) qs.set("session_id", String(sessionId));
+    if (agentId) qs.set("agent_id", String(agentId));
+    const suffix = qs.toString() ? `?${qs.toString()}` : "";
+    return this.request("GET", `/user-memory/${encodeURIComponent(userId)}/recent-notices${suffix}`, undefined, this._userMemoryHeaders(actorUserId));
+  }
+  dismissUserMemoryNotices(userId, payload, actorUserId = userId) {
+    return this.request("POST", `/user-memory/${encodeURIComponent(userId)}/notices/dismiss`, payload, this._userMemoryHeaders(actorUserId));
+  }
+  extractUserMemoryWithLLM(userId, payload, actorUserId = userId) {
+    return this.request("POST", `/user-memory/${encodeURIComponent(userId)}/extract-llm`, payload, this._userMemoryHeaders(actorUserId));
+  }
 }

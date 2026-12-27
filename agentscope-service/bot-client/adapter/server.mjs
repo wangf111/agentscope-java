@@ -2032,7 +2032,7 @@ async function handle(req, res) {
     store.touchInbox(user.id, "bot", body.agent_id, await agentName(user, body.agent_id), text, 0);
     json(res, 200, quotaCheck.warning ? { ok: true, quotaWarning: quotaCheck.message || "Token 配额已接近上限" } : { ok: true });
     void waitForReply(user.token, session.sessionId, afterSeq)
-      .then((reply) => captureExplicitTurnMemories({ plazaDb, user, agentId: body.agent_id, userText: text, assistantText: reply }))
+      .then((reply) => captureExplicitTurnMemories({ plazaDb, user, agentId: body.agent_id, sessionId: session.sessionId, userText: text, assistantText: reply }))
       .catch(() => undefined);
     return;
   }

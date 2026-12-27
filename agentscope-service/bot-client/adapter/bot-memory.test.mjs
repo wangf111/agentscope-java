@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { containsSensitiveSecret, extractCandidateMemories, formatMemoryContext } from "./bot-memory.mjs";
+import { containsSensitiveSecret, extractCandidateMemories, findConflictFactId, formatMemoryContext, parseLlmMemoryOperations } from "./bot-memory.mjs";
 
 test("formatMemoryContext returns empty string when memory is paused", () => {
   const out = formatMemoryContext({
@@ -91,4 +91,45 @@ test("extractCandidateMemories captures explicit preferences, project contexts a
   assert.equal(containsSensitiveSecret("eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.abcdefghijk1234567890"), true);
   assert.equal(containsSensitiveSecret("SEC0123456789abcdef0123456789abcdef01234567"), true);
   assert.equal(containsSensitiveSecret("普通中文内容：本周五完成企业记忆中心上线验收"), false);
+});
+
+test("containsSensitiveSecret blocks China mobile phones and bank cards without false positives", () => {
+  assert.equal(containsSensitiveSecret("我的手机号 13812345678"), true);
+  assert.equal(containsSensitiveSecret("银行卡号 6222 0202 0001 2345"), true);
+  assert.equal(containsSensitiveSecret("4111111111111111"), true);
+  assert.equal(containsSensitiveSecret("2026 年 Q1 智能体 Harness 项目上线计划"), false);
+});
+
+test("formatMemoryContext prioritizes structured Grok-Bot facts by category", () => {
+  const out = formatMemoryContext({
+    globalEnabled: true,
+    enabled: true,
+    facts: [
+      { category: "project", fact: "正在推进智能体 Harness 企业平台" },
+      { category: "profile", fact: "华大研究院全栈工程师" },
+      { category: "behavior", fact: "所有时间使用北京时间，回复先给三点结论" },
+    ],
+    privateItems: [{ path: "notes.md", content: "Bot 专属备注" }],
+  });
+  const idxProfile = out.indexOf("[关于我]");
+  const idxBehavior = out.indexOf("[偏好与规矩]");
+  const idxProject = out.indexOf("[项目与决策]");
+  const idxPrivate = out.indexOf("【当前 Bot 私有记忆】");
+  assert.ok(idxProfile > 0 && idxBehavior > idxProfile && idxProject > idxBehavior && idxPrivate > idxProject);
+});
+
+test("parseLlmMemoryOperations parses fenced JSON and findConflictFactId matches corrections", () => {
+  const ops = parseLlmMemoryOperations(`\`\`\`json
+{"operations":[{"action":"replace","category":"behavior","fact":"以后不要用表格，改用短句清单","replaces_id":"umf_1"},{"action":"upsert","category":"profile","fact":"手机号 13912345678"}]}
+\`\`\``);
+  assert.equal(ops.length, 1);
+  assert.equal(ops[0].action, "replace");
+  assert.equal(ops[0].replaces_id, "umf_1");
+
+  const conflictId = findConflictFactId(
+    [{ id: "umf_1", category: "behavior", fact: "汇报优先使用 Markdown 表格对比" }],
+    "behavior",
+    "以后别用表格，直接给三点结论",
+  );
+  assert.equal(conflictId, "umf_1");
 });

@@ -468,6 +468,7 @@ export default function App() {
             onError={setError}
             onRefresh={() => refresh()}
             onOpenBot={(targetId) => setView({ kind: "bot", agentId: targetId })}
+            onOpenUserMemory={() => setView({ kind: "user-memory" })}
           />
         ) : null}
         {view.kind === "group" ? <GroupChat groupId={view.groupId} home={home} /> : null}
@@ -807,18 +808,54 @@ function BotChat({
   onError,
   onRefresh,
   onOpenBot,
+  onOpenUserMemory,
 }: {
   agentId: string;
   home: any;
   onError: (value: string) => void;
   onRefresh: () => Promise<void>;
   onOpenBot?: (agentId: string) => void;
+  onOpenUserMemory?: () => void;
 }) {
   const [detail, setDetail] = useState<any>(null);
   const [messages, setMessages] = useState<any[]>([]);
   const [text, setText] = useState("");
   const [sending, setSending] = useState(false);
   const [quotaWarning, setQuotaWarning] = useState("");
+  const [memoryNotices, setMemoryNotices] = useState<{
+    facts: any[];
+    pendingSuggestionsCount: number;
+    autoMemoryMode: string;
+  }>({ facts: [], pendingSuggestionsCount: 0, autoMemoryMode: "auto" });
+  const [confirmNoticeDismissed, setConfirmNoticeDismissed] = useState(false);
+  const [memoryUndoToast, setMemoryUndoToast] = useState("");
+
+  async function refreshMemoryNotices(sessId: string) {
+    try {
+      const res = await api.getUserMemoryRecentNotices(sessId, agentId);
+      setMemoryNotices({
+        facts: Array.isArray(res?.facts) ? res.facts : [],
+        pendingSuggestionsCount: Number(res?.pending_suggestions_count || 0),
+        autoMemoryMode: String(res?.auto_memory_mode || "auto"),
+      });
+    } catch {
+      // ignore silent notice error
+    }
+  }
+
+  async function handleUndoChatMemory(factId: string) {
+    try {
+      await api.undoUserMemoryFact(factId);
+      setMemoryNotices((prev) => ({
+        ...prev,
+        facts: prev.facts.filter((f) => f.id !== factId),
+      }));
+      setMemoryUndoToast("已撤销该条记忆");
+      window.setTimeout(() => setMemoryUndoToast(""), 3000);
+    } catch (err: any) {
+      onError(err?.message || "撤销记忆失败");
+    }
+  }
   const [running, setRunning] = useState(false);
   const [interrupting, setInterrupting] = useState(false);
   const [liveThinking, setLiveThinking] = useState("");
@@ -889,8 +926,12 @@ function BotChat({
         await api.touchBotInbox(agentId).catch(() => undefined);
         await api.readInbox("bot", agentId).catch(() => undefined);
       }
+      if (!data.is_running) {
+        void refreshMemoryNotices(sessionRef.current);
+      }
       return next;
     }
+    void refreshMemoryNotices("");
     return [];
   }
 
@@ -904,6 +945,9 @@ function BotChat({
     setLiveConfirmations([]);
     setConfirmPopoverCollapsed(false);
     setBusy(false);
+    setMemoryNotices({ facts: [], pendingSuggestionsCount: 0, autoMemoryMode: "auto" });
+    setConfirmNoticeDismissed(false);
+    void refreshMemoryNotices("");
     api.readInbox("bot", agentId).catch(() => undefined);
     load(true).catch((err) => onError(String(err)));
     return startSerialPolling(() => load(false).then(() => undefined, () => undefined), 4000);
@@ -1172,6 +1216,63 @@ function BotChat({
             </div>
           );
         }) : <div className="empty">给 {detail?.name || "Bot"} 发一条消息开始对话</div>}
+        {!running && (memoryNotices.facts.length > 0 || memoryUndoToast || (memoryNotices.autoMemoryMode === "confirm" && memoryNotices.pendingSuggestionsCount > 0 && !confirmNoticeDismissed)) ? (
+          <div className="um-chat-notices" data-testid="um-chat-notices">
+            {memoryNotices.facts.map((fact: any) => {
+              const summary = String(fact?.fact || "").length > 34 ? `${String(fact.fact).slice(0, 34)}…` : String(fact?.fact || "");
+              const prefix = fact?.last_action === "updated" ? "已更新记忆：" : "已记住：";
+              return (
+                <div key={fact.id} className="um-chat-pill" data-testid={`um-chat-pill-${fact.id}`}>
+                  <span className="um-chat-pill-text">{prefix}{summary}</span>
+                  <span className="um-chat-pill-dot">·</span>
+                  <button
+                    type="button"
+                    className="um-chat-pill-link"
+                    data-testid={`um-chat-view-${fact.id}`}
+                    onClick={() => onOpenUserMemory && onOpenUserMemory()}
+                  >
+                    查看
+                  </button>
+                  <span className="um-chat-pill-dot">·</span>
+                  <button
+                    type="button"
+                    className="um-chat-pill-undo"
+                    data-testid={`um-chat-undo-${fact.id}`}
+                    onClick={() => void handleUndoChatMemory(fact.id)}
+                  >
+                    撤销
+                  </button>
+                </div>
+              );
+            })}
+            {memoryNotices.autoMemoryMode === "confirm" && memoryNotices.pendingSuggestionsCount > 0 && !confirmNoticeDismissed ? (
+              <div className="um-chat-pill" data-testid="um-chat-confirm-pill">
+                <span className="um-chat-pill-text">发现 {memoryNotices.pendingSuggestionsCount} 条待确认记忆</span>
+                <span className="um-chat-pill-dot">·</span>
+                <button
+                  type="button"
+                  className="um-chat-pill-link"
+                  onClick={() => onOpenUserMemory && onOpenUserMemory()}
+                >
+                  去确认
+                </button>
+                <span className="um-chat-pill-dot">·</span>
+                <button
+                  type="button"
+                  className="um-chat-pill-undo"
+                  onClick={() => setConfirmNoticeDismissed(true)}
+                >
+                  忽略
+                </button>
+              </div>
+            ) : null}
+            {memoryUndoToast ? (
+              <div className="um-chat-pill" data-testid="um-chat-undo-toast">
+                <span className="um-chat-pill-text">{memoryUndoToast}</span>
+              </div>
+            ) : null}
+          </div>
+        ) : null}
         {(detail?.handoffs || [])
           .filter((item: any) => item.from_bot_id === agentId || item.to_bot_id === agentId)
           .map((item: any) => {

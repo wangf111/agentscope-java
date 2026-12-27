@@ -493,6 +493,50 @@ export const api = {
     request<any>(`/bot-plaza/user-memory/suggestions/${encodeURIComponent(suggestionId)}/dismiss`, {
       method: "POST",
     }),
+  listUserMemoryFacts: (category = "", q = "") => {
+    const qs = new URLSearchParams();
+    if (category) qs.set("category", category);
+    if (q) qs.set("q", q);
+    const suffix = qs.toString() ? `?${qs.toString()}` : "";
+    return request<any>(`/bot-plaza/user-memory/facts${suffix}`);
+  },
+  upsertUserMemoryFact: (payload: {
+    category: "profile" | "behavior" | "project";
+    fact: string;
+    source?: "auto" | "manual";
+    replaces_id?: string;
+    session_id?: string;
+    agent_id?: string;
+  }) =>
+    request<any>("/bot-plaza/user-memory/facts", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+  updateUserMemoryFact: (factId: string, patch: { category?: string; fact?: string }) =>
+    request<any>(`/bot-plaza/user-memory/facts/${encodeURIComponent(factId)}`, {
+      method: "PATCH",
+      body: JSON.stringify(patch),
+    }),
+  deleteUserMemoryFact: (factId: string) =>
+    request<any>(`/bot-plaza/user-memory/facts/${encodeURIComponent(factId)}`, {
+      method: "DELETE",
+    }),
+  undoUserMemoryFact: (factId: string) =>
+    request<any>(`/bot-plaza/user-memory/facts/${encodeURIComponent(factId)}/undo`, {
+      method: "POST",
+    }),
+  getUserMemoryRecentNotices: (sessionId = "", agentId = "") => {
+    const qs = new URLSearchParams();
+    if (sessionId) qs.set("session_id", sessionId);
+    if (agentId) qs.set("agent_id", agentId);
+    const suffix = qs.toString() ? `?${qs.toString()}` : "";
+    return request<any>(`/bot-plaza/user-memory/recent-notices${suffix}`);
+  },
+  dismissUserMemoryNotices: (payload: { fact_ids?: string[]; suggestion_ids?: string[] }) =>
+    request<any>("/bot-plaza/user-memory/notices/dismiss", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
   listUserBotMemories: () =>
     request<any>("/bot-plaza/user-memory/bot-memories"),
   botMemory: (agentId: string) =>

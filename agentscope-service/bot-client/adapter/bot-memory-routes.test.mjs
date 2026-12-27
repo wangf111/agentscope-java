@@ -126,7 +126,7 @@ test("captureExplicitTurnMemories respects confirm and off modes", async () => {
   });
   assert.equal(createdSuggestions.length, 2);
   assert.equal(createdSuggestions[0].payload.scope, "project");
-  assert.equal(createdSuggestions[1].payload.scope, "profile");
+  assert.equal(createdSuggestions[1].payload.scope, "behavior");
 
   let offCalled = false;
   const offDb = {
@@ -227,4 +227,55 @@ test("GET evolution proposals forwards { status } option to PlazaDbClient for pe
 
   assert.equal(seenUrls[0], "http://mock-control.local/api/internal/plaza/evolution/bot-1/proposals?status=pending");
   assert.equal(seenUrls[1], "http://mock-control.local/api/internal/plaza/evolution/bot-1/proposals?status=rejected");
+});
+
+test("captureExplicitTurnMemories supports mock llmExtractor replace & graceful fallback on error", async () => {
+  const upserts = [];
+  const db = {
+    async getUserMemoryBundle() {
+      return {
+        profile: { global_enabled: true, auto_memory_mode: "auto" },
+        facts: [{ id: "umf_old", category: "behavior", fact: "汇报优先使用 Markdown 表格" }],
+        projects: [],
+      };
+    },
+    async upsertUserMemoryFact(userId, payload) {
+      upserts.push({ userId, payload });
+      return { fact: { id: payload.replaces_id || "umf_new", ...payload } };
+    },
+  };
+
+  // Case 1: mock llmExtractor returns replace with replaces_id
+  await captureExplicitTurnMemories({
+    plazaDb: db,
+    user: { id: "emp-a" },
+    agentId: "bot-1",
+    sessionId: "sess-9",
+    userText: "以后别用表格了，直接给结论",
+    assistantText: "好的",
+    llmExtractor: async () => ({
+      used_llm: true,
+      operations: [
+        { action: "replace", category: "behavior", fact: "以后不要用表格，直接给结论", replaces_id: "umf_old" },
+      ],
+    }),
+  });
+  assert.equal(upserts.length, 1);
+  assert.equal(upserts[0].payload.replaces_id, "umf_old");
+  assert.equal(upserts[0].payload.session_id, "sess-9");
+
+  // Case 2: llmExtractor throws/times out -> graceful fallback to deterministic + conflict match
+  upserts.length = 0;
+  await captureExplicitTurnMemories({
+    plazaDb: db,
+    user: { id: "emp-a" },
+    agentId: "bot-1",
+    sessionId: "sess-10",
+    userText: "以后别用表格，直接给三点结论",
+    assistantText: "收到",
+    llmExtractor: async () => { throw new Error("timeout 6s"); },
+  });
+  assert.equal(upserts.length, 1);
+  assert.equal(upserts[0].payload.replaces_id, "umf_old");
+  assert.equal(upserts[0].payload.session_id, "sess-10");
 });
