@@ -49,6 +49,7 @@ import org.springframework.scheduling.annotation.EnableScheduling;
             "io.agentscope.builder.web.auth",
             "io.agentscope.builder.web.catalog",
             "io.agentscope.builder.web.config",
+            "io.agentscope.builder.web.contextopt",
             "io.agentscope.builder.web.coord",
             "io.agentscope.builder.web.managed",
             "io.agentscope.builder.web.persistence",

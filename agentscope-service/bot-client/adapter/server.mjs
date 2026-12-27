@@ -473,26 +473,12 @@ async function getUserBotPref(userId, agentId) {
   };
 }
 
-async function withPreference(user, agentId, text) {
-  const pref = await getUserBotPref(user.id, agentId);
-  const prefList = Array.isArray(pref?.preferences)
-    ? pref.preferences
-    : Array.isArray(pref?.preferences?.items)
-      ? pref.preferences.items
-      : null;
-  const prefText = prefList ? prefList.filter(Boolean).join("；") : preferenceOf(user.id, agentId);
-  const rules = pref?.rules || "";
-  const extras = [rules ? `沟通规则：${rules}` : "", prefText ? `用户偏好：${prefText}` : ""].filter(Boolean);
-  const withPref = extras.length ? `${extras.join("\n")}\n\n${text}` : text;
-  const withMem = await injectMemoryContextForTurn({ plazaDb, user, agentId, text: withPref });
-  return injectSharedKnowledgeContextForTurn({
-    controlClient: templatesKbControl,
-    dataDir: process.env.BOT_DATA_DIR || path.join(ROOT, ".bot-data"),
-    user,
-    agentId,
-    queryText: text,
-    text: withMem,
-  });
+async function withPreference(_user, _agentId, text) {
+  // Hot memory (profile, behavior rules, communication preferences) is injected by
+  // service-dataplane UserHotMemoryMiddleware in the system prompt layer, and cold memory
+  // (project contexts, bot private/public memory, shared knowledge) is fetched on demand
+  // via user_memory_search. Never prepend them into user message history.
+  return text;
 }
 
 async function waitForReply(token, sessionId, afterSeq, timeoutMs = 300000) {

@@ -37,34 +37,11 @@ function assertSelfOnlyUserMemoryTarget(user, url, body) {
   return "";
 }
 
-export async function injectMemoryContextForTurn({ plazaDb, user, agentId, text }) {
-  if (!plazaDb || !user?.id || !agentId) return text;
-  try {
-    let bundle = null;
-    if (typeof plazaDb.getUserMemoryBundle === "function") {
-      try {
-        bundle = await plazaDb.getUserMemoryBundle(user.id, user.id);
-      } catch {
-        bundle = null;
-      }
-    }
-    const globalEnabled = bundle?.profile?.global_enabled !== false;
-    if (!globalEnabled) return text;
-
-    const mem = typeof plazaDb.getMemory === "function" ? await plazaDb.getMemory(user.id, agentId) : null;
-    const block = formatMemoryContext({
-      globalEnabled,
-      enabled: mem?.enabled !== false,
-      facts: bundle?.facts || [],
-      userProfile: bundle?.profile || null,
-      projectContexts: bundle?.projects || [],
-      privateItems: mem?.items || [],
-      publicItems: mem?.public_items || [],
-    });
-    return block ? `${block}\n\n${text}` : text;
-  } catch {
-    return text;
-  }
+export async function injectMemoryContextForTurn({ text }) {
+  // Memory context is now injected in the system prompt layer (hot memory) and queried on
+  // demand via user_memory_search (cold memory) in service-dataplane, so turns no longer
+  // prepend <memory_context> into user message history.
+  return text;
 }
 
 export async function captureExplicitTurnMemories({

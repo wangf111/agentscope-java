@@ -39,6 +39,8 @@ func (s *Server) registerInternal(r gin.IRouter) {
 	r.GET("/api/internal/runtime-pool-stats", s.internalRuntimePoolStats)
 	r.GET("/api/internal/sessions", s.internalListSessions)
 	r.GET("/api/internal/sessions/:id/resolve", s.internalResolveSession)
+	r.GET("/api/internal/sessions/:id/user-memory-context", s.internalGetSessionUserMemoryContext)
+	r.GET("/api/internal/sessions/:id/user-memory-search", s.internalSearchSessionUserMemory)
 	r.POST("/api/internal/sessions/find-or-create", s.internalFindOrCreateSession)
 	r.PATCH("/api/internal/sessions/:id/runtime", s.internalPatchSessionRuntime)
 	r.PATCH("/api/internal/sessions/:id/overrides", s.internalPatchSessionOverrides)
