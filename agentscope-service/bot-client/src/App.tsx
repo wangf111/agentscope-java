@@ -15,6 +15,7 @@ import {
 import { ChannelCenterView } from "./ChannelCenterView";
 import { UserMemoryCenterView } from "./UserMemoryCenterView";
 import { stripInjectedMemoryContext } from "./memory-text";
+import { tokenizeInlineMarkdown } from "./groupInlineMarkdown";
 import { VisualSchedulePicker } from "./VisualSchedulePicker";
 import { buildCronFromVisual, defaultVisualSchedule, describeScheduleHuman, formatBeijingDateTime, type VisualScheduleConfig } from "./scheduleCron";
 import { progressModeLabel } from "./components/DingTalkProgressFields";
@@ -793,29 +794,20 @@ function handoffStatusMeta(item: any): { label: string; tone: string } {
 
 
 function renderInlineMarkdown(text: string, keyPrefix: string) {
-  const src = String(text || "");
-  const nodes: any[] = [];
-  // 群消息里的 __ / ____ 是填空留白，不当作加粗；只把 **加粗** 渲染成加粗。
-  const re = /(\*\*[^*]+\*\*|`[^`]+`|@[\w\u4e00-\u9fa5._-]+)/g;
-  let last = 0;
-  let m: RegExpExecArray | null;
-  let i = 0;
-  while ((m = re.exec(src))) {
-    if (m.index > last) nodes.push(<span key={keyPrefix + "-t" + i++}>{src.slice(last, m.index)}</span>);
-    const tok = m[0];
-    if (tok.startsWith("**")) {
-      nodes.push(<strong key={keyPrefix + "-b" + i++}>{tok.slice(2, -2)}</strong>);
-    } else if (tok.startsWith("`")) {
-      nodes.push(<code key={keyPrefix + "-c" + i++}>{tok.slice(1, -1)}</code>);
-    } else if (tok.startsWith("@") && tok.length > 1) {
-      nodes.push(<span className="mention-tag" key={keyPrefix + "-m" + i++}>{tok}</span>);
-    } else {
-      nodes.push(<span key={keyPrefix + "-x" + i++}>{tok}</span>);
+  return tokenizeInlineMarkdown(String(text || "")).map((tok, i) => {
+    const key = keyPrefix + "-" + i;
+    if (tok.type === "strong") return <strong key={key}>{tok.text}</strong>;
+    if (tok.type === "em") return <em key={key}>{tok.text}</em>;
+    if (tok.type === "code") return <code key={key}>{tok.text}</code>;
+    if (tok.type === "mention") {
+      return (
+        <span className="mention-tag" key={key}>
+          {tok.text}
+        </span>
+      );
     }
-    last = m.index + tok.length;
-  }
-  if (last < src.length) nodes.push(<span key={keyPrefix + "-e"}>{src.slice(last)}</span>);
-  return nodes;
+    return <span key={key}>{tok.text}</span>;
+  });
 }
 
 function isTableSep(line: string) {
