@@ -1,3 +1,4 @@
+import { PlazaDbClient } from "./plaza-db.mjs";
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
@@ -179,4 +180,51 @@ test("user-memory routes block cross-user target with 403 even for admin", async
     readJson: async () => ({ userId: "emp-a", role_title: "tampered" }),
   });
   assert.equal(res2.status, 403);
+});
+
+test("GET evolution proposals forwards { status } option to PlazaDbClient for pending/rejected filtering", async () => {
+  const seenUrls = [];
+  const proposals = [
+    { id: "p-1", status: "pending", title: "Pending proposal" },
+    { id: "p-2", status: "rejected", title: "Rejected proposal" },
+    { id: "p-3", status: "approved", title: "Approved proposal" },
+  ];
+  const plazaDb = new PlazaDbClient({
+    baseUrl: "http://mock-control.local",
+    internalToken: "test-tok",
+    fetchImpl: async (reqUrl) => {
+      seenUrls.push(String(reqUrl));
+      const parsed = new URL(String(reqUrl));
+      const st = parsed.searchParams.get("status") || "";
+      const items = st ? proposals.filter((item) => item.status === st) : proposals;
+      return {
+        ok: true,
+        status: 200,
+        text: async () => JSON.stringify({ items }),
+      };
+    },
+  });
+
+  for (const status of ["pending", "rejected"]) {
+    const res = makeRes();
+    const handled = await handleBotMemoryRoute({
+      req: {},
+      res,
+      url: new URL(`http://localhost/bot-plaza/bots/bot-1/evolution/proposals?status=${status}`),
+      pathname: "/bot-plaza/bots/bot-1/evolution/proposals",
+      method: "GET",
+      user: { id: "emp-a", roles: ["member"] },
+      plazaDb,
+      json: (_r, code, payload) => { res.status = code; res.body = payload; },
+      fail: (_r, code, msg) => { res.status = code; res.body = { error: msg }; },
+      readJson: async () => ({}),
+    });
+    assert.equal(handled, true);
+    assert.equal(res.status, 200);
+    assert.equal(res.body.items.length, 1);
+    assert.equal(res.body.items[0].status, status);
+  }
+
+  assert.equal(seenUrls[0], "http://mock-control.local/api/internal/plaza/evolution/bot-1/proposals?status=pending");
+  assert.equal(seenUrls[1], "http://mock-control.local/api/internal/plaza/evolution/bot-1/proposals?status=rejected");
 });

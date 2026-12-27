@@ -370,7 +370,7 @@ export async function handleBotMemoryRoute({
       if (assertVisibleBot) await assertVisibleBot(user, agentId);
       if (method === "GET" && sub === "proposals") {
         const status = String(url.searchParams.get("status") || "").trim();
-        const data = await plazaDb.listEvolutionProposals(agentId, status);
+        const data = await plazaDb.listEvolutionProposals(agentId, { status });
         json(res, 200, data);
         return true;
       }
