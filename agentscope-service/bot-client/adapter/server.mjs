@@ -135,6 +135,7 @@ import { createDesktopReleaseManager } from "./desktop-releases.mjs";
 import { captureExplicitTurnMemories, handleBotMemoryRoute, injectMemoryContextForTurn } from "./bot-memory-routes.mjs";
 import { DispatchQueueWorker } from "./dispatch-queue.mjs";
 import { BotCommOrchestrator } from "./bot-comm.mjs";
+import { DelegationRunner } from "./delegation-runner.mjs";
 import { handleBotCommMcpRequest } from "./bot-comm-mcp.mjs";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -371,7 +372,11 @@ function chatRecord(chat, agentId, userId) {
 async function sessionPolluted(token, sessionId) {
   try {
     const events = await listEvents(token, sessionId);
-    return events.some((item) => item.eventType === "user.message" && isInternalTurn(item.content));
+    return events.some((item) => {
+      if (item.eventType !== "user.message" || !isInternalTurn(item.content)) return false;
+      // Delegation wake is an internal trigger inside the original 1:1 chat, not a scoped pollution.
+      return !String(item.content || "").includes("[DELEGATION_WAKE]");
+    });
   } catch {
     return false;
   }
@@ -519,7 +524,14 @@ async function waitScopedTurn(user, agentId, scope) {
 
 async function runBotTurn(user, agentId, text, scope = "", timeoutMs = 300000) {
   const session = scope
-    ? await ensureScopedChat(user, agentId, scope, scopedChatTitle(scope.split(":")[0], scope.split(":")[1], agentId))
+    ? await ensureScopedChat(
+        user,
+        agentId,
+        scope,
+        scope.startsWith("deleg:")
+          ? `Bot 互聊 deleg:${scope.split(":")[1] || ""} ${agentId}`.trim()
+          : scopedChatTitle(scope.split(":")[0], scope.split(":")[1], agentId),
+      )
     : await ensureChat(user, agentId, agentId);
   const before = await listEvents(user.token, session.sessionId);
   const afterSeq = before.length ? Number(before[before.length - 1].seq || 0) : 0;
@@ -551,6 +563,50 @@ const orchestrator = plazaDb
       resolveUserForQueue: async (uid) => usersById.get(uid) || null,
     })
   : null;
+
+const delegationRunner = plazaDb
+  ? new DelegationRunner({
+      db: plazaDb,
+      resolveUser: async (uid) => usersById.get(uid) || null,
+      assertBotVisible: (u, botId) => assertVisibleBot(u, botId),
+      runBotTurn: (u, botId, prompt, scope, timeoutMs) => runBotTurn(u, botId, prompt, scope, timeoutMs),
+      abortScopedChat: (u, botId, scope) => abortScopedChat(u, botId, scope),
+      lookupScopeSession: (userId, botId, scope) => store.getSession(userId, botId, scope),
+      sendOriginTurn: async (user, delegation, message) => {
+        let chatId = delegation.originChatId || "";
+        if (!chatId) {
+          const mapped = store.findSessionById(delegation.originSessionId);
+          chatId = mapped?.chatId || "";
+        }
+        if (!chatId) {
+          const chats = await listChats(user.token);
+          const found = chats.find((item) => item.sessionId === delegation.originSessionId || item.runtimeSessionId === delegation.originSessionId);
+          chatId = found?.id || "";
+        }
+        if (!chatId) {
+          throw new Error("找不到原 1对1 会话，无法唤醒协调 Bot");
+        }
+        await sendTurn(user.token, chatId, message);
+      },
+    })
+  : null;
+
+if (dispatchWorker && delegationRunner) {
+  dispatchWorker.register("delegation_step", (item) => delegationRunner.handleStep(item));
+  dispatchWorker.register("delegation_wake", (item) => delegationRunner.handleWake(item));
+  const prevDeadLetter = dispatchWorker.onDeadLetter;
+  dispatchWorker.onDeadLetter = async (item, err) => {
+    if (prevDeadLetter) await Promise.resolve(prevDeadLetter(item, err)).catch(() => undefined);
+    const payload = item?.payload || {};
+    if ((item?.kind === "delegation_step" || item?.kind === "delegation_wake") && payload.delegation_id) {
+      await delegationRunner.failMissingUser(
+        payload.delegation_id,
+        payload.step_id || "",
+        "后台派活多次重试失败：" + String(err?.message || err || "dead_letter"),
+      );
+    }
+  };
+}
 
 async function assertVisibleBot(user, botId) {
   if (orchestrator) {
@@ -1344,6 +1400,32 @@ async function handle(req, res) {
     store.upsertProfile(created.id, user.id, { summary: template.summary, avatar_url: template.avatar_url || "" });
     const session = await ensureChat(user, created.id, name);
     json(res, 200, { agent_id: created.id, session_id: session.sessionId, name });
+    return;
+  }
+
+  const delegListMatch = pathname.match(/^\/bot-plaza\/bots\/([^/]+)\/delegations$/);
+  if (delegListMatch && method === "GET") {
+    if (!plazaDb) return fail(res, 503, "Bot 通信底座未启用 PostgreSQL 模式");
+    const botId = decodeURIComponent(delegListMatch[1]);
+    await assertVisibleBot(user, botId);
+    const session = store.getSession(user.id, botId) || (await ensureChat(user, botId, botId));
+    const origin = session?.runtimeSessionId || session?.sessionId || "";
+    const data = await plazaDb.listDelegations(user.id, botId, origin);
+    const items = (data?.items || []).filter((item) => item.userId === user.id);
+    json(res, 200, { items, origin_session_id: origin });
+    return;
+  }
+
+  const delegCancelMatch = pathname.match(/^\/bot-plaza\/delegations\/([^/]+)\/cancel$/);
+  if (delegCancelMatch && method === "POST") {
+    if (!delegationRunner) return fail(res, 503, "Bot 通信底座未启用 PostgreSQL 模式");
+    const delegationId = decodeURIComponent(delegCancelMatch[1]);
+    const detail = await plazaDb.getDelegation(delegationId);
+    if (!detail?.delegation || detail.delegation.userId !== user.id) {
+      return fail(res, 404, "派活记录不存在");
+    }
+    const result = await delegationRunner.cancelForUser(user, delegationId);
+    json(res, 200, result);
     return;
   }
 

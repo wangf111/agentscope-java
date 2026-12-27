@@ -42,6 +42,7 @@ import { api, clearToken, getToken, setToken } from "./api";
 import bgiSsoLogo from "./assets/bgi-sso-logo.png";
 import { claimSsoTicket, sharedSsoBoot } from "./ssoBoot";
 import { startSerialPolling } from "./polling";
+import { DelegationPanel } from "./DelegationPanel";
 import { ForkMcpAppHost, toolBlocks } from "./ForkMcpAppHost";
 import { groupFaces } from "./groupAvatar";
 import { GroupAvatar, Sidebar, type View } from "./Sidebar";
@@ -1328,6 +1329,7 @@ function BotChat({
           </strong>
         )}
       </div>
+      <DelegationPanel agentId={agentId} />
       {!detail?.session_id ? <div className="error" style={{ padding: "0 28px" }}>还没有可用会话，请先保存模型凭证。</div> : null}
       <div className="messages" ref={stick.ref} onScroll={stick.onScroll}>
         <div className="messages-inner" ref={stick.innerRef}>

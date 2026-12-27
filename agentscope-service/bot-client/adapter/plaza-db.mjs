@@ -129,6 +129,18 @@ export class PlazaDbClient {
     });
   }
   deadLetterDispatch(id, error) { return this.request("POST", `/queue/${encodeURIComponent(id)}/dead-letter`, { error: String(error || "") }); }
+  getDelegation(id) { return this.request("GET", `/delegations/${encodeURIComponent(id)}`); }
+  patchDelegation(id, body) { return this.request("PATCH", `/delegations/${encodeURIComponent(id)}`, body); }
+  patchDelegationStep(id, body) { return this.request("PATCH", `/delegation-steps/${encodeURIComponent(id)}`, body); }
+  maybeWakeDelegation(id) { return this.request("POST", `/delegations/${encodeURIComponent(id)}/maybe-wake`, {}); }
+  cancelDelegation(id, userId) { return this.request("POST", `/delegations/${encodeURIComponent(id)}/cancel`, { user_id: userId || "" }); }
+  listDelegations(userId, coordinatorBotId = "", originSessionId = "") {
+    const q = new URLSearchParams({ user_id: userId });
+    if (coordinatorBotId) q.set("coordinator_bot_id", coordinatorBotId);
+    if (originSessionId) q.set("origin_session_id", originSessionId);
+    return this.request("GET", `/delegations?${q.toString()}`);
+  }
+
   cancelDispatch(groupId, excludeRoundId = "") { return this.request("POST", "/queue/cancel", { group_id: groupId, exclude_round_id: excludeRoundId }); }
   queueStats() { return this.request("GET", "/queue/stats"); }
   claimRoundConclusion(groupId, roundId) {

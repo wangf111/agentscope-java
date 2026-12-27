@@ -824,4 +824,28 @@ public class ControlPlaneClient {
             return new UserMemorySearchResult("", "", "", false, "", 0, false, List.of());
         }
     }
+
+    /** Calls a control-plane internal delegation endpoint and returns the raw JSON body. */
+    public String callDelegationApi(String method, String path, Object body) {
+        try {
+            WebClient.RequestBodySpec spec =
+                    webClient.method(org.springframework.http.HttpMethod.valueOf(method)).uri(path);
+            WebClient.RequestHeadersSpec<?> headers =
+                    body == null
+                            ? spec.headers(internalHeaders(null))
+                            : spec.contentType(MediaType.APPLICATION_JSON)
+                                    .headers(internalHeaders(null))
+                                    .bodyValue(body);
+            String res = headers.retrieve().bodyToMono(String.class).block();
+            return res == null ? "{}" : res;
+        } catch (WebClientResponseException ex) {
+            String payload = ex.getResponseBodyAsString();
+            if (payload == null || payload.isBlank()) {
+                payload = "{\"error\":\"HTTP " + ex.getStatusCode().value() + "\"}";
+            }
+            return payload;
+        } catch (Exception ex) {
+            return "{\"error\":\"delegation control plane unavailable\"}";
+        }
+    }
 }

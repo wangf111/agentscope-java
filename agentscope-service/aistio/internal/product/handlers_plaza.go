@@ -157,7 +157,7 @@ CREATE TABLE IF NOT EXISTS cp.plaza_dispatch_queue (
 CREATE INDEX IF NOT EXISTS idx_plaza_dispatch_queue_claim ON cp.plaza_dispatch_queue (status, next_run_at, created_at);
 CREATE INDEX IF NOT EXISTS idx_plaza_dispatch_queue_partition ON cp.plaza_dispatch_queue (partition_key, status, lease_until);
 CREATE INDEX IF NOT EXISTS idx_plaza_dispatch_queue_group_round ON cp.plaza_dispatch_queue (group_id, round_id, status);
-` + plazaPortalMigrationSQL + plazaMemoryMigrationSQL + plazaProcessMigrationSQL
+` + plazaPortalMigrationSQL + plazaMemoryMigrationSQL + plazaProcessMigrationSQL + botDelegationMigrationSQL
 
 func (s *Server) registerPlaza(r gin.IRouter) {
 	p := r.Group("/api/internal/plaza")
@@ -1402,24 +1402,24 @@ func (s *Server) plazaUpdateHandoff(c *gin.Context) {
 // --- Dispatch Queue (PostgreSQL FOR UPDATE SKIP LOCKED + Partition Serialization) ---
 
 type plazaQueueItem struct {
-	ID           string          `json:"id"`
-	Kind         string          `json:"kind"`
-	PartitionKey string          `json:"partition_key"`
-	UserID       string          `json:"user_id"`
-	GroupID      string          `json:"group_id"`
-	RoundID      string          `json:"round_id"`
-	AskID        string          `json:"ask_id"`
-	TargetBotID  string          `json:"target_bot_id"`
-	Payload      json.RawMessage `json:"payload"`
-	Status       string          `json:"status"`
-	Attempts     int             `json:"attempts"`
-	MaxAttempts  int             `json:"max_attempts"`
-	NextRunAt    time.Time       `json:"next_run_at"`
+	ID             string          `json:"id"`
+	Kind           string          `json:"kind"`
+	PartitionKey   string          `json:"partition_key"`
+	UserID         string          `json:"user_id"`
+	GroupID        string          `json:"group_id"`
+	RoundID        string          `json:"round_id"`
+	AskID          string          `json:"ask_id"`
+	TargetBotID    string          `json:"target_bot_id"`
+	Payload        json.RawMessage `json:"payload"`
+	Status         string          `json:"status"`
+	Attempts       int             `json:"attempts"`
+	MaxAttempts    int             `json:"max_attempts"`
+	NextRunAt      time.Time       `json:"next_run_at"`
 	LeaseUntil     *time.Time      `json:"lease_until,omitempty"`
 	ExecutionToken string          `json:"execution_token"`
 	LastError      string          `json:"last_error"`
-	CreatedAt    time.Time       `json:"created_at"`
-	UpdatedAt    time.Time       `json:"updated_at"`
+	CreatedAt      time.Time       `json:"created_at"`
+	UpdatedAt      time.Time       `json:"updated_at"`
 }
 
 func (s *Server) plazaQueueEnqueue(c *gin.Context) {
