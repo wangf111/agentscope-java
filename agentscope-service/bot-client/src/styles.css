@@ -1704,3 +1704,63 @@ img { display: block; }
   overflow-wrap: anywhere;
   color: var(--text);
 }
+
+
+.group-md {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.group-md-p {
+  margin: 0;
+  white-space: pre-wrap;
+  line-height: 1.55;
+}
+.group-md-heading {
+  margin: 4px 0 0;
+  font-size: 15px;
+  font-weight: 650;
+  line-height: 1.4;
+}
+.group-md-list {
+  margin: 0;
+  padding-left: 1.2em;
+}
+.group-md-list li {
+  margin: 2px 0;
+  line-height: 1.5;
+}
+.group-md-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 13px;
+}
+.group-md-table th,
+.group-md-table td {
+  border: 1px solid rgba(0, 0, 0, 0.08);
+  padding: 6px 8px;
+  text-align: left;
+  vertical-align: top;
+}
+.group-md-table th {
+  background: rgba(0, 0, 0, 0.03);
+  font-weight: 600;
+}
+.group-md-pre {
+  margin: 0;
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: rgba(0, 0, 0, 0.04);
+  white-space: pre-wrap;
+  font-size: 13px;
+}
+.process-task .group-md,
+.process-content .group-md {
+  display: inline;
+}
+
+.group-md-hr {
+  border: 0;
+  border-top: 1px solid rgba(0, 0, 0, 0.08);
+  margin: 4px 0;
+}

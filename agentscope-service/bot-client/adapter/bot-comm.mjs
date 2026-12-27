@@ -874,7 +874,7 @@ export class BotCommOrchestrator {
           userText: payload.user_text || plan.userText || "",
           contextText: "",
         });
-        const reply = await this.runBotTurnScoped(user, targetBotId, prompt, "group:" + groupId + ":exec:" + targetBotId);
+        const reply = await this.runBotTurnScoped(user, targetBotId, prompt, "group:" + groupId + ":exec:" + targetBotId, 600000);
         const replyText = String(reply || "").trim();
         if (replyText === "（回复超时）") {
           // Terminal for this queue item: do not throw (avoids busy retry storms on the same session).

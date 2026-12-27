@@ -508,7 +508,7 @@ async function waitForReply(token, sessionId, afterSeq, timeoutMs = 300000) {
   return lastAssistantText(await listEvents(token, sessionId)) || "（回复超时）";
 }
 
-async function runBotTurn(user, agentId, text, scope = "") {
+async function runBotTurn(user, agentId, text, scope = "", timeoutMs = 300000) {
   const session = scope
     ? await ensureScopedChat(user, agentId, scope, scopedChatTitle(scope.split(":")[0], scope.split(":")[1], agentId))
     : await ensureChat(user, agentId, agentId);
@@ -516,7 +516,7 @@ async function runBotTurn(user, agentId, text, scope = "") {
   const afterSeq = before.length ? Number(before[before.length - 1].seq || 0) : 0;
   const formatted = await withPreference(user, agentId, text);
   await sendTurn(user.token, session.chatId, formatted);
-  return waitForReply(user.token, session.sessionId, afterSeq);
+  return waitForReply(user.token, session.sessionId, afterSeq, timeoutMs);
 }
 
 async function abortScopedChat(user, agentId, scope) {
@@ -536,7 +536,7 @@ const orchestrator = plazaDb
       db: plazaDb,
       worker: dispatchWorker,
       listVisibleAgents: (u) => visibleAgents(u),
-      runBotTurnScoped: (u, botId, prompt, scope) => runBotTurn(u, botId, prompt, scope),
+      runBotTurnScoped: (u, botId, prompt, scope, timeoutMs) => runBotTurn(u, botId, prompt, scope, timeoutMs),
       abortScopedChat: (u, botId, scope) => abortScopedChat(u, botId, scope),
       resolveUserForQueue: async (uid) => usersById.get(uid) || null,
     })

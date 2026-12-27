@@ -791,6 +791,160 @@ function handoffStatusMeta(item: any): { label: string; tone: string } {
   return { label: "待处理", tone: "pending" };
 }
 
+
+function renderInlineMarkdown(text: string, keyPrefix: string) {
+  const src = String(text || "");
+  const nodes: any[] = [];
+  const re = /(\*\*[^*]+\*\*|__[^_]+__|`[^`]+`|@[\w\u4e00-\u9fa5._-]+)/g;
+  let last = 0;
+  let m: RegExpExecArray | null;
+  let i = 0;
+  while ((m = re.exec(src))) {
+    if (m.index > last) nodes.push(<span key={keyPrefix + "-t" + i++}>{src.slice(last, m.index)}</span>);
+    const tok = m[0];
+    if (tok.startsWith("**") || tok.startsWith("__")) {
+      nodes.push(<strong key={keyPrefix + "-b" + i++}>{tok.slice(2, -2)}</strong>);
+    } else if (tok.startsWith("`")) {
+      nodes.push(<code key={keyPrefix + "-c" + i++}>{tok.slice(1, -1)}</code>);
+    } else if (tok.startsWith("@") && tok.length > 1) {
+      nodes.push(<span className="mention-tag" key={keyPrefix + "-m" + i++}>{tok}</span>);
+    } else {
+      nodes.push(<span key={keyPrefix + "-x" + i++}>{tok}</span>);
+    }
+    last = m.index + tok.length;
+  }
+  if (last < src.length) nodes.push(<span key={keyPrefix + "-e"}>{src.slice(last)}</span>);
+  return nodes;
+}
+
+function isTableSep(line: string) {
+  return /^\s*\|?\s*:?-{3,}:?\s*(\|\s*:?-{3,}:?\s*)+\|?\s*$/.test(line);
+}
+
+function splitTableRow(line: string) {
+  let s = line.trim();
+  if (s.startsWith("|")) s = s.slice(1);
+  if (s.endsWith("|")) s = s.slice(0, -1);
+  return s.split("|").map((c) => c.trim());
+}
+
+/** Render group conclusion / intake / clarify / process markdown as readable text. */
+function renderGroupMarkdown(content: string) {
+  const lines = String(content || "").replace(/\r\n/g, "\n").split("\n");
+  const blocks: any[] = [];
+  let i = 0;
+  let k = 0;
+  while (i < lines.length) {
+    const line = lines[i];
+    if (!line.trim()) {
+      i += 1;
+      continue;
+    }
+    if (/^\s{0,3}([-*_])(?:\s*\1){2,}\s*$/.test(line)) {
+      blocks.push(<hr className="group-md-hr" key={"hr" + k++} />);
+      i += 1;
+      continue;
+    }
+    if (/^\s*```/.test(line)) {
+      const buf: string[] = [];
+      i += 1;
+      while (i < lines.length && !/^\s*```/.test(lines[i])) {
+        buf.push(lines[i]);
+        i += 1;
+      }
+      if (i < lines.length) i += 1;
+      blocks.push(
+        <pre className="group-md-pre" key={"pre" + k++}>{buf.join("\n")}</pre>,
+      );
+      continue;
+    }
+    const heading = line.match(/^\s{0,3}(#{1,6})\s+(.*)$/);
+    if (heading) {
+      const level = heading[1].length;
+      const Tag = ("h" + Math.min(level + 2, 6)) as any;
+      blocks.push(
+        <Tag className="group-md-heading" key={"h" + k++}>
+          {renderInlineMarkdown(heading[2].replace(/#+$/, "").trim(), "h" + k)}
+        </Tag>,
+      );
+      i += 1;
+      continue;
+    }
+    if (line.includes("|") && i + 1 < lines.length && isTableSep(lines[i + 1])) {
+      const header = splitTableRow(line);
+      i += 2;
+      const rows: string[][] = [];
+      while (i < lines.length && lines[i].includes("|") && lines[i].trim()) {
+        rows.push(splitTableRow(lines[i]));
+        i += 1;
+      }
+      blocks.push(
+        <table className="group-md-table" key={"tb" + k++}>
+          <thead>
+            <tr>
+              {header.map((cell, ci) => (
+                <th key={ci}>{renderInlineMarkdown(cell, "th" + k + "-" + ci)}</th>
+              ))}
+            </tr>
+          </thead>
+          <tbody>
+            {rows.map((row, ri) => (
+              <tr key={ri}>
+                {row.map((cell, ci) => (
+                  <td key={ci}>{renderInlineMarkdown(cell, "td" + k + "-" + ri + "-" + ci)}</td>
+                ))}
+              </tr>
+            ))}
+          </tbody>
+        </table>,
+      );
+      continue;
+    }
+    if (/^\s*([-*+]|\d+[.)])\s+/.test(line)) {
+      const ordered = /^\s*\d+[.)]\s+/.test(line);
+      const items: string[] = [];
+      while (i < lines.length && /^\s*([-*+]|\d+[.)])\s+/.test(lines[i])) {
+        items.push(lines[i].replace(/^\s*([-*+]|\d+[.)])\s+/, ""));
+        i += 1;
+      }
+      const ListTag = ordered ? "ol" : "ul";
+      blocks.push(
+        <ListTag className="group-md-list" key={"l" + k++}>
+          {items.map((item, ii) => (
+            <li key={ii}>{renderInlineMarkdown(item, "li" + k + "-" + ii)}</li>
+          ))}
+        </ListTag>,
+      );
+      continue;
+    }
+    const para: string[] = [line];
+    i += 1;
+    while (
+      i < lines.length &&
+      lines[i].trim() &&
+      !/^\s{0,3}#{1,6}\s+/.test(lines[i]) &&
+      !/^\s*([-*+]|\d+[.)])\s+/.test(lines[i]) &&
+      !/^\s*```/.test(lines[i]) &&
+      !/^\s{0,3}([-*_])(?:\s*\1){2,}\s*$/.test(lines[i]) &&
+      !(lines[i].includes("|") && i + 1 < lines.length && isTableSep(lines[i + 1]))
+    ) {
+      para.push(lines[i]);
+      i += 1;
+    }
+    blocks.push(
+      <p className="group-md-p" key={"p" + k++}>
+        {para.map((pl, pi) => (
+          <span key={pi}>
+            {pi > 0 ? <br /> : null}
+            {renderInlineMarkdown(pl, "p" + k + "-" + pi)}
+          </span>
+        ))}
+      </p>,
+    );
+  }
+  return <div className="group-md">{blocks}</div>;
+}
+
 function renderWithMentions(content: string) {
   const text = String(content || "");
   const parts = text.split(/(@[\w\u4e00-\u9fa5._-]+)/g);
@@ -1676,7 +1830,7 @@ function GroupChat({ groupId, home }: { groupId: string; home: any }) {
                   </button>
                 ) : null}
               </div>
-              <div className="summary-card-body">{renderWithMentions(msg.content)}</div>
+              <div className="summary-card-body">{renderGroupMarkdown(msg.content)}</div>
               {expandedRoundId && expandedRoundId === msg.round_id ? (
                 <div className="process-panel" aria-label="本轮过程">
                   {processItems.length ? (
@@ -1692,8 +1846,8 @@ function GroupChat({ groupId, home }: { groupId: string; home: any }) {
                             </span>
                           ) : null}
                         </div>
-                        {it.task_text ? <div className="process-task">任务：{it.task_text}</div> : null}
-                        {it.content ? <div className="process-content">{it.content}</div> : null}
+                        {it.task_text ? <div className="process-task">任务：{renderGroupMarkdown(it.task_text)}</div> : null}
+                        {it.content ? <div className="process-content">{renderGroupMarkdown(it.content)}</div> : null}
                       </div>
                     ))
                   ) : (
