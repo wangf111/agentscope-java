@@ -795,14 +795,15 @@ function handoffStatusMeta(item: any): { label: string; tone: string } {
 function renderInlineMarkdown(text: string, keyPrefix: string) {
   const src = String(text || "");
   const nodes: any[] = [];
-  const re = /(\*\*[^*]+\*\*|__[^_]+__|`[^`]+`|@[\w\u4e00-\u9fa5._-]+)/g;
+  // 群消息里的 __ / ____ 是填空留白，不当作加粗；只把 **加粗** 渲染成加粗。
+  const re = /(\*\*[^*]+\*\*|`[^`]+`|@[\w\u4e00-\u9fa5._-]+)/g;
   let last = 0;
   let m: RegExpExecArray | null;
   let i = 0;
   while ((m = re.exec(src))) {
     if (m.index > last) nodes.push(<span key={keyPrefix + "-t" + i++}>{src.slice(last, m.index)}</span>);
     const tok = m[0];
-    if (tok.startsWith("**") || tok.startsWith("__")) {
+    if (tok.startsWith("**")) {
       nodes.push(<strong key={keyPrefix + "-b" + i++}>{tok.slice(2, -2)}</strong>);
     } else if (tok.startsWith("`")) {
       nodes.push(<code key={keyPrefix + "-c" + i++}>{tok.slice(1, -1)}</code>);
