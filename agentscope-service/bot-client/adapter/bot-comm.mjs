@@ -15,7 +15,8 @@ import {
   CLARIFY_KIND,
   groupBotPartitionKey,
   executorResultMissing,
-  markConclusionIncomplete,
+  missingExecutorReason,
+  buildMissingExecutorConclusion,
 } from "./group-collab.mjs";
 
 export { parseBotMentions } from "./group-collab.mjs";
@@ -1003,6 +1004,33 @@ export class BotCommOrchestrator {
         return;
       }
 
+      const assigned = freshPlan.assignments || [];
+      if (assigned.length) {
+        const procEarly = await this.db.listRoundProcess(groupId, roundId).catch(() => ({ items: [] }));
+        const execItems = (procEarly.items || []).filter((it) => it.role === "executor");
+        const missing = [];
+        for (const a of assigned) {
+          const it = execItems.find((row) => row.bot_id === a.botId);
+          if (executorResultMissing(it)) {
+            missing.push({
+              name: a.botName || it?.bot_name || a.botId,
+              reason: missingExecutorReason(it),
+            });
+          }
+        }
+        if (missing.length) {
+          await this._postConclusionMessage(groupId, roundId, buildMissingExecutorConclusion(missing), botName);
+          await this._persistPlan(groupId, roundId, {
+            mode: freshPlan.mode || plan.mode || "work_group",
+            userText: freshPlan.userText || plan.userText || "",
+            assignments: assigned,
+            summaryEnqueued: true,
+            summaryDone: true,
+          });
+          return;
+        }
+      }
+
       this.groupHub.setBotRunning(groupId, targetBotId, botName, true);
       try {
         const proc = await this.db.listRoundProcess(groupId, roundId).catch(() => ({ items: [] }));
@@ -1036,16 +1064,7 @@ export class BotCommOrchestrator {
           });
           return;
         }
-        let conclusionText = parsed.action === "conclude" ? parsed.conclusionText : replyText;
-        const execItems = (proc.items || []).filter((it) => it.role === "executor");
-        const missingNames = [];
-        for (const a of freshPlan.assignments || []) {
-          const it = execItems.find((row) => row.bot_id === a.botId);
-          if (executorResultMissing(it)) missingNames.push(a.botName || it?.bot_name || a.botId);
-        }
-        if (missingNames.length) {
-          conclusionText = markConclusionIncomplete(conclusionText || "（本轮暂无可用结论）", missingNames);
-        }
+        const conclusionText = parsed.action === "conclude" ? parsed.conclusionText : replyText;
         await this._postConclusionMessage(groupId, roundId, conclusionText || "（本轮暂无可用结论）", botName);
         await this._persistPlan(groupId, roundId, {
           mode: plan.mode || "work_group",
