@@ -15,6 +15,7 @@
 package product
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"strings"
@@ -80,7 +81,7 @@ func TestReadSharedKBDocumentContentSharedKnowledgePriority(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(canonicalDir, key1), []byte(want1), 0o644); err != nil {
 		t.Fatalf("write canonical file: %v", err)
 	}
-	got1 := srv.readSharedKBDocumentContent(key1)
+	got1 := srv.readSharedKBDocumentContent(context.Background(), key1)
 	if got1 != want1 {
 		t.Fatalf("expected canonical shared-knowledge content %q, got %q", want1, got1)
 	}
@@ -99,7 +100,7 @@ func TestReadSharedKBDocumentContentSharedKnowledgePriority(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(legacyDir, key2), []byte("legacy-content"), 0o644); err != nil {
 		t.Fatalf("write legacy priority file: %v", err)
 	}
-	if got2 := srv.readSharedKBDocumentContent(key2); got2 != "canonical-content" {
+	if got2 := srv.readSharedKBDocumentContent(context.Background(), key2); got2 != "canonical-content" {
 		t.Fatalf("expected shared-knowledge/ priority, got %q", got2)
 	}
 
@@ -108,7 +109,54 @@ func TestReadSharedKBDocumentContentSharedKnowledgePriority(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(legacyDir, key3), []byte("legacy-fallback-only"), 0o644); err != nil {
 		t.Fatalf("write legacy fallback file: %v", err)
 	}
-	if got3 := srv.readSharedKBDocumentContent(key3); got3 != "legacy-fallback-only" {
+	if got3 := srv.readSharedKBDocumentContent(context.Background(), key3); got3 != "legacy-fallback-only" {
 		t.Fatalf("expected legacy shared-kb/ fallback, got %q", got3)
+	}
+}
+
+func TestReadSharedKBDocumentContentPGPriorityAndNoBotDataDir(t *testing.T) {
+	// Simulate containerized control plane: no BOT_DATA_DIR, no local shared-knowledge files.
+	t.Setenv("BOT_DATA_DIR", "")
+	pgDocs := map[string]string{
+		"kb_pg_only.md": "跨容器共享知识正文：关键暗号 DELTA-PG-ONLY-2026，描述字段为空也能命中。",
+		"kb_both.md":    "pg-primary-content",
+	}
+	diskDir := t.TempDir()
+	_ = os.MkdirAll(filepath.Join(diskDir, "shared-knowledge"), 0o755)
+	_ = os.WriteFile(filepath.Join(diskDir, "shared-knowledge", "kb_both.md"), []byte("disk-stale-content"), 0o644)
+
+	srv := &Server{
+		cfg: Config{WorkspaceRoot: diskDir},
+		sharedKBContentLookup: func(_ context.Context, storageKey string) (string, bool) {
+			v, ok := pgDocs[storageKey]
+			return v, ok
+		},
+	}
+
+	// 1. PG-only doc succeeds without BOT_DATA_DIR or local file, and matches cold-memory search
+	got := srv.readSharedKBDocumentContent(context.Background(), "kb_pg_only.md")
+	if !strings.Contains(got, "DELTA-PG-ONLY-2026") {
+		t.Fatalf("expected PG content without BOT_DATA_DIR, got %q", got)
+	}
+	hits, total, _ := rankAndTrimColdMemoryHits([]internalColdMemoryHitDTO{
+		{Source: "shared_kb", ID: "doc-pg", Title: "跨容器知识库 / guide.md", Content: got},
+	}, "DELTA-PG-ONLY-2026", 5, 1000)
+	if total != 1 || len(hits) != 1 || !strings.Contains(hits[0].Content, "DELTA-PG-ONLY-2026") {
+		t.Fatalf("expected cold memory search hit from PG content, got total=%d hits=%+v", total, hits)
+	}
+
+	// 2. PG takes priority over local disk when both exist
+	if gotBoth := srv.readSharedKBDocumentContent(context.Background(), "kb_both.md"); gotBoth != "pg-primary-content" {
+		t.Fatalf("expected PG content to win over disk, got %q", gotBoth)
+	}
+}
+
+func TestNormalizeSharedKBContentText(t *testing.T) {
+	if got := normalizeSharedKBContentText("bad\x00binary"); got != "" {
+		t.Fatalf("expected NUL-containing binary text to be skipped, got %q", got)
+	}
+	oversized := strings.Repeat("测", maxSharedKBPGContentRunes+100)
+	if got := len([]rune(normalizeSharedKBContentText(oversized))); got != maxSharedKBPGContentRunes {
+		t.Fatalf("expected truncation to %d runes, got %d", maxSharedKBPGContentRunes, got)
 	}
 }

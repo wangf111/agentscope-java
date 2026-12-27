@@ -461,7 +461,7 @@ func (s *Server) collectColdMemoryCandidates(ctx context.Context, userID, agentI
 			for rows.Next() {
 				var docID, kbName, kbDesc, origName, storageKey string
 				if rows.Scan(&docID, &kbName, &kbDesc, &origName, &storageKey) == nil {
-					content := s.readSharedKBDocumentContent(storageKey)
+					content := s.readSharedKBDocumentContent(ctx, storageKey)
 					if content == "" {
 						content = strings.TrimSpace(kbDesc)
 					}
@@ -520,20 +520,57 @@ func (s *Server) sharedKBRoots() []string {
 	return roots
 }
 
-func (s *Server) readSharedKBDocumentContent(storageKey string) string {
+const maxSharedKBSearchContentRunes = 64000
+
+func trimSharedKBSearchContent(raw string) string {
+	text := strings.TrimSpace(raw)
+	if text == "" {
+		return ""
+	}
+	runes := []rune(text)
+	if len(runes) > maxSharedKBSearchContentRunes {
+		return string(runes[:maxSharedKBSearchContentRunes])
+	}
+	return text
+}
+
+// readSharedKBDocumentContent loads shared-knowledge document body text in
+// strict priority order:
+//  1. PostgreSQL cp.plaza_kv (ns='shared_kb_doc_content', key=storageKey) — works
+//     across containers even when control has no BOT_DATA_DIR / shared host mount.
+//  2. Local disk fallback: sharedKBRoots() (shared-knowledge/ -> legacy shared-kb/).
+func (s *Server) readSharedKBDocumentContent(ctx context.Context, storageKey string) string {
 	key := strings.TrimSpace(storageKey)
 	if key == "" || strings.Contains(key, "..") || strings.Contains(key, "/") || strings.Contains(key, "\\") {
 		return ""
+	}
+	if s != nil {
+		if s.sharedKBContentLookup != nil {
+			if text, ok := s.sharedKBContentLookup(ctx, key); ok {
+				if cleaned := trimSharedKBSearchContent(text); cleaned != "" {
+					return cleaned
+				}
+			}
+		} else if s.db != nil && s.db.Pool != nil {
+			var content string
+			err := s.db.Pool.QueryRow(ctx,
+				`SELECT COALESCE(value_json->>'content', '') FROM cp.plaza_kv WHERE ns = $1 AND key = $2`,
+				sharedKBDocContentKVNS, key,
+			).Scan(&content)
+			if err == nil {
+				if cleaned := trimSharedKBSearchContent(content); cleaned != "" {
+					return cleaned
+				}
+			}
+		}
 	}
 	for _, root := range s.sharedKBRoots() {
 		target := filepath.Join(root, key)
 		data, err := os.ReadFile(target)
 		if err == nil && len(data) > 0 {
-			text := strings.TrimSpace(string(data))
-			if len([]rune(text)) > 4000 {
-				text = string([]rune(text)[:4000])
+			if cleaned := trimSharedKBSearchContent(string(data)); cleaned != "" {
+				return cleaned
 			}
-			return text
 		}
 	}
 	return ""

@@ -96,7 +96,7 @@ func (r *Router) Execute(ctx context.Context, sess *store.Session, req Request) 
 
 	var result *Result
 	var execErr error
-	lockErr := r.withLock(ctx, sess.ID.String(), func(ctx context.Context) error {
+	lockErr := r.withLock(ctx, "sessionops:"+sess.ID.String(), func(ctx context.Context) error {
 		// Re-resolve under lock in case affinity changed.
 		entry, errUnreach = checkInstanceReachable(r.Registry, sess)
 		if errUnreach != nil {
@@ -145,7 +145,7 @@ func (r *Router) ExecuteQueued(ctx context.Context, sess *store.Session, queued 
 
 	var result *Result
 	var execErr error
-	lockErr := r.withLock(ctx, sess.ID.String(), func(ctx context.Context) error {
+	lockErr := r.withLock(ctx, "sessionops:"+sess.ID.String(), func(ctx context.Context) error {
 		// Promote queued row to accepted then dispatch.
 		if r.Store != nil {
 			queued.Status = store.CommandStatusAccepted

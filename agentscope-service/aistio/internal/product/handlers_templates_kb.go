@@ -96,8 +96,56 @@ CREATE INDEX IF NOT EXISTS idx_bot_kb_bindings_kb
 `
 
 const (
-	maxSharedKBDocBytes = 5 * 1024 * 1024 // 5 MB
+	maxSharedKBDocBytes       = 5 * 1024 * 1024 // 5 MB
+	sharedKBDocContentKVNS    = "shared_kb_doc_content"
+	maxSharedKBPGContentRunes = 262144 // 256K runes cap stored in cp.plaza_kv
 )
+
+func normalizeSharedKBContentText(raw string) string {
+	if raw == "" || strings.ContainsRune(raw, 0) {
+		return ""
+	}
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return ""
+	}
+	runes := []rune(trimmed)
+	if len(runes) > maxSharedKBPGContentRunes {
+		return string(runes[:maxSharedKBPGContentRunes])
+	}
+	return trimmed
+}
+
+func (s *Server) upsertSharedKBDocumentContent(ctx context.Context, storageKey, contentText string) {
+	if s == nil || s.db == nil || s.db.Pool == nil {
+		return
+	}
+	key := strings.TrimSpace(storageKey)
+	normalized := normalizeSharedKBContentText(contentText)
+	if key == "" || normalized == "" {
+		return
+	}
+	payload, err := json.Marshal(map[string]string{"content": normalized})
+	if err != nil {
+		return
+	}
+	_, _ = s.db.Pool.Exec(ctx,
+		`INSERT INTO cp.plaza_kv (ns, key, value_json, updated_at)
+		 VALUES ($1, $2, $3::jsonb, NOW())
+		 ON CONFLICT (ns, key) DO UPDATE SET value_json = EXCLUDED.value_json, updated_at = NOW()`,
+		sharedKBDocContentKVNS, key, string(payload),
+	)
+}
+
+func (s *Server) deleteSharedKBDocumentContents(ctx context.Context, storageKeys []string) {
+	if s == nil || s.db == nil || s.db.Pool == nil || len(storageKeys) == 0 {
+		return
+	}
+	_, _ = s.db.Pool.Exec(ctx,
+		`DELETE FROM cp.plaza_kv WHERE ns = $1 AND key = ANY($2)`,
+		sharedKBDocContentKVNS, storageKeys,
+	)
+}
 
 var allowedSharedKBExtensions = map[string]bool{
 	".md":   true,
@@ -1170,6 +1218,7 @@ func (s *Server) plazaDeleteSharedKB(c *gin.Context) {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 		return
 	}
+	s.deleteSharedKBDocumentContents(ctx, storageKeys)
 	s.recordAuditFromContext(c, actor.UserID, "shared_kb.delete", "shared_kb", id, "success", "api", map[string]any{
 		"name": existing.Name, "scopeType": existing.ScopeType, "deletedDocs": len(storageKeys),
 	})
@@ -1257,6 +1306,7 @@ func (s *Server) plazaCreateSharedKBDocument(c *gin.Context) {
 		StorageKey   string `json:"storageKey"`
 		SizeBytes    int64  `json:"sizeBytes"`
 		SHA256       string `json:"sha256"`
+		ContentText  string `json:"contentText"`
 	}
 	if err := c.ShouldBindJSON(&req); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "请求参数解析失败"})
@@ -1314,6 +1364,7 @@ func (s *Server) plazaCreateSharedKBDocument(c *gin.Context) {
 		return
 	}
 	_, _ = s.db.Pool.Exec(ctx, `UPDATE cp.shared_knowledge_bases SET updated_at = NOW(), updated_by = $2 WHERE id = $1`, kbID, actor.UserID)
+	s.upsertSharedKBDocumentContent(ctx, storageKey, req.ContentText)
 
 	var d SharedKnowledgeDocumentDTO
 	var createdAt time.Time
@@ -1367,6 +1418,7 @@ func (s *Server) plazaDeleteSharedKBDocument(c *gin.Context) {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 		return
 	}
+	s.deleteSharedKBDocumentContents(ctx, []string{storageKey})
 	s.recordAuditFromContext(c, actor.UserID, "shared_kb.doc.delete", "shared_kb_doc", docID, "success", "api", map[string]any{
 		"kbId": kbID, "originalName": origName,
 	})

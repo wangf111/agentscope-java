@@ -152,9 +152,11 @@ func (s *Server) registerExternalAgent(c *gin.Context) {
 		return
 	}
 	if s.registry != nil && req.RoutingKey != "" {
+		caps, level := parseRegistrationCapabilities(req.Capabilities)
 		entry := dataplane.Entry{Tenant: result.Agent.Tenant, Namespace: result.Agent.Namespace,
 			AgentName: result.Agent.AgentKey, InstanceID: result.Instance.ID.String(), BaseURL: req.RoutingKey,
-			Framework: req.Framework, Source: dataplane.SourceSelfRegister}
+			Framework: req.Framework, ContractLevel: level, Capabilities: caps,
+			Source: dataplane.SourceSelfRegister}
 		s.registry.Upsert(entry)
 	}
 	status := http.StatusOK
@@ -1185,4 +1187,39 @@ func (s *Server) revokeAgentRegistrationCredential(c *gin.Context) {
 		return
 	}
 	c.Status(http.StatusNoContent)
+}
+
+// parseRegistrationCapabilities extracts advertised capability names from the
+// registration payload (supports JSON string array or {"capabilities":[...]})
+// and derives the corresponding data-plane contract level.
+func parseRegistrationCapabilities(raw json.RawMessage) ([]string, int32) {
+	if len(raw) == 0 {
+		return nil, 1
+	}
+	var caps []string
+	if err := json.Unmarshal(raw, &caps); err != nil {
+		var wrapper struct {
+			Capabilities []string `json:"capabilities"`
+		}
+		if err2 := json.Unmarshal(raw, &wrapper); err2 == nil {
+			caps = wrapper.Capabilities
+		}
+	}
+	if len(caps) == 0 {
+		return nil, 1
+	}
+	var level int32 = 1
+	for _, capName := range caps {
+		switch strings.TrimSpace(capName) {
+		case "session-command", "session-abort", "session-undo", "session-redo", "plan-mode":
+			if level < 3 {
+				level = 3
+			}
+		case "context-query", "message-query", "session-reporting":
+			if level < 2 {
+				level = 2
+			}
+		}
+	}
+	return caps, level
 }
