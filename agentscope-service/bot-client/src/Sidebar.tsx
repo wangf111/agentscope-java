@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type DragEvent, type MouseEvent } from "react";
 import { api } from "./api";
+import { stripInjectedMemoryContext } from "./memory-text";
 import { groupAvatarLayout, groupFaces } from "./groupAvatar";
 import { placeContextMenu } from "./menuPosition";
 import { listedSidebarBots } from "./sidebarList";
@@ -89,7 +90,8 @@ export function GroupAvatar({
 function inboxPreview(home: any, kind: string, refId: string): string {
   const item = (home?.inbox || []).find((entry: any) => entry.kind === kind && entry.ref_id === refId);
   if (!item) return "";
-  return item.unread ? `未读 · ${item.preview || item.title}` : item.preview || "";
+  const cleanPreview = stripInjectedMemoryContext(item.preview || "");
+  return item.unread ? `未读 · ${cleanPreview || item.title}` : cleanPreview;
 }
 
 function sidebarOf(home: any, itemType: string, itemId: string) {
@@ -1083,7 +1085,7 @@ function ConvButton({
             {pinned ? `📌 ${name}` : name}
           </div>
         )}
-        <div className="preview">{preview || "开始对话"}</div>
+        <div className="preview">{stripInjectedMemoryContext(preview) || "开始对话"}</div>
       </div>
       {unread ? <span className="unread-dot" /> : null}
     </button>

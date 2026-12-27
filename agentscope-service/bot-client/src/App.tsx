@@ -14,6 +14,7 @@ import {
 } from "./toolConfirmation";
 import { ChannelCenterView } from "./ChannelCenterView";
 import { UserMemoryCenterView } from "./UserMemoryCenterView";
+import { stripInjectedMemoryContext } from "./memory-text";
 import { VisualSchedulePicker } from "./VisualSchedulePicker";
 import { buildCronFromVisual, defaultVisualSchedule, describeScheduleHuman, formatBeijingDateTime, type VisualScheduleConfig } from "./scheduleCron";
 import { progressModeLabel } from "./components/DingTalkProgressFields";
@@ -1189,7 +1190,7 @@ function BotChat({
             <div className={`row${mine ? " me" : ""}`} key={msg.id || index}>
               {!mine ? <Avatar name={detail?.name || "B"} url={detail?.profile?.avatar_url} /> : null}
               {mine ? (
-                <div className="bubble me">{textOf(msg.content)}</div>
+                <div className="bubble me">{stripInjectedMemoryContext(textOf(msg.content))}</div>
               ) : (
                 <div className="bot-stack">
                   <BotBubble content={msg.content} />
@@ -1572,7 +1573,7 @@ function GroupChat({ groupId, home }: { groupId: string; home: any }) {
               <div>
                 {msg.sender_type !== "user" ? <div className="sender-name">{msg.sender_name}</div> : null}
                 <div className={`bubble ${msg.sender_type === "user" ? "me" : "bot"}`}>
-                  {renderWithMentions(msg.content)}
+                  {renderWithMentions(msg.sender_type === "user" ? stripInjectedMemoryContext(msg.content) : msg.content)}
                 </div>
               </div>
             </div>
