@@ -279,3 +279,26 @@ test("captureExplicitTurnMemories supports mock llmExtractor replace & graceful 
   assert.equal(upserts[0].payload.replaces_id, "umf_old");
   assert.equal(upserts[0].payload.session_id, "sess-10");
 });
+
+test("injectMemoryContextForTurn never prepends <memory_context> into user message history", async () => {
+  const enabledDb = {
+    async getUserMemoryBundle() {
+      return {
+        profile: { global_enabled: true, role_title: "院长", custom_rules: "先给结论", updated_at: 1000 },
+        facts: [{ id: "f1", category: "profile", fact: "负责华大研究院", enabled: true }],
+        projects: [{ name: "核心项目", summary: "背景", enabled: true }],
+      };
+    },
+    async getMemory() {
+      return { enabled: true, items: [{ path: "a.md", content: "私有记忆" }], public_items: [] };
+    },
+  };
+  const result = await injectMemoryContextForTurn({
+    plazaDb: enabledDb,
+    user: { id: "emp-a" },
+    agentId: "bot-1",
+    text: "帮我总结进展",
+  });
+  assert.equal(result, "帮我总结进展");
+  assert.ok(!result.includes("<memory_context>"));
+});

@@ -100,6 +100,7 @@ type Server struct {
 	executionContextLookup  ManagedExecutionContextLookup
 	managedRuntimeValidator ManagedRuntimeFenceValidator
 	teamMemberActivityHook  TeamMemberActivityHook
+	sharedKBContentLookup   func(ctx context.Context, storageKey string) (string, bool)
 }
 
 // SetTeamContextLookup injects the runtime-store TeamContext lookup used by resolve.

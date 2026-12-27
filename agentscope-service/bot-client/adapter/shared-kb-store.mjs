@@ -5,6 +5,14 @@ import path from "node:path";
 export const ALLOWED_KB_EXTENSIONS = new Set([".md", ".txt", ".json", ".csv", ".yaml", ".yml"]);
 export const MAX_KB_DOC_BYTES = 5 * 1024 * 1024; // 5 MB
 export const MAX_KB_INJECT_CHARS = 3000;
+export const MAX_KB_PG_CONTENT_CHARS = 262_144; // 256K chars synced to control-plane PG (cp.plaza_kv)
+
+export function prepareSharedKbContentText(text, maxChars = MAX_KB_PG_CONTENT_CHARS) {
+  const raw = String(text || "");
+  if (!raw || raw.includes("\u0000")) return "";
+  const cap = Math.max(1024, Number(maxChars) || MAX_KB_PG_CONTENT_CHARS);
+  return raw.length > cap ? raw.slice(0, cap) : raw;
+}
 const SAFE_STORAGE_KEY_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{1,180}$/;
 
 export function resolveSharedKbRoot(dataDir) {
@@ -98,6 +106,7 @@ export function saveSharedKbFile({ dataDir, kbId, originalName, contentBuffer })
     storageKey,
     sizeBytes: validated.sizeBytes,
     sha256: validated.sha256,
+    contentText: prepareSharedKbContentText(validated.text),
   };
 }
 

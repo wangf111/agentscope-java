@@ -143,6 +143,17 @@ public class HarnessAgentBuildService {
         this.managedEventLog = eventLog;
     }
 
+    private io.agentscope.builder.web.contextopt.ContextCompactionProperties compactionProperties =
+            io.agentscope.builder.web.contextopt.ContextCompactionProperties.defaults();
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setCompactionProperties(
+            io.agentscope.builder.web.contextopt.ContextCompactionProperties compactionProperties) {
+        if (compactionProperties != null) {
+            this.compactionProperties = compactionProperties;
+        }
+    }
+
     /** Resolves (and caches) the {@link HarnessAgent} for a managed-session turn. */
     public HarnessAgent getOrBuildAgent(ManagedSessionDto session, SessionAgentBuildSpec spec) {
         SessionResolveResult resolved = resolveSession(session);
@@ -491,6 +502,22 @@ public class HarnessAgentBuildService {
         b.middleware(new ToolNotificationMiddleware(toolEventBus));
         b.middleware(toolConfirmationMiddleware);
         b.middleware(new TurnModelOverrideMiddleware());
+        if (controlPlaneClient != null) {
+            b.middleware(
+                    new io.agentscope.builder.web.contextopt.UserHotMemoryMiddleware(
+                            controlPlaneClient,
+                            session.id(),
+                            agentId,
+                            compactionProperties.getHotMemoryMaxChars()));
+        }
+        if (agentStateStore != null && managedEventLog != null) {
+            b.middleware(
+                    new io.agentscope.builder.web.contextopt.CompactionEventObserverMiddleware(
+                            agentStateStore, managedEventLog, session.ownerId(), session.id()));
+        }
+        Model compactionModel = resolveCompactionModel(modelName, model);
+        b.compaction(compactionProperties.toCompactionConfig(compactionModel));
+        b.toolResultEviction(compactionProperties.toToolResultEvictionConfig());
 
         applyManagedSessionBuildOptions(
                 b,
@@ -504,6 +531,12 @@ public class HarnessAgentBuildService {
         HarnessAgent agent = b.build();
         if (agent.getToolkit() != null) {
             agent.getToolkit().registerTool(new AskUserQuestionTool());
+            if (controlPlaneClient != null) {
+                agent.getToolkit()
+                        .registerTool(
+                                new io.agentscope.builder.web.contextopt.UserMemorySearchTool(
+                                        controlPlaneClient, session.id(), agentId));
+            }
         }
         log.info(
                 "Built data-plane agent from control-plane snapshot: sessionOwner={}, agentId={},"
@@ -801,5 +834,20 @@ public class HarnessAgentBuildService {
         } catch (Exception ex) {
             return Map.of();
         }
+    }
+
+    private static Model resolveCompactionModel(String modelName, Model fallbackModel) {
+        if (modelName != null && !modelName.isBlank()) {
+            try {
+                Model resolved = io.agentscope.core.model.ModelRegistry.resolve(modelName);
+                if (resolved != null) {
+                    return resolved;
+                }
+            } catch (RuntimeException ignored) {
+                // Fall back to the data-plane default model bean when snapshot model name is
+                // not registered in ModelRegistry (e.g. OpenAI-compatible fork model).
+            }
+        }
+        return fallbackModel;
     }
 }

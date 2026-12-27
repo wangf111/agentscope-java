@@ -584,6 +584,80 @@ public class ControlPlaneClient {
         };
     }
 
+    /** Fetches read-only hot-memory context for a managed session from the control plane. */
+    public UserMemoryContextResult getSessionUserMemoryContext(String sessionId, String agentId) {
+        if (sessionId == null || sessionId.isBlank()) {
+            return UserMemoryContextResult.disabled();
+        }
+        try {
+            UserMemoryContextResult res =
+                    webClient
+                            .get()
+                            .uri(
+                                    uriBuilder -> {
+                                        var b =
+                                                uriBuilder.path(
+                                                        "/api/internal/sessions/{id}/user-memory-context");
+                                        if (agentId != null && !agentId.isBlank()) {
+                                            b.queryParam("agentId", agentId);
+                                        }
+                                        return b.build(sessionId);
+                                    })
+                            .headers(internalHeaders(null))
+                            .retrieve()
+                            .bodyToMono(UserMemoryContextResult.class)
+                            .block();
+            return res != null ? res : UserMemoryContextResult.disabled();
+        } catch (Exception ex) {
+            log.debug(
+                    "getSessionUserMemoryContext failed for session {}: {}",
+                    sessionId,
+                    ex.getMessage());
+            return UserMemoryContextResult.disabled();
+        }
+    }
+
+    /** Searches read-only cold memory (projects, bot private/public, shared KB) on demand. */
+    public UserMemorySearchResult searchSessionUserMemory(
+            String sessionId, String agentId, String query, int limit, int maxChars) {
+        if (sessionId == null || sessionId.isBlank()) {
+            return UserMemorySearchResult.empty();
+        }
+        try {
+            UserMemorySearchResult res =
+                    webClient
+                            .get()
+                            .uri(
+                                    uriBuilder -> {
+                                        var b =
+                                                uriBuilder.path(
+                                                        "/api/internal/sessions/{id}/user-memory-search");
+                                        if (agentId != null && !agentId.isBlank()) {
+                                            b.queryParam("agentId", agentId);
+                                        }
+                                        if (query != null && !query.isBlank()) {
+                                            b.queryParam("q", query);
+                                        }
+                                        b.queryParam("limit", Math.max(1, Math.min(limit, 20)));
+                                        b.queryParam(
+                                                "maxChars",
+                                                Math.max(200, Math.min(maxChars, 6000)));
+                                        return b.build(sessionId);
+                                    })
+                            .headers(internalHeaders(null))
+                            .retrieve()
+                            .bodyToMono(UserMemorySearchResult.class)
+                            .block();
+            return res != null ? res : UserMemorySearchResult.empty();
+        } catch (Exception ex) {
+            log.debug(
+                    "searchSessionUserMemory failed for session {}: {}",
+                    sessionId,
+                    ex.getMessage());
+            return UserMemorySearchResult.empty();
+        }
+    }
+
     private Consumer<HttpHeaders> internalHeaders(String actingUserId) {
         return headers -> {
             headers.set(InternalTokenAuthFilter.INTERNAL_TOKEN_HEADER, internalToken);
@@ -702,6 +776,52 @@ public class ControlPlaneClient {
                     agentId,
                     ex.getMessage());
             return AgentConnectorsRuntimeResult.empty();
+        }
+    }
+
+    @JsonIgnoreProperties(ignoreUnknown = true)
+    public record UserMemoryProfile(
+            String roleTitle, String replyStyle, String replyStyleCustom, String customRules) {}
+
+    @JsonIgnoreProperties(ignoreUnknown = true)
+    public record HotMemoryFact(String id, String category, String fact) {}
+
+    @JsonIgnoreProperties(ignoreUnknown = true)
+    public record CommunicationPref(String rules, List<String> preferences) {}
+
+    @JsonIgnoreProperties(ignoreUnknown = true)
+    public record UserMemoryContextResult(
+            String sessionId,
+            String resolvedUserId,
+            String agentId,
+            boolean globalEnabled,
+            boolean botMemoryEnabled,
+            UserMemoryProfile profile,
+            List<HotMemoryFact> hotFacts,
+            CommunicationPref communicationPref,
+            boolean hasColdMemory) {
+        public static UserMemoryContextResult disabled() {
+            return new UserMemoryContextResult(
+                    "", "", "", false, false, null, List.of(), null, false);
+        }
+    }
+
+    @JsonIgnoreProperties(ignoreUnknown = true)
+    public record ColdMemoryHit(
+            String source, String id, String title, String content, int score) {}
+
+    @JsonIgnoreProperties(ignoreUnknown = true)
+    public record UserMemorySearchResult(
+            String sessionId,
+            String resolvedUserId,
+            String agentId,
+            boolean globalEnabled,
+            String query,
+            int totalMatched,
+            boolean truncated,
+            List<ColdMemoryHit> items) {
+        public static UserMemorySearchResult empty() {
+            return new UserMemorySearchResult("", "", "", false, "", 0, false, List.of());
         }
     }
 }

@@ -8,6 +8,8 @@ import {
   ALLOWED_KB_EXTENSIONS,
   MAX_KB_DOC_BYTES,
   MAX_KB_INJECT_CHARS,
+  MAX_KB_PG_CONTENT_CHARS,
+  prepareSharedKbContentText,
   validateSharedKbDocument,
   saveSharedKbFile,
   readSharedKbFile,
@@ -215,4 +217,44 @@ test("handleTemplatesKbRoute: rolls back saved disk file when control plane retu
   const root = path.join(dir, "shared-knowledge");
   const leftover = fs.existsSync(root) ? fs.readdirSync(root) : [];
   assert.equal(leftover.length, 0, "orphan file must be rolled back on 403");
+});
+
+test("shared-kb-store & handleTemplatesKbRoute: syncs UTF-8 contentText (with cap) to control plane PG on upload", async (t) => {
+  const dir = makeTempDir(t);
+  const longText = "正文首段-隔离检索关键词-ALPHA-99\n" + "x".repeat(MAX_KB_PG_CONTENT_CHARS + 500);
+  const capped = prepareSharedKbContentText(longText);
+  assert.equal(capped.length, MAX_KB_PG_CONTENT_CHARS);
+  assert.ok(capped.includes("ALPHA-99"));
+  assert.equal(prepareSharedKbContentText("bad\u0000binary"), "");
+
+  let receivedPayload = null;
+  let capturedStatus = 0;
+  const fakeClient = {
+    createSharedKBDocument: async (_kbId, payload) => {
+      receivedPayload = payload;
+      return { id: "doc-pg-1", ...payload };
+    },
+  };
+  const handled = await handleTemplatesKbRoute({
+    req: {},
+    res: {},
+    url: new URL("http://localhost/bot-plaza/shared-kb/kb-pg/documents"),
+    pathname: "/bot-plaza/shared-kb/kb-pg/documents",
+    method: "POST",
+    user: { id: "u-admin" },
+    controlClient: fakeClient,
+    dataDir: dir,
+    json: (_res, status) => {
+      capturedStatus = status;
+    },
+    fail: () => {},
+    readJson: async () => ({
+      fileName: "sop.md",
+      content: "# 测序质控手册\n独立关键词：OMEGA-CROSS-CONTAINER-7788",
+    }),
+  });
+  assert.equal(handled, true);
+  assert.equal(capturedStatus, 201);
+  assert.ok(receivedPayload && typeof receivedPayload.contentText === "string");
+  assert.ok(receivedPayload.contentText.includes("OMEGA-CROSS-CONTAINER-7788"));
 });

@@ -45,6 +45,8 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.server.ResponseStatusException;
+import reactor.core.publisher.Mono;
+import reactor.core.scheduler.Schedulers;
 
 /**
  * aistio data-plane HTTP contract ({@code /agentscope/*}). Public so the control-plane poller can
@@ -89,6 +91,14 @@ public class AgentScopeContractController {
     private final int serverPort;
     private final String agentName;
     private final String version;
+    private io.agentscope.builder.web.contextopt.SessionCompactionService sessionCompactionService;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setSessionCompactionService(
+            io.agentscope.builder.web.contextopt.SessionCompactionService
+                    sessionCompactionService) {
+        this.sessionCompactionService = sessionCompactionService;
+    }
 
     public AgentScopeContractController(
             ControlPlaneClient controlPlaneClient,
@@ -151,20 +161,19 @@ public class AgentScopeContractController {
         return Map.of("sessions", snapshots);
     }
 
-    /** Level-3 compress command (best-effort; no harness compact API yet). */
+    /** Level-3 compress command: executes real agent_state compaction under turn-lease mutex. */
     @PostMapping("/sessions/{id}/compress")
-    public Map<String, String> compress(@PathVariable("id") String id) {
-        requireKnownSession(id);
-        log.info("agentscope compress requested for session {} (best-effort / no-op)", id);
-        try {
-            eventLog.append(
-                    id,
-                    SessionEventTypes.SESSION_UPDATED,
-                    Map.of("command", "compress", "status", "initiated"));
-        } catch (Exception ex) {
-            log.debug("compress event append failed for {}: {}", id, ex.getMessage());
-        }
-        return Map.of("sessionId", id, "command", "compress", "status", "initiated");
+    public Mono<Map<String, Object>> compress(@PathVariable("id") String id) {
+        return Mono.fromCallable(
+                        () -> {
+                            if (sessionCompactionService != null) {
+                                return sessionCompactionService.compress(id);
+                            }
+                            requireKnownSession(id);
+                            return Map.<String, Object>of(
+                                    "sessionId", id, "command", "compress", "status", "skipped");
+                        })
+                .subscribeOn(Schedulers.boundedElastic());
     }
 
     /** Level-3 terminate command. */
@@ -179,7 +188,11 @@ public class AgentScopeContractController {
 
     /** Level-4 effective context exported from the event log + agent snapshot. */
     @GetMapping("/sessions/{id}/context")
-    public Map<String, Object> context(@PathVariable("id") String id) {
+    public Mono<Map<String, Object>> context(@PathVariable("id") String id) {
+        return Mono.fromCallable(() -> buildContext(id)).subscribeOn(Schedulers.boundedElastic());
+    }
+
+    private Map<String, Object> buildContext(String id) {
         SessionResolveResult resolved = requireKnownSession(id);
         List<SessionEventDto> events = eventLog.list(id);
         List<Map<String, Object>> messages = new ArrayList<>();
