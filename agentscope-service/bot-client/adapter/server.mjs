@@ -1603,11 +1603,20 @@ async function handle(req, res) {
               : item.sender_name,
         });
       }
+      const enriched = messages.map((m) => {
+        if (m.sender_type === "system" && m.sender_id === "summary") {
+          return { ...m, kind: "summary", message_kind: "summary" };
+        }
+        return m;
+      });
+      const roundId = data.group?.current_round_id || "";
+      const plan = orchestrator._getPlan ? orchestrator._getPlan(groupId, roundId) : null;
       return {
         group: data.group,
         members,
-        messages,
+        messages: enriched,
         running_bots: orchestrator.groupHub.getRunningBots(groupId),
+        assignments: plan?.assignments || [],
       };
     }
     const member = store.state.groupMembers.find(
@@ -1720,6 +1729,17 @@ async function handle(req, res) {
       json(res, 200, result);
       return;
     }
+    {
+      const processMatch = rest.match(/^rounds\/([^/]+)\/process$/);
+      if (method === "GET" && processMatch) {
+        if (!plazaDb) return fail(res, 503, "Bot 通信底座未启用 PostgreSQL 模式");
+        await groupDetail(groupId);
+        const roundId = processMatch[1];
+        const data = await plazaDb.listRoundProcess(groupId, roundId);
+        json(res, 200, data);
+        return;
+      }
+    }
     if (method === "GET" && !rest) {
       json(res, 200, await groupDetail(groupId));
       return;
@@ -1782,6 +1802,12 @@ async function handle(req, res) {
         store.save();
       }
       json(res, 200, await groupDetail(groupId));
+      return;
+    }
+    if (method === "POST" && rest === "summary") {
+      if (!orchestrator) return fail(res, 503, "Bot 通信底座未启用 PostgreSQL 模式");
+      const result = await orchestrator.requestGroupSummary(user, groupId);
+      json(res, 200, { ...result, ...(await groupDetail(groupId)) });
       return;
     }
     if (method === "POST" && rest === "messages") {

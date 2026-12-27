@@ -157,7 +157,7 @@ CREATE TABLE IF NOT EXISTS cp.plaza_dispatch_queue (
 CREATE INDEX IF NOT EXISTS idx_plaza_dispatch_queue_claim ON cp.plaza_dispatch_queue (status, next_run_at, created_at);
 CREATE INDEX IF NOT EXISTS idx_plaza_dispatch_queue_partition ON cp.plaza_dispatch_queue (partition_key, status, lease_until);
 CREATE INDEX IF NOT EXISTS idx_plaza_dispatch_queue_group_round ON cp.plaza_dispatch_queue (group_id, round_id, status);
-` + plazaPortalMigrationSQL + plazaMemoryMigrationSQL
+` + plazaPortalMigrationSQL + plazaMemoryMigrationSQL + plazaProcessMigrationSQL
 
 func (s *Server) registerPlaza(r gin.IRouter) {
 	p := r.Group("/api/internal/plaza")
@@ -182,6 +182,10 @@ func (s *Server) registerPlaza(r gin.IRouter) {
 		p.POST("/groups/:id/messages", s.plazaPostGroupMessage)
 		p.POST("/groups/:id/increment-hop", s.plazaIncrementGroupHop)
 		p.POST("/groups/:id/halt", s.plazaHaltGroup)
+		p.PUT("/groups/:id/rounds/:roundId/plan", s.plazaUpsertRoundPlan)
+		p.GET("/groups/:id/rounds/:roundId/plan", s.plazaGetRoundPlan)
+		p.POST("/groups/:id/rounds/:roundId/process", s.plazaUpsertRoundProcess)
+		p.GET("/groups/:id/rounds/:roundId/process", s.plazaListRoundProcess)
 
 		p.GET("/duo-chats", s.plazaListDuoChats)
 		p.POST("/duo-chats", s.plazaCreateDuoChat)
@@ -695,7 +699,25 @@ func (s *Server) plazaUpdateGroup(c *gin.Context) {
 		g.Name = *body.Name
 	}
 	if body.CoordinatorBotID != nil {
-		g.CoordinatorBotID = *body.CoordinatorBotID
+		next := strings.TrimSpace(*body.CoordinatorBotID)
+		if next == "" {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "coordinator_bot_id 不能为空"})
+			return
+		}
+		// New coordinator must already be a bot member of this group
+		var n int
+		err = s.db.Pool.QueryRow(ctx,
+			`SELECT COUNT(1) FROM cp.plaza_group_members WHERE group_id = $1 AND member_type = 'bot' AND member_id = $2`,
+			groupID, next).Scan(&n)
+		if err != nil {
+			c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+			return
+		}
+		if n == 0 {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "新协调 Bot 必须是该群的 Bot 成员"})
+			return
+		}
+		g.CoordinatorBotID = next
 	}
 	if body.MaxHops != nil && *body.MaxHops > 0 {
 		g.MaxHops = *body.MaxHops

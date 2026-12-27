@@ -115,6 +115,20 @@ export class PlazaDbClient {
   cancelDispatch(groupId, excludeRoundId = "") { return this.request("POST", "/queue/cancel", { group_id: groupId, exclude_round_id: excludeRoundId }); }
   queueStats() { return this.request("GET", "/queue/stats"); }
 
+  // Group round plan + process (collapsed work trail)
+  upsertRoundPlan(groupId, roundId, plan) {
+    return this.request("PUT", `/groups/${encodeURIComponent(groupId)}/rounds/${encodeURIComponent(roundId)}/plan`, plan);
+  }
+  getRoundPlan(groupId, roundId) {
+    return this.request("GET", `/groups/${encodeURIComponent(groupId)}/rounds/${encodeURIComponent(roundId)}/plan`);
+  }
+  upsertRoundProcess(groupId, roundId, item) {
+    return this.request("POST", `/groups/${encodeURIComponent(groupId)}/rounds/${encodeURIComponent(roundId)}/process`, item);
+  }
+  listRoundProcess(groupId, roundId) {
+    return this.request("GET", `/groups/${encodeURIComponent(groupId)}/rounds/${encodeURIComponent(roundId)}/process`);
+  }
+
   // Bot Plaza Portal (cp.plaza_bot_submissions & cp.plaza_bot_listings)
   listPortalSubmissions({ status = "", submitterId = "" } = {}) {
     const qs = new URLSearchParams();

@@ -1413,8 +1413,12 @@ function GroupChat({ groupId, home }: { groupId: string; home: any }) {
     max_hops: 6,
     halted: false,
   });
+  const [assignments, setAssignments] = useState<Array<{ botId: string; botName: string; taskText: string; status?: string }>>([]);
   const [stopping, setStopping] = useState(false);
   const [text, setText] = useState("");
+  const [expandedRoundId, setExpandedRoundId] = useState("");
+  const [processItems, setProcessItems] = useState<any[]>([]);
+  const [processLoading, setProcessLoading] = useState(false);
   const [error, setError] = useState("");
   const stick = useStickToBottom(
     groupId,
@@ -1425,6 +1429,7 @@ function GroupChat({ groupId, home }: { groupId: string; home: any }) {
     const next = await api.group(groupId);
     setData(next);
     setRunningBots(next?.running_bots || []);
+    setAssignments(next?.assignments || []);
     setRoundState({
       round_hops: Number(next?.group?.round_hops || 0),
       max_hops: Number(next?.group?.max_hops || 6),
@@ -1434,14 +1439,31 @@ function GroupChat({ groupId, home }: { groupId: string; home: any }) {
 
   const bots = (data?.members || []).filter((member: any) => member.member_type === "bot");
   const [mentionOpen, setMentionOpen] = useState(false);
-
   function mentionIds(content: string) {
     if (content.includes("@所有人") || content.toLowerCase().includes("@everyone")) {
       return bots.map((member: any) => member.member_id);
     }
-    return bots
-      .filter((member: any) => content.includes(`@${member.display_name || member.member_id}`))
-      .map((member: any) => member.member_id);
+    // Longer names first to avoid prefix false positives on the client
+    const sorted = [...bots].sort(
+      (a: any, b: any) =>
+        String(b.display_name || b.member_id).length - String(a.display_name || a.member_id).length,
+    );
+    const hits: string[] = [];
+    const seen = new Set<string>();
+    for (const member of sorted) {
+      const name = String(member.display_name || member.member_id || "");
+      const needle = `@${name}`;
+      const idx = content.indexOf(needle);
+      if (idx < 0) continue;
+      const after = content[idx + needle.length];
+      const cont = after && /[\w\u4e00-\u9fa5.-]/.test(after);
+      if (cont) continue;
+      if (!seen.has(member.member_id)) {
+        seen.add(member.member_id);
+        hits.push(member.member_id);
+      }
+    }
+    return hits;
   }
 
   useEffect(() => {
@@ -1484,6 +1506,27 @@ function GroupChat({ groupId, home }: { groupId: string; home: any }) {
           // ignore
         }
       });
+      es.addEventListener("assignments", (evt: MessageEvent) => {
+        try {
+          const payload = JSON.parse(evt.data);
+          setAssignments(payload.assignments || []);
+        } catch {
+          // ignore
+        }
+      });
+      es.addEventListener("summary", (evt: MessageEvent) => {
+        try {
+          const msg = JSON.parse(evt.data);
+          setData((prev: any) => {
+            if (!prev) return prev;
+            const exists = (prev.messages || []).some((m: any) => m.id === msg.id);
+            if (exists) return prev;
+            return { ...prev, messages: [...(prev.messages || []), msg] };
+          });
+        } catch {
+          // ignore
+        }
+      });
     } catch {
       stopFallback = startSerialPolling(() => load().catch(() => undefined), 3000);
     }
@@ -1502,6 +1545,7 @@ function GroupChat({ groupId, home }: { groupId: string; home: any }) {
       setText("");
       setMentionOpen(false);
       setData(next);
+      setAssignments(next?.assignments || []);
       setRoundState({
         round_hops: Number(next?.group?.round_hops || 0),
         max_hops: Number(next?.group?.max_hops || 6),
@@ -1527,6 +1571,46 @@ function GroupChat({ groupId, home }: { groupId: string; home: any }) {
     }
   }
 
+
+
+  function isIntakeMsg(msg: any) {
+    return (
+      msg?.kind === "intake" ||
+      msg?.message_kind === "intake" ||
+      (msg?.sender_type === "system" && (msg?.sender_id === "intake" || msg?.sender_id === "assignment"))
+    );
+  }
+
+  function isConclusionMsg(msg: any) {
+    return (
+      msg?.kind === "conclusion" ||
+      msg?.message_kind === "conclusion" ||
+      msg?.kind === "summary" ||
+      msg?.message_kind === "summary" ||
+      (msg?.sender_type === "system" && (msg?.sender_id === "conclusion" || msg?.sender_id === "summary"))
+    );
+  }
+
+  async function toggleProcess(roundId: string) {
+    if (!roundId) return;
+    if (expandedRoundId === roundId) {
+      setExpandedRoundId("");
+      setProcessItems([]);
+      return;
+    }
+    setProcessLoading(true);
+    setError("");
+    try {
+      const data = await api.getGroupProcess(groupId, roundId);
+      setProcessItems(data?.items || []);
+      setExpandedRoundId(roundId);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "加载过程失败");
+    } finally {
+      setProcessLoading(false);
+    }
+  }
+
   return (
     <>
       <div className="chat-top group-chat-top">
@@ -1534,7 +1618,7 @@ function GroupChat({ groupId, home }: { groupId: string; home: any }) {
           <GroupAvatar faces={groupFaces({ members: data?.members }, home?.bots || [])} />
           <strong>{data?.group?.name || "工作群"}</strong>
           <span className={`group-round-badge${roundState.halted ? " halted" : ""}`}>
-            {roundState.halted ? "已停止" : `接力 ${roundState.round_hops}/${roundState.max_hops}`}
+            {roundState.halted ? "已停止" : runningBots.length ? "处理中" : "待命"}
           </span>
         </div>
         <div className="group-top-actions">
@@ -1558,27 +1642,59 @@ function GroupChat({ groupId, home }: { groupId: string; home: any }) {
       <div className="messages" ref={stick.ref} onScroll={stick.onScroll}>
         <div className="messages-inner" ref={stick.innerRef}>
         {(data?.messages || []).length ? (data?.messages || []).map((msg: any) =>
-          msg.sender_type === "system" ? (
-            <div className="system-notice-row" key={msg.id}>
-              <span className="system-notice-pill">{msg.content}</span>
-            </div>
-          ) : (
-            <div className={`row${msg.sender_type === "user" ? " me" : ""}`} key={msg.id}>
-              {msg.sender_type !== "user" ? (
-                <Avatar
-                  name={msg.sender_name}
-                  url={home?.bots?.find((bot: any) => bot.agent_id === msg.sender_id)?.avatar_url}
-                />
-              ) : null}
-              <div>
-                {msg.sender_type !== "user" ? <div className="sender-name">{msg.sender_name}</div> : null}
-                <div className={`bubble ${msg.sender_type === "user" ? "me" : "bot"}`}>
-                  {renderWithMentions(msg.sender_type === "user" ? stripInjectedMemoryContext(msg.content) : msg.content)}
-                </div>
+          isIntakeMsg(msg) || isConclusionMsg(msg) ? (
+            <div className={isConclusionMsg(msg) ? "summary-card conclusion-card" : "summary-card intake-card"} key={msg.id}>
+              <div className="summary-card-head">
+                <span className={isConclusionMsg(msg) ? "summary-badge" : "intake-badge"}>
+                  {isConclusionMsg(msg) ? "结论" : "接手"}
+                </span>
+                <span className="summary-by">{msg.sender_name || (isConclusionMsg(msg) ? "结论" : "接手说明")}</span>
+                {msg.round_id ? (
+                  <button
+                    type="button"
+                    className="process-toggle"
+                    disabled={processLoading}
+                    onClick={() => void toggleProcess(String(msg.round_id))}
+                  >
+                    {expandedRoundId === msg.round_id ? "收起过程" : "展开过程"}
+                  </button>
+                ) : null}
               </div>
+              <div className="summary-card-body">{renderWithMentions(msg.content)}</div>
+              {expandedRoundId && expandedRoundId === msg.round_id ? (
+                <div className="process-panel" aria-label="本轮过程">
+                  {processItems.length ? (
+                    processItems.map((it: any) => (
+                      <div className="process-item" key={it.id || it.bot_id}>
+                        <div className="process-item-head">
+                          <strong>@{it.bot_name || it.bot_id}</strong>
+                          <em>{it.status}</em>
+                          {it.started_at || it.ended_at ? (
+                            <span className="process-time">
+                              {it.started_at ? new Date(it.started_at).toLocaleString("zh-CN", { timeZone: "Asia/Shanghai" }) : ""}
+                              {it.ended_at ? " → " + new Date(it.ended_at).toLocaleString("zh-CN", { timeZone: "Asia/Shanghai" }) : ""}
+                            </span>
+                          ) : null}
+                        </div>
+                        {it.task_text ? <div className="process-task">任务：{it.task_text}</div> : null}
+                        {it.content ? <div className="process-content">{it.content}</div> : null}
+                      </div>
+                    ))
+                  ) : (
+                    <div className="muted">暂无过程记录</div>
+                  )}
+                </div>
+              ) : null}
             </div>
-          ),
-        ) : <div className="empty">工作群还没有消息，发一条试试。输入 @ 可以点名 Bot。</div>}
+          ) : msg.sender_type === "system" ? (
+            <div className="system-msg" key={msg.id}>{msg.content}</div>
+          ) : (
+            <div className={"msg " + (msg.sender_type === "user" ? "mine" : "bot")} key={msg.id}>
+              <div className="who">{msg.sender_name}</div>
+              <div className="bubble">{renderWithMentions(msg.content)}</div>
+            </div>
+          )
+        ) : <div className="empty">工作群还没有消息。直接说一句话，协调 Bot 会接手并给出结论。</div>}
         </div>
       </div>
       <div className="composer">
@@ -1602,7 +1718,7 @@ function GroupChat({ groupId, home }: { groupId: string; home: any }) {
         </div>
         <input
           value={text}
-          placeholder={`给 ${data?.group?.name || "工作群"} 发消息，输入 @ 点名`}
+          placeholder={`给 ${data?.group?.name || "工作群"} 发消息；直接说事即可，也可输入 @ 点名`}
           onChange={(e) => {
             setText(e.target.value);
             setMentionOpen(e.target.value.endsWith("@"));
