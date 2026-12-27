@@ -457,6 +457,88 @@ export const api = {
       method: "POST",
       body: JSON.stringify(body),
     }),
+  userMemory: () =>
+    request<any>("/bot-plaza/user-memory"),
+  updateUserMemoryProfile: (patch: Record<string, unknown>) =>
+    request<any>("/bot-plaza/user-memory/profile", {
+      method: "PUT",
+      body: JSON.stringify(patch),
+    }),
+  createUserProject: (payload: { name: string; summary: string; enabled?: boolean }) =>
+    request<any>("/bot-plaza/user-memory/projects", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+  updateUserProject: (projectId: string, patch: { name?: string; summary?: string; enabled?: boolean }) =>
+    request<any>(`/bot-plaza/user-memory/projects/${encodeURIComponent(projectId)}`, {
+      method: "PATCH",
+      body: JSON.stringify(patch),
+    }),
+  deleteUserProject: (projectId: string) =>
+    request<any>(`/bot-plaza/user-memory/projects/${encodeURIComponent(projectId)}`, {
+      method: "DELETE",
+    }),
+  listUserMemorySuggestions: (status = "pending") =>
+    request<any>(`/bot-plaza/user-memory/suggestions?status=${encodeURIComponent(status)}`),
+  createUserMemorySuggestion: (payload: Record<string, unknown>) =>
+    request<any>("/bot-plaza/user-memory/suggestions", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+  acceptUserMemorySuggestion: (suggestionId: string) =>
+    request<any>(`/bot-plaza/user-memory/suggestions/${encodeURIComponent(suggestionId)}/accept`, {
+      method: "POST",
+    }),
+  dismissUserMemorySuggestion: (suggestionId: string) =>
+    request<any>(`/bot-plaza/user-memory/suggestions/${encodeURIComponent(suggestionId)}/dismiss`, {
+      method: "POST",
+    }),
+  listUserMemoryFacts: (category = "", q = "") => {
+    const qs = new URLSearchParams();
+    if (category) qs.set("category", category);
+    if (q) qs.set("q", q);
+    const suffix = qs.toString() ? `?${qs.toString()}` : "";
+    return request<any>(`/bot-plaza/user-memory/facts${suffix}`);
+  },
+  upsertUserMemoryFact: (payload: {
+    category: "profile" | "behavior" | "project";
+    fact: string;
+    source?: "auto" | "manual";
+    replaces_id?: string;
+    session_id?: string;
+    agent_id?: string;
+  }) =>
+    request<any>("/bot-plaza/user-memory/facts", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+  updateUserMemoryFact: (factId: string, patch: { category?: string; fact?: string }) =>
+    request<any>(`/bot-plaza/user-memory/facts/${encodeURIComponent(factId)}`, {
+      method: "PATCH",
+      body: JSON.stringify(patch),
+    }),
+  deleteUserMemoryFact: (factId: string) =>
+    request<any>(`/bot-plaza/user-memory/facts/${encodeURIComponent(factId)}`, {
+      method: "DELETE",
+    }),
+  undoUserMemoryFact: (factId: string) =>
+    request<any>(`/bot-plaza/user-memory/facts/${encodeURIComponent(factId)}/undo`, {
+      method: "POST",
+    }),
+  getUserMemoryRecentNotices: (sessionId = "", agentId = "") => {
+    const qs = new URLSearchParams();
+    if (sessionId) qs.set("session_id", sessionId);
+    if (agentId) qs.set("agent_id", agentId);
+    const suffix = qs.toString() ? `?${qs.toString()}` : "";
+    return request<any>(`/bot-plaza/user-memory/recent-notices${suffix}`);
+  },
+  dismissUserMemoryNotices: (payload: { fact_ids?: string[]; suggestion_ids?: string[] }) =>
+    request<any>("/bot-plaza/user-memory/notices/dismiss", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+  listUserBotMemories: () =>
+    request<any>("/bot-plaza/user-memory/bot-memories"),
   botMemory: (agentId: string) =>
     request<any>(`/bot-plaza/bots/${encodeURIComponent(agentId)}/memory`),
   toggleBotMemory: (agentId: string, enabled: boolean) =>

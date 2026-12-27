@@ -12,10 +12,11 @@ export class PlazaDbClient {
     this.fetchImpl = options.fetchImpl || fetch;
   }
 
-  async request(method, pathname, body) {
+  async request(method, pathname, body, extraHeaders = null) {
     const headers = {
       Accept: "application/json",
       ...(body !== undefined ? { "Content-Type": "application/json" } : {}),
+      ...(extraHeaders && typeof extraHeaders === "object" ? extraHeaders : {}),
     };
     if (this.internalToken) {
       headers["X-Builder-Internal-Token"] = this.internalToken;
@@ -337,5 +338,76 @@ export class PlazaDbClient {
     if (status) qs.set("status", String(status));
     const suffix = qs.toString() ? `?${qs.toString()}` : "";
     return this.request("GET", `/audit/logs${suffix}`);
+  }
+
+  // Enterprise User Memory & Preferences (strict owner isolation via X-Builder-Real-Actor)
+  _userMemoryHeaders(actorUserId) {
+    return actorUserId ? { "X-Builder-Real-Actor": String(actorUserId) } : {};
+  }
+  getUserMemoryBundle(userId, actorUserId = userId) {
+    return this.request("GET", `/user-memory/${encodeURIComponent(userId)}`, undefined, this._userMemoryHeaders(actorUserId));
+  }
+  updateUserMemoryProfile(userId, patch, actorUserId = userId) {
+    return this.request("PUT", `/user-memory/${encodeURIComponent(userId)}/profile`, patch, this._userMemoryHeaders(actorUserId));
+  }
+  listUserProjects(userId, actorUserId = userId) {
+    return this.request("GET", `/user-memory/${encodeURIComponent(userId)}/projects`, undefined, this._userMemoryHeaders(actorUserId));
+  }
+  createUserProject(userId, payload, actorUserId = userId) {
+    return this.request("POST", `/user-memory/${encodeURIComponent(userId)}/projects`, payload, this._userMemoryHeaders(actorUserId));
+  }
+  updateUserProject(userId, projectId, patch, actorUserId = userId) {
+    return this.request("PATCH", `/user-memory/${encodeURIComponent(userId)}/projects/${encodeURIComponent(projectId)}`, patch, this._userMemoryHeaders(actorUserId));
+  }
+  deleteUserProject(userId, projectId, actorUserId = userId) {
+    return this.request("DELETE", `/user-memory/${encodeURIComponent(userId)}/projects/${encodeURIComponent(projectId)}`, undefined, this._userMemoryHeaders(actorUserId));
+  }
+  listUserMemorySuggestions(userId, status = "pending", actorUserId = userId) {
+    const qs = status ? `?status=${encodeURIComponent(status)}` : "";
+    return this.request("GET", `/user-memory/${encodeURIComponent(userId)}/suggestions${qs}`, undefined, this._userMemoryHeaders(actorUserId));
+  }
+  createUserMemorySuggestion(userId, payload, actorUserId = userId) {
+    return this.request("POST", `/user-memory/${encodeURIComponent(userId)}/suggestions`, payload, this._userMemoryHeaders(actorUserId));
+  }
+  acceptUserMemorySuggestion(userId, suggestionId, actorUserId = userId) {
+    return this.request("POST", `/user-memory/${encodeURIComponent(userId)}/suggestions/${encodeURIComponent(suggestionId)}/accept`, {}, this._userMemoryHeaders(actorUserId));
+  }
+  dismissUserMemorySuggestion(userId, suggestionId, actorUserId = userId) {
+    return this.request("POST", `/user-memory/${encodeURIComponent(userId)}/suggestions/${encodeURIComponent(suggestionId)}/dismiss`, {}, this._userMemoryHeaders(actorUserId));
+  }
+  listUserBotMemories(userId, actorUserId = userId) {
+    return this.request("GET", `/user-memory/${encodeURIComponent(userId)}/bot-memories`, undefined, this._userMemoryHeaders(actorUserId));
+  }
+  listUserMemoryFacts(userId, { category = "", q = "" } = {}, actorUserId = userId) {
+    const qs = new URLSearchParams();
+    if (category) qs.set("category", String(category));
+    if (q) qs.set("q", String(q));
+    const suffix = qs.toString() ? `?${qs.toString()}` : "";
+    return this.request("GET", `/user-memory/${encodeURIComponent(userId)}/facts${suffix}`, undefined, this._userMemoryHeaders(actorUserId));
+  }
+  upsertUserMemoryFact(userId, payload, actorUserId = userId) {
+    return this.request("POST", `/user-memory/${encodeURIComponent(userId)}/facts`, payload, this._userMemoryHeaders(actorUserId));
+  }
+  updateUserMemoryFact(userId, factId, patch, actorUserId = userId) {
+    return this.request("PATCH", `/user-memory/${encodeURIComponent(userId)}/facts/${encodeURIComponent(factId)}`, patch, this._userMemoryHeaders(actorUserId));
+  }
+  deleteUserMemoryFact(userId, factId, actorUserId = userId) {
+    return this.request("DELETE", `/user-memory/${encodeURIComponent(userId)}/facts/${encodeURIComponent(factId)}`, undefined, this._userMemoryHeaders(actorUserId));
+  }
+  undoUserMemoryFact(userId, factId, actorUserId = userId) {
+    return this.request("POST", `/user-memory/${encodeURIComponent(userId)}/facts/${encodeURIComponent(factId)}/undo`, {}, this._userMemoryHeaders(actorUserId));
+  }
+  getUserMemoryRecentNotices(userId, { sessionId = "", agentId = "" } = {}, actorUserId = userId) {
+    const qs = new URLSearchParams();
+    if (sessionId) qs.set("session_id", String(sessionId));
+    if (agentId) qs.set("agent_id", String(agentId));
+    const suffix = qs.toString() ? `?${qs.toString()}` : "";
+    return this.request("GET", `/user-memory/${encodeURIComponent(userId)}/recent-notices${suffix}`, undefined, this._userMemoryHeaders(actorUserId));
+  }
+  dismissUserMemoryNotices(userId, payload, actorUserId = userId) {
+    return this.request("POST", `/user-memory/${encodeURIComponent(userId)}/notices/dismiss`, payload, this._userMemoryHeaders(actorUserId));
+  }
+  extractUserMemoryWithLLM(userId, payload, actorUserId = userId) {
+    return this.request("POST", `/user-memory/${encodeURIComponent(userId)}/extract-llm`, payload, this._userMemoryHeaders(actorUserId));
   }
 }
