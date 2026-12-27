@@ -15,6 +15,8 @@
 package product
 
 import (
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -55,5 +57,58 @@ func TestRankAndTrimColdMemoryHits(t *testing.T) {
 	hitsSmall, totalSmall, truncSmall := rankAndTrimColdMemoryHits(candidates, "", 1, 200)
 	if totalSmall != 3 || len(hitsSmall) != 1 || !truncSmall {
 		t.Fatalf("expected limit=1 truncation: got len=%d total=%d trunc=%v", len(hitsSmall), totalSmall, truncSmall)
+	}
+}
+
+func TestReadSharedKBDocumentContentSharedKnowledgePriority(t *testing.T) {
+	baseDir := t.TempDir()
+	t.Setenv("BOT_DATA_DIR", baseDir)
+	srv := &Server{cfg: Config{WorkspaceRoot: t.TempDir()}}
+
+	canonicalDir := filepath.Join(baseDir, "shared-knowledge")
+	legacyDir := filepath.Join(baseDir, "shared-kb")
+	if err := os.MkdirAll(canonicalDir, 0o755); err != nil {
+		t.Fatalf("mkdir shared-knowledge: %v", err)
+	}
+	if err := os.MkdirAll(legacyDir, 0o755); err != nil {
+		t.Fatalf("mkdir shared-kb: %v", err)
+	}
+
+	// 1. Canonical shared-knowledge/ file is read and matched by cold memory search
+	key1 := "kb_sop_001.md"
+	want1 := "华大基因测序质控SOP：上线前必须通过隔离环境实机复验。"
+	if err := os.WriteFile(filepath.Join(canonicalDir, key1), []byte(want1), 0o644); err != nil {
+		t.Fatalf("write canonical file: %v", err)
+	}
+	got1 := srv.readSharedKBDocumentContent(key1)
+	if got1 != want1 {
+		t.Fatalf("expected canonical shared-knowledge content %q, got %q", want1, got1)
+	}
+	hits, total, _ := rankAndTrimColdMemoryHits([]internalColdMemoryHitDTO{
+		{Source: "shared_kb", ID: "doc-1", Title: "质控知识库 / sop.md", Content: got1},
+	}, "隔离环境 实机复验", 5, 1000)
+	if total != 1 || len(hits) != 1 || !strings.Contains(hits[0].Content, "实机复验") {
+		t.Fatalf("expected cold memory search hit on shared-knowledge content, got total=%d hits=%+v", total, hits)
+	}
+
+	// 2. When both shared-knowledge/ and legacy shared-kb/ exist, shared-knowledge/ wins
+	key2 := "kb_priority.md"
+	if err := os.WriteFile(filepath.Join(canonicalDir, key2), []byte("canonical-content"), 0o644); err != nil {
+		t.Fatalf("write canonical priority file: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(legacyDir, key2), []byte("legacy-content"), 0o644); err != nil {
+		t.Fatalf("write legacy priority file: %v", err)
+	}
+	if got2 := srv.readSharedKBDocumentContent(key2); got2 != "canonical-content" {
+		t.Fatalf("expected shared-knowledge/ priority, got %q", got2)
+	}
+
+	// 3. Legacy shared-kb/ still works as fallback when canonical file is absent
+	key3 := "kb_legacy_only.md"
+	if err := os.WriteFile(filepath.Join(legacyDir, key3), []byte("legacy-fallback-only"), 0o644); err != nil {
+		t.Fatalf("write legacy fallback file: %v", err)
+	}
+	if got3 := srv.readSharedKBDocumentContent(key3); got3 != "legacy-fallback-only" {
+		t.Fatalf("expected legacy shared-kb/ fallback, got %q", got3)
 	}
 }

@@ -482,19 +482,50 @@ func (s *Server) collectColdMemoryCandidates(ctx context.Context, userID, agentI
 	return out
 }
 
+// sharedKBRoots returns candidate directories for uploaded shared-knowledge documents in
+// strict priority order (deduplicated):
+//  1. <BOT_DATA_DIR>/shared-knowledge      (canonical write path used by adapter/shared-kb-store.mjs)
+//  2. <WorkspaceRoot>/shared-knowledge
+//  3. <BOT_DATA_DIR>/shared-kb             (legacy fallback)
+//  4. <WorkspaceRoot>/shared-kb            (legacy fallback)
+func (s *Server) sharedKBRoots() []string {
+	var raw []string
+	envDir := strings.TrimSpace(os.Getenv("BOT_DATA_DIR"))
+	wsDir := ""
+	if s != nil {
+		wsDir = strings.TrimSpace(s.cfg.WorkspaceRoot)
+	}
+	if envDir != "" {
+		raw = append(raw, filepath.Join(envDir, "shared-knowledge"))
+	}
+	if wsDir != "" {
+		raw = append(raw, filepath.Join(wsDir, "shared-knowledge"))
+	}
+	if envDir != "" {
+		raw = append(raw, filepath.Join(envDir, "shared-kb"))
+	}
+	if wsDir != "" {
+		raw = append(raw, filepath.Join(wsDir, "shared-kb"))
+	}
+	seen := make(map[string]struct{}, len(raw))
+	roots := make([]string, 0, len(raw))
+	for _, r := range raw {
+		clean := filepath.Clean(r)
+		if _, ok := seen[clean]; ok {
+			continue
+		}
+		seen[clean] = struct{}{}
+		roots = append(roots, clean)
+	}
+	return roots
+}
+
 func (s *Server) readSharedKBDocumentContent(storageKey string) string {
 	key := strings.TrimSpace(storageKey)
 	if key == "" || strings.Contains(key, "..") || strings.Contains(key, "/") || strings.Contains(key, "\\") {
 		return ""
 	}
-	roots := []string{}
-	if envDir := strings.TrimSpace(os.Getenv("BOT_DATA_DIR")); envDir != "" {
-		roots = append(roots, filepath.Join(envDir, "shared-kb"))
-	}
-	if strings.TrimSpace(s.cfg.WorkspaceRoot) != "" {
-		roots = append(roots, filepath.Join(s.cfg.WorkspaceRoot, "shared-kb"))
-	}
-	for _, root := range roots {
+	for _, root := range s.sharedKBRoots() {
 		target := filepath.Join(root, key)
 		data, err := os.ReadFile(target)
 		if err == nil && len(data) > 0 {

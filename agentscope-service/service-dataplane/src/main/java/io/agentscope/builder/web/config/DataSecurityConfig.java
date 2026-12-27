@@ -27,6 +27,7 @@ import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.http.HttpMethod;
 import org.springframework.http.HttpStatus;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.security.config.annotation.web.reactive.EnableWebFluxSecurity;
@@ -75,6 +76,11 @@ public class DataSecurityConfig {
                                 auth.pathMatchers("/actuator/health", "/actuator/info")
                                         .permitAll()
                                         .pathMatchers("/api/internal/**")
+                                        .hasAuthority(InternalTokenAuthFilter.ROLE_INTERNAL)
+                                        .pathMatchers(
+                                                HttpMethod.POST,
+                                                "/agentscope/sessions/*/compress",
+                                                "/agentscope/sessions/*/terminate")
                                         .hasAuthority(InternalTokenAuthFilter.ROLE_INTERNAL)
                                         .pathMatchers("/api/**")
                                         .authenticated()

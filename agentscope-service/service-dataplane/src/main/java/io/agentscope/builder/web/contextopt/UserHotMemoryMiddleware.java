@@ -185,65 +185,86 @@ public class UserHotMemoryMiddleware implements MiddlewareBase {
             }
         }
 
-        boolean hasAnyHot =
-                profileSection.length() > 0
-                        || behaviorSection.length() > 0
-                        || prefSection.length() > 0;
+        String prefRaw = prefSection.toString().trim();
+        String behaviorRaw = behaviorSection.toString().trim();
+        String profileRaw = profileSection.toString().trim();
+
+        boolean hasAnyHot = !prefRaw.isEmpty() || !behaviorRaw.isEmpty() || !profileRaw.isEmpty();
         if (!hasAnyHot && !data.hasColdMemory()) {
             return "";
         }
 
+        // Reserve exact space upfront for header, optional truncation notice, and complete footer
+        // (containing the full user_memory_search tool name) so the footer is NEVER truncated.
+        String header = HOT_MEMORY_HEADER + "\n";
+        String truncNotice = "\n（部分热记忆因预算截断，其余内容可按需检索）";
         String footer = "\n" + COLD_MEMORY_HINT;
-        int bodyBudget = cap - HOT_MEMORY_HEADER.length() - footer.length() - 32;
+        int bodyBudget =
+                Math.max(0, cap - header.length() - truncNotice.length() - footer.length());
+
+        // Priority order: 1. 沟通偏好 -> 2. 行为准则 -> 3. 核心画像.
+        // Allocate per-section ceilings when multiple sections are present so no single oversized
+        // block can starve another high-priority section, then pass unused budget downstream.
+        boolean hasPref = !prefRaw.isEmpty();
+        boolean hasBehavior = !behaviorRaw.isEmpty();
+        boolean hasProfile = !profileRaw.isEmpty();
+
         StringBuilder body = new StringBuilder();
         boolean truncated = false;
 
-        truncated |=
-                appendSectionBounded(body, "### 核心画像\n", profileSection.toString(), bodyBudget);
-        truncated |=
-                appendSectionBounded(body, "### 行为准则\n", behaviorSection.toString(), bodyBudget);
-        truncated |= appendSectionBounded(body, "### 沟通偏好\n", prefSection.toString(), bodyBudget);
+        int remaining = bodyBudget;
+        if (hasPref) {
+            int otherCount = (hasBehavior ? 1 : 0) + (hasProfile ? 1 : 0);
+            int prefCap =
+                    otherCount == 0
+                            ? remaining
+                            : Math.min(remaining, Math.max(240, bodyBudget * 40 / 100));
+            truncated |= appendSectionWithCap(body, "### 沟通偏好\n", prefRaw, prefCap);
+            remaining = Math.max(0, bodyBudget - body.length());
+        }
+        if (hasBehavior) {
+            int behaviorCap =
+                    hasProfile
+                            ? Math.min(remaining, Math.max(260, remaining * 55 / 100))
+                            : remaining;
+            truncated |= appendSectionWithCap(body, "### 行为准则\n", behaviorRaw, behaviorCap);
+            remaining = Math.max(0, bodyBudget - body.length());
+        }
+        if (hasProfile) {
+            truncated |= appendSectionWithCap(body, "### 核心画像\n", profileRaw, remaining);
+        }
 
-        StringBuilder full = new StringBuilder();
-        full.append(HOT_MEMORY_HEADER).append("\n");
+        StringBuilder full = new StringBuilder(cap);
+        full.append(header);
         if (body.length() > 0) {
             full.append(body.toString().trim());
         }
         if (truncated) {
-            full.append("\n（部分热记忆因预算截断，其余内容可调用 `user_memory_search` 按需检索）");
+            full.append(truncNotice);
         }
         full.append(footer);
-
-        String result = full.toString().trim();
-        if (result.length() > cap) {
-            int keep = Math.max(0, cap - footer.length() - 4);
-            result = result.substring(0, keep).trim() + "..." + footer;
-            if (result.length() > cap) {
-                result = result.substring(0, cap);
-            }
-        }
-        return result;
+        return full.toString().trim();
     }
 
-    private static boolean appendSectionBounded(
-            StringBuilder target, String heading, String content, int maxTotal) {
+    private static boolean appendSectionWithCap(
+            StringBuilder target, String heading, String content, int sectionCap) {
         if (content == null || content.isBlank()) {
             return false;
         }
-        int remaining = maxTotal - target.length();
-        if (remaining <= heading.length() + 12) {
+        String prefix = target.length() > 0 ? "\n" + heading : heading;
+        if (sectionCap <= prefix.length() + 8) {
             return true;
         }
-        String block = heading + content;
-        if (target.length() + block.length() <= maxTotal) {
-            target.append(block);
+        String fullBlock = prefix + content;
+        if (fullBlock.length() <= sectionCap) {
+            target.append(fullBlock);
             return false;
         }
-        int allow = remaining - heading.length() - 4;
-        if (allow > 8) {
-            target.append(heading)
+        int allow = sectionCap - prefix.length() - 3;
+        if (allow > 0) {
+            target.append(prefix)
                     .append(content, 0, Math.min(allow, content.length()))
-                    .append("...\n");
+                    .append("...");
         }
         return true;
     }

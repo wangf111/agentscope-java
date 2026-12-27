@@ -83,4 +83,49 @@ class UserHotMemoryMiddlewareTest {
         String out = mw.onSystemPrompt(null, null, "BASE_PROMPT").block();
         assertEquals("BASE_PROMPT", out);
     }
+
+    @Test
+    void preservesPreferencesAndBehaviorAndCompleteSearchHintUnderHeavyOverflow() {
+        java.util.List<HotMemoryFact> heavyFacts = new java.util.ArrayList<>();
+        for (int i = 1; i <= 36; i++) {
+            String category = i <= 24 ? "profile" : "behavior";
+            heavyFacts.add(
+                    new HotMemoryFact(
+                            "f-" + i,
+                            category,
+                            "第"
+                                    + i
+                                    + "条超长热记忆事实："
+                                    + "华大研究院智能体工程交付规范要求证据留档、零回归、低侵入扩展并保持架构演进平滑。".repeat(3)));
+        }
+        UserMemoryContextResult data =
+                new UserMemoryContextResult(
+                        "sess-overflow-36",
+                        "admin",
+                        "bot-1",
+                        true,
+                        true,
+                        new UserMemoryProfile("华大研究院院长", "concise", "", "先给结论再给依据"),
+                        heavyFacts,
+                        new CommunicationPref("严禁输出套话，使用简体中文", List.of("先给三点结论", "保留关键数字")),
+                        true);
+
+        String block = UserHotMemoryMiddleware.formatHotMemoryBlock(data, 1400);
+        assertTrue(
+                block.length() <= 1400,
+                "hot memory block must stay within 1400 char budget, got " + block.length());
+        assertTrue(
+                block.contains("### 沟通偏好"), "communication preference section must be preserved");
+        assertTrue(block.contains("严禁输出套话"), "communication rule must be preserved");
+        assertTrue(block.contains("先给三点结论"), "communication preference item must be preserved");
+        assertTrue(block.contains("### 行为准则"), "behavior section must be preserved");
+        assertTrue(block.contains("先给结论再给依据"), "custom behavior rule must be preserved");
+        assertTrue(
+                block.endsWith(UserHotMemoryMiddleware.COLD_MEMORY_HINT),
+                "footer must end with complete COLD_MEMORY_HINT without truncation");
+        assertTrue(
+                block.contains("user_memory_search"),
+                "full tool name user_memory_search must appear");
+        assertFalse(block.contains("user_m..."), "tool name must never be truncated");
+    }
 }
