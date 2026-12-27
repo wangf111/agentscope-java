@@ -175,6 +175,10 @@ export const api = {
     }),
   stopGroup: (id: string) =>
     request<any>(`/bot-plaza/groups/${id}/stop`, { method: "POST" }),
+  summarizeGroup: (id: string) =>
+    request<any>(`/bot-plaza/groups/${id}/summary`, { method: "POST" }),
+  getGroupProcess: (id: string, roundId: string) =>
+    request<any>(`/bot-plaza/groups/${id}/rounds/${encodeURIComponent(roundId)}/process`),
   groupStreamUrl: (id: string) =>
     `/bot-plaza/groups/${encodeURIComponent(id)}/stream?token=${encodeURIComponent(getToken())}`,
   handoffs: (agentId = "") =>

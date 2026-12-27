@@ -157,7 +157,7 @@ CREATE TABLE IF NOT EXISTS cp.plaza_dispatch_queue (
 CREATE INDEX IF NOT EXISTS idx_plaza_dispatch_queue_claim ON cp.plaza_dispatch_queue (status, next_run_at, created_at);
 CREATE INDEX IF NOT EXISTS idx_plaza_dispatch_queue_partition ON cp.plaza_dispatch_queue (partition_key, status, lease_until);
 CREATE INDEX IF NOT EXISTS idx_plaza_dispatch_queue_group_round ON cp.plaza_dispatch_queue (group_id, round_id, status);
-` + plazaPortalMigrationSQL + plazaMemoryMigrationSQL
+` + plazaPortalMigrationSQL + plazaMemoryMigrationSQL + plazaProcessMigrationSQL
 
 func (s *Server) registerPlaza(r gin.IRouter) {
 	p := r.Group("/api/internal/plaza")
@@ -182,6 +182,10 @@ func (s *Server) registerPlaza(r gin.IRouter) {
 		p.POST("/groups/:id/messages", s.plazaPostGroupMessage)
 		p.POST("/groups/:id/increment-hop", s.plazaIncrementGroupHop)
 		p.POST("/groups/:id/halt", s.plazaHaltGroup)
+		p.PUT("/groups/:id/rounds/:roundId/plan", s.plazaUpsertRoundPlan)
+		p.GET("/groups/:id/rounds/:roundId/plan", s.plazaGetRoundPlan)
+		p.POST("/groups/:id/rounds/:roundId/process", s.plazaUpsertRoundProcess)
+		p.GET("/groups/:id/rounds/:roundId/process", s.plazaListRoundProcess)
 
 		p.GET("/duo-chats", s.plazaListDuoChats)
 		p.POST("/duo-chats", s.plazaCreateDuoChat)
@@ -197,11 +201,13 @@ func (s *Server) registerPlaza(r gin.IRouter) {
 
 		p.POST("/queue/enqueue", s.plazaQueueEnqueue)
 		p.POST("/queue/claim", s.plazaQueueClaim)
+		p.POST("/queue/:id/renew", s.plazaQueueRenew)
 		p.POST("/queue/:id/complete", s.plazaQueueComplete)
 		p.POST("/queue/:id/retry", s.plazaQueueRetry)
 		p.POST("/queue/:id/dead-letter", s.plazaQueueDeadLetter)
 		p.POST("/queue/cancel", s.plazaQueueCancel)
 		p.GET("/queue/stats", s.plazaQueueStats)
+		p.POST("/groups/:id/rounds/:roundId/claim-conclusion", s.plazaClaimRoundConclusion)
 
 		s.registerPlazaPortal(p)
 		s.registerPlazaMemory(p)
@@ -695,7 +701,25 @@ func (s *Server) plazaUpdateGroup(c *gin.Context) {
 		g.Name = *body.Name
 	}
 	if body.CoordinatorBotID != nil {
-		g.CoordinatorBotID = *body.CoordinatorBotID
+		next := strings.TrimSpace(*body.CoordinatorBotID)
+		if next == "" {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "coordinator_bot_id 不能为空"})
+			return
+		}
+		// New coordinator must already be a bot member of this group
+		var n int
+		err = s.db.Pool.QueryRow(ctx,
+			`SELECT COUNT(1) FROM cp.plaza_group_members WHERE group_id = $1 AND member_type = 'bot' AND member_id = $2`,
+			groupID, next).Scan(&n)
+		if err != nil {
+			c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+			return
+		}
+		if n == 0 {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "新协调 Bot 必须是该群的 Bot 成员"})
+			return
+		}
+		g.CoordinatorBotID = next
 	}
 	if body.MaxHops != nil && *body.MaxHops > 0 {
 		g.MaxHops = *body.MaxHops
@@ -1391,8 +1415,9 @@ type plazaQueueItem struct {
 	Attempts     int             `json:"attempts"`
 	MaxAttempts  int             `json:"max_attempts"`
 	NextRunAt    time.Time       `json:"next_run_at"`
-	LeaseUntil   *time.Time      `json:"lease_until,omitempty"`
-	LastError    string          `json:"last_error"`
+	LeaseUntil     *time.Time      `json:"lease_until,omitempty"`
+	ExecutionToken string          `json:"execution_token"`
+	LastError      string          `json:"last_error"`
 	CreatedAt    time.Time       `json:"created_at"`
 	UpdatedAt    time.Time       `json:"updated_at"`
 }
@@ -1550,14 +1575,15 @@ func (s *Server) plazaQueueClaim(c *gin.Context) {
 			SET status = 'running',
 			    attempts = q.attempts + 1,
 			    lease_until = NOW() + ($1::bigint * INTERVAL '1 millisecond'),
+			    execution_token = md5(random()::text || clock_timestamp()::text || q.id),
 			    updated_at = NOW()
 			FROM candidate
 			WHERE q.id = candidate.id
 			RETURNING q.id, q.kind, q.partition_key, q.user_id, q.group_id, q.round_id, q.ask_id, q.target_bot_id,
-			          q.payload_json, q.status, q.attempts, q.max_attempts, q.next_run_at, q.lease_until, q.last_error, q.created_at, q.updated_at`,
+			          q.payload_json, q.status, q.attempts, q.max_attempts, q.next_run_at, q.lease_until, COALESCE(q.execution_token, ''), q.last_error, q.created_at, q.updated_at`,
 			body.LeaseMs, cd.partition).
 			Scan(&item.ID, &item.Kind, &item.PartitionKey, &item.UserID, &item.GroupID, &item.RoundID, &item.AskID, &item.TargetBotID,
-				&payloadRaw, &item.Status, &item.Attempts, &item.MaxAttempts, &item.NextRunAt, &item.LeaseUntil, &item.LastError, &item.CreatedAt, &item.UpdatedAt)
+				&payloadRaw, &item.Status, &item.Attempts, &item.MaxAttempts, &item.NextRunAt, &item.LeaseUntil, &item.ExecutionToken, &item.LastError, &item.CreatedAt, &item.UpdatedAt)
 		if errors.Is(err, pgx.ErrNoRows) {
 			continue
 		}
@@ -1580,12 +1606,55 @@ func (s *Server) plazaQueueClaim(c *gin.Context) {
 	c.JSON(http.StatusOK, gin.H{"item": item})
 }
 
-func (s *Server) plazaQueueComplete(c *gin.Context) {
+func (s *Server) plazaQueueRenew(c *gin.Context) {
 	id := c.Param("id")
-	_, err := s.db.Pool.Exec(c.Request.Context(),
-		`UPDATE cp.plaza_dispatch_queue SET status = 'done', lease_until = NULL, updated_at = NOW() WHERE id = $1`, id)
+	var body struct {
+		LeaseMs        int    `json:"lease_ms"`
+		ExecutionToken string `json:"execution_token"`
+	}
+	_ = c.ShouldBindJSON(&body)
+	if body.LeaseMs <= 0 {
+		body.LeaseMs = 180000
+	}
+	ctx := c.Request.Context()
+	tag, err := s.db.Pool.Exec(ctx, `
+		UPDATE cp.plaza_dispatch_queue
+		SET lease_until = NOW() + ($2::bigint * INTERVAL '1 millisecond'), updated_at = NOW()
+		WHERE id = $1
+		  AND status = 'running'
+		  AND ($3 = '' OR execution_token = $3)
+	`, id, body.LeaseMs, body.ExecutionToken)
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		return
+	}
+	if tag.RowsAffected() == 0 {
+		c.JSON(http.StatusOK, gin.H{"ok": false, "stale": true})
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"ok": true})
+}
+
+func (s *Server) plazaQueueComplete(c *gin.Context) {
+	id := c.Param("id")
+	var body struct {
+		ExecutionToken string `json:"execution_token"`
+	}
+	_ = c.ShouldBindJSON(&body)
+	ctx := c.Request.Context()
+	tag, err := s.db.Pool.Exec(ctx, `
+		UPDATE cp.plaza_dispatch_queue
+		SET status = 'done', lease_until = NULL, updated_at = NOW()
+		WHERE id = $1
+		  AND status = 'running'
+		  AND ($2 = '' OR execution_token = $2)
+	`, id, body.ExecutionToken)
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		return
+	}
+	if tag.RowsAffected() == 0 {
+		c.JSON(http.StatusOK, gin.H{"ok": false, "stale": true, "ignored": true})
 		return
 	}
 	c.JSON(http.StatusOK, gin.H{"ok": true})
@@ -1594,8 +1663,10 @@ func (s *Server) plazaQueueComplete(c *gin.Context) {
 func (s *Server) plazaQueueRetry(c *gin.Context) {
 	id := c.Param("id")
 	var body struct {
-		DelayMs int    `json:"delay_ms"`
-		Error   string `json:"error"`
+		DelayMs        int    `json:"delay_ms"`
+		Error          string `json:"error"`
+		ExecutionToken string `json:"execution_token"`
+		Busy           bool   `json:"busy"`
 	}
 	_ = c.ShouldBindJSON(&body)
 	if body.DelayMs < 0 {
@@ -1614,7 +1685,7 @@ func (s *Server) plazaQueueRetry(c *gin.Context) {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 		return
 	}
-	if attempts >= maxAttempts {
+	if attempts >= maxAttempts && !body.Busy {
 		_, err = s.db.Pool.Exec(ctx,
 			`UPDATE cp.plaza_dispatch_queue SET status = 'dead_letter', lease_until = NULL, last_error = $2, updated_at = NOW() WHERE id = $1`,
 			id, body.Error)
@@ -1625,15 +1696,24 @@ func (s *Server) plazaQueueRetry(c *gin.Context) {
 		c.JSON(http.StatusOK, gin.H{"status": "dead_letter", "attempts": attempts, "max_attempts": maxAttempts})
 		return
 	}
+	// Busy: keep retrying and ease the attempt counter so lease races do not dead-letter.
+	if body.Busy && attempts >= maxAttempts {
+		_, _ = s.db.Pool.Exec(ctx,
+			`UPDATE cp.plaza_dispatch_queue SET attempts = GREATEST(attempts - 1, 1), updated_at = NOW() WHERE id = $1`, id)
+	}
 	nextRun := time.Now().UTC().Add(time.Duration(body.DelayMs) * time.Millisecond)
-	_, err = s.db.Pool.Exec(ctx,
-		`UPDATE cp.plaza_dispatch_queue SET status = 'pending', lease_until = NULL, next_run_at = $2, last_error = $3, updated_at = NOW() WHERE id = $1`,
-		id, nextRun, body.Error)
+	tag, err := s.db.Pool.Exec(ctx,
+		`UPDATE cp.plaza_dispatch_queue SET status = 'pending', lease_until = NULL, next_run_at = $2, last_error = $3, updated_at = NOW() WHERE id = $1 AND ($4 = '' OR execution_token = $4 OR status <> 'running')`,
+		id, nextRun, body.Error, body.ExecutionToken)
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 		return
 	}
-	c.JSON(http.StatusOK, gin.H{"status": "pending", "attempts": attempts, "max_attempts": maxAttempts, "next_run_at": nextRun})
+	if tag.RowsAffected() == 0 {
+		c.JSON(http.StatusOK, gin.H{"status": "stale", "ignored": true, "attempts": attempts, "max_attempts": maxAttempts})
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"status": "pending", "attempts": attempts, "max_attempts": maxAttempts, "next_run_at": nextRun, "busy": body.Busy})
 }
 
 func (s *Server) plazaQueueDeadLetter(c *gin.Context) {

@@ -495,20 +495,43 @@ async function withPreference(user, agentId, text) {
   });
 }
 
-async function waitForReply(token, sessionId, afterSeq, timeoutMs = 120000) {
+async function waitForReply(token, sessionId, afterSeq, timeoutMs = 300000) {
   const started = Date.now();
-  while (Date.now() - started < timeoutMs) {
-    const events = await listEvents(token, sessionId);
+  // timeoutMs === 0: wait until this turn is idle or explicitly failed. A fixed deadline is not a result.
+  const unlimited = timeoutMs === 0;
+  while (unlimited || Date.now() - started < timeoutMs) {
+    let events;
+    try {
+      events = await listEvents(token, sessionId);
+    } catch {
+      await new Promise((resolve) => setTimeout(resolve, 800));
+      continue;
+    }
     const fresh = events.filter((item) => Number(item.seq || 0) > afterSeq);
-    if (fresh.some((item) => item.eventType === "session.status_idle" || item.eventType === "session.status_error")) {
-      return lastAssistantText(fresh) || lastAssistantText(events);
+    const errored = fresh.some((item) => item.eventType === "session.status_error");
+    const idle = fresh.some((item) => item.eventType === "session.status_idle");
+    if (errored || idle) {
+      const text = lastAssistantText(fresh) || "";
+      if (errored && !String(text).trim()) return "（执行失败）";
+      return text;
     }
     await new Promise((resolve) => setTimeout(resolve, 800));
   }
   return lastAssistantText(await listEvents(token, sessionId)) || "（回复超时）";
 }
 
-async function runBotTurn(user, agentId, text, scope = "") {
+async function waitScopedTurn(user, agentId, scope) {
+  const session = store.getSession(user.id, agentId, scope);
+  if (!session?.sessionId) return null;
+  const events = await listEvents(user.token, session.sessionId);
+  let afterSeq = 0;
+  for (const item of events) {
+    if (item.eventType === "user.message") afterSeq = Number(item.seq || 0);
+  }
+  return waitForReply(user.token, session.sessionId, afterSeq, 0);
+}
+
+async function runBotTurn(user, agentId, text, scope = "", timeoutMs = 300000) {
   const session = scope
     ? await ensureScopedChat(user, agentId, scope, scopedChatTitle(scope.split(":")[0], scope.split(":")[1], agentId))
     : await ensureChat(user, agentId, agentId);
@@ -516,7 +539,7 @@ async function runBotTurn(user, agentId, text, scope = "") {
   const afterSeq = before.length ? Number(before[before.length - 1].seq || 0) : 0;
   const formatted = await withPreference(user, agentId, text);
   await sendTurn(user.token, session.chatId, formatted);
-  return waitForReply(user.token, session.sessionId, afterSeq);
+  return waitForReply(user.token, session.sessionId, afterSeq, timeoutMs);
 }
 
 async function abortScopedChat(user, agentId, scope) {
@@ -536,7 +559,8 @@ const orchestrator = plazaDb
       db: plazaDb,
       worker: dispatchWorker,
       listVisibleAgents: (u) => visibleAgents(u),
-      runBotTurnScoped: (u, botId, prompt, scope) => runBotTurn(u, botId, prompt, scope),
+      runBotTurnScoped: (u, botId, prompt, scope, timeoutMs) => runBotTurn(u, botId, prompt, scope, timeoutMs),
+      waitScopedTurn: (u, botId, scope) => waitScopedTurn(u, botId, scope),
       abortScopedChat: (u, botId, scope) => abortScopedChat(u, botId, scope),
       resolveUserForQueue: async (uid) => usersById.get(uid) || null,
     })
@@ -1603,11 +1627,26 @@ async function handle(req, res) {
               : item.sender_name,
         });
       }
+      const enriched = messages.map((m) => {
+        if (m.sender_type === "system" && (m.sender_id === "summary" || m.sender_id === "conclusion")) {
+          return { ...m, kind: "conclusion", message_kind: "conclusion" };
+        }
+        if (m.sender_type === "system" && (m.sender_id === "intake" || m.sender_id === "assignment")) {
+          return { ...m, kind: "intake", message_kind: "intake" };
+        }
+        if (m.sender_type === "system" && m.sender_id === "clarify") {
+          return { ...m, kind: "clarify", message_kind: "clarify" };
+        }
+        return m;
+      });
+      const roundId = data.group?.current_round_id || "";
+      const plan = orchestrator._getPlan ? orchestrator._getPlan(groupId, roundId) : null;
       return {
         group: data.group,
         members,
-        messages,
+        messages: enriched,
         running_bots: orchestrator.groupHub.getRunningBots(groupId),
+        assignments: plan?.assignments || [],
       };
     }
     const member = store.state.groupMembers.find(
@@ -1720,6 +1759,17 @@ async function handle(req, res) {
       json(res, 200, result);
       return;
     }
+    {
+      const processMatch = rest.match(/^rounds\/([^/]+)\/process$/);
+      if (method === "GET" && processMatch) {
+        if (!plazaDb) return fail(res, 503, "Bot 通信底座未启用 PostgreSQL 模式");
+        await groupDetail(groupId);
+        const roundId = processMatch[1];
+        const data = await plazaDb.listRoundProcess(groupId, roundId);
+        json(res, 200, data);
+        return;
+      }
+    }
     if (method === "GET" && !rest) {
       json(res, 200, await groupDetail(groupId));
       return;
@@ -1782,6 +1832,12 @@ async function handle(req, res) {
         store.save();
       }
       json(res, 200, await groupDetail(groupId));
+      return;
+    }
+    if (method === "POST" && rest === "summary") {
+      if (!orchestrator) return fail(res, 503, "Bot 通信底座未启用 PostgreSQL 模式");
+      const result = await orchestrator.requestGroupSummary(user, groupId);
+      json(res, 200, { ...result, ...(await groupDetail(groupId)) });
       return;
     }
     if (method === "POST" && rest === "messages") {
