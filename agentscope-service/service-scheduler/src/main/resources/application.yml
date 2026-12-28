@@ -54,6 +54,18 @@ builder:
     # before returning a "still processing" notice to the channel.
     reply-timeout-ms: ${BUILDER_CHANNEL_REPLY_TIMEOUT_MS:120000}
     poll-interval-ms: ${BUILDER_CHANNEL_POLL_INTERVAL_MS:1000}
+    # DingTalk Stream liveness watchdog (scheduler adapter layer).
+    dingtalk:
+      # false falls back to the native upstream DingTalkChannel stream client.
+      resilient-stream-enabled: ${BUILDER_DINGTALK_RESILIENT_STREAM_ENABLED:true}
+      ping-interval-ms: ${BUILDER_DINGTALK_PING_INTERVAL_MS:25000}
+      pong-timeout-ms: ${BUILDER_DINGTALK_PONG_TIMEOUT_MS:15000}
+      clock-jump-threshold-ms: ${BUILDER_DINGTALK_CLOCK_JUMP_THRESHOLD_MS:15000}
+      clock-jump-probe-timeout-ms: ${BUILDER_DINGTALK_CLOCK_JUMP_PROBE_TIMEOUT_MS:5000}
+      # Disconnects shorter than this are still reported as started=true (debounce).
+      status-grace-ms: ${BUILDER_DINGTALK_STATUS_GRACE_MS:15000}
+      initial-backoff-ms: ${BUILDER_DINGTALK_INITIAL_BACKOFF_MS:1000}
+      max-backoff-ms: ${BUILDER_DINGTALK_MAX_BACKOFF_MS:60000}
 
 management:
   endpoints:
