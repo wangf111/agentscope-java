@@ -28,6 +28,7 @@ import {
   getAutomationRun,
   getControlSession,
   interruptRuntimeSession,
+  compressRuntimeSession,
   submitToolConfirmation,
   listAgents,
   listAutomationRuns,
@@ -621,6 +622,15 @@ async function assertVisibleBot(user, botId) {
     throw err;
   }
   return found;
+}
+
+function isCompressCommandText(text) {
+  return String(text || "").trim().toLowerCase() === "/compress";
+}
+
+function chatInputHasUploads(body) {
+  const blocks = Array.isArray(body?.input?.content) ? body.input.content : [];
+  return blocks.some((block) => block && typeof block === "object" && block.type && block.type !== "text");
 }
 
 async function runtimeSessionIdOf(user, sessionId) {
@@ -2086,7 +2096,7 @@ async function handle(req, res) {
     return;
   }
 
-  const sessionMatch = pathname.match(/^\/sessions\/([^/]+)\/(messages|stream|interrupt)$/);
+  const sessionMatch = pathname.match(/^\/sessions\/([^/]+)\/(messages|stream|interrupt|compress)$/);
   if (sessionMatch) {
     const sessionId = sessionMatch[1];
     const action = sessionMatch[2];
@@ -2094,6 +2104,15 @@ async function handle(req, res) {
     if (action === "messages" && method === "GET") {
       const events = await listEvents(user.token, sessionId);
       json(res, 200, { messages: eventsToMessages(events), is_running: isRunning(events) });
+      return;
+    }
+    if (action === "compress" && method === "POST") {
+      const compressBody = await readJson(req).catch(() => ({}));
+      const compressAgentId = url.searchParams.get("agent_id") || compressBody?.agent_id || "";
+      if (compressAgentId) await assertVisibleBot(user, compressAgentId);
+      const runtimeSessionId = await runtimeSessionIdOf(user, sessionId);
+      const result = await compressRuntimeSession(runtimeSessionId);
+      json(res, 200, { ok: true, command: "compress", compress: result });
       return;
     }
     if (action === "interrupt" && method === "POST") {
@@ -2180,6 +2199,14 @@ async function handle(req, res) {
       .map((block) => (typeof block === "string" ? block : block?.text || ""))
       .filter(Boolean)
       .join("\n");
+    // 双保险：/compress 绝不透传给 LLM，直接调用数据面压缩接口并返回统计。
+    if (isCompressCommandText(text) && !chatInputHasUploads(body)) {
+      if (!body.session_id) return fail(res, 400, "缺少 session_id，无法执行上下文压缩");
+      const runtimeSessionId = await runtimeSessionIdOf(user, body.session_id);
+      const result = await compressRuntimeSession(runtimeSessionId);
+      json(res, 200, { ok: true, command: "compress", compress: result });
+      return;
+    }
     const session = store.findSessionById(body.session_id) || (await ensureChat(user, body.agent_id, body.agent_id));
     const before = await listEvents(user.token, session.sessionId);
     const afterSeq = before.length ? Number(before[before.length - 1].seq || 0) : 0;

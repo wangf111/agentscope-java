@@ -202,6 +202,53 @@ export async function resolveRuntimeSession(runtimeSessionId) {
   return data.session || data;
 }
 
+/**
+ * 手动压缩会话上下文：调用数据面 POST /agentscope/sessions/{id}/compress（仅内部令牌可访问）。
+ * 数据面地址沿用既有内部调用的 JAVA_DATA_BASE（可用 DATAPLANE_BASE 覆盖）。
+ * 409 表示会话正在回复中，转换为 status=busy 的结果，便于前端给出中文提示。
+ */
+export async function compressRuntimeSession(runtimeSessionId) {
+  const base = String(process.env.DATAPLANE_BASE || process.env.JAVA_DATA_BASE || JAVA_DATA_BASE).replace(/\/+$/, "");
+  const internalToken = process.env.BUILDER_INTERNAL_TOKEN || INTERNAL_TOKEN;
+  const response = await fetch(base + "/agentscope/sessions/" + encodeURIComponent(runtimeSessionId) + "/compress", {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      "X-Builder-Internal-Token": internalToken,
+    },
+  });
+  const text = await response.text();
+  let data = null;
+  if (text) {
+    try {
+      data = JSON.parse(text);
+    } catch {
+      data = null;
+    }
+  }
+  if (response.status === 409) {
+    return {
+      sessionId: runtimeSessionId,
+      command: "compress",
+      status: "busy",
+      beforeMessages: 0,
+      afterMessages: 0,
+      beforeChars: 0,
+      afterChars: 0,
+      detail: "session busy",
+    };
+  }
+  if (!response.ok) {
+    const error = new Error("上下文压缩失败（HTTP " + response.status + "）");
+    error.status = response.status >= 400 && response.status < 600 ? response.status : 502;
+    throw error;
+  }
+  if (!data || typeof data !== "object") {
+    return { sessionId: runtimeSessionId, command: "compress", status: "unknown" };
+  }
+  return { ...data, command: "compress" };
+}
+
 export async function interruptRuntimeSession(runtimeSessionId, ownerId) {
   const response = await fetch(`${JAVA_DATA_BASE}/api/sessions/${encodeURIComponent(runtimeSessionId)}/events`, {
     method: "POST",

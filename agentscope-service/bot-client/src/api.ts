@@ -224,6 +224,11 @@ export const api = {
         body: JSON.stringify(body),
       },
     ),
+  compressSession: (sessionId: string, agentId: string) =>
+    request<{ ok: boolean; command: "compress"; compress: any }>(
+      `/sessions/${encodeURIComponent(sessionId)}/compress?agent_id=${encodeURIComponent(agentId)}`,
+      { method: "POST" },
+    ),
   interrupt: (sessionId: string, agentId: string) =>
     request<any>(
       `/sessions/${sessionId}/interrupt?agent_id=${encodeURIComponent(agentId)}`,
@@ -266,7 +271,7 @@ export const api = {
     }
   },
   chat: (agentId: string, sessionId: string, text: string) =>
-    request<{ ok: boolean; quotaWarning?: string }>("/chat/", {
+    request<{ ok: boolean; quotaWarning?: string; command?: string; compress?: any }>("/chat/", {
       method: "POST",
       body: JSON.stringify({
         agent_id: agentId,
