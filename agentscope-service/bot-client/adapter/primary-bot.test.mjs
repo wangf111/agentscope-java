@@ -102,7 +102,8 @@ test("unit: 防 listChatAgents 绕过——chat-agents 返回不含 labels 的�
     assert.ok(!ids.includes(a.primary_bot_id), viewer.id + " 不应看到 A 的私有主 Bot");
   }
   // 仅 store profile 标记私有（labels 缺失）时同样剔除
-  store.upsertProfile("legacy-private", "u-c", { visibility: "private" });
+  // 模拟历史遗留数据：直接落盘的 profile 私有标记（普通 upsertProfile 不再接受系统元字段）。
+  store.state.profiles["legacy-private"] = { agent_id: "legacy-private", owner_id: "u-c", visibility: "private" };
   ctl.agents.push({ id: "legacy-private", displayName: "旧私有", status: "active", labels: null });
   const idsB = (await svc.visibleAgents({ id: "u-b", token: "tb" })).map((x) => x.id);
   assert.ok(!idsB.includes("legacy-private"));

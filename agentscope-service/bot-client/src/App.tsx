@@ -1040,6 +1040,10 @@ function BotChat({
               );
             } else if (type === "TOOL_RESULT_END") {
               setLiveToolSteps((prev) => applyToolResultEnd(prev, event));
+              if (event?.toolName === "create_bot" && event?.status === "done") {
+                // 对话中成功创建新 Bot：立即刷新侧边栏，无需手动 F5，不打断当前聊天流。
+                void onRefresh().catch(() => undefined);
+              }
             } else if (type === "RUN_INTERRUPTED" || type === "turn_aborted") {
               setBusy(false);
               setInterrupting(false);

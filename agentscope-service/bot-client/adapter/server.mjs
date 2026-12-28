@@ -140,6 +140,7 @@ import { BotCommOrchestrator } from "./bot-comm.mjs";
 import { DelegationRunner } from "./delegation-runner.mjs";
 import { handleBotCommMcpRequest } from "./bot-comm-mcp.mjs";
 import { createPrimaryBotService } from "./primary-bot.mjs";
+import { CREATE_BOT_PATH, createBotManagementService, handleBotManagementRequest } from "./bot-management.mjs";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(__dirname, "..");
@@ -339,6 +340,32 @@ const primaryBotService = createPrimaryBotService({
   listChatAgents,
   createAgent,
   getAgent,
+  getAdminToken: () => getAistioAdminToken(),
+});
+
+async function lookupControlSessionForBotManagement(sessionId) {
+  const base = String(process.env.JAVA_CONTROL_BASE || process.env.PLAZA_CONTROL_BASE || "http://localhost:8081").replace(/\/+$/, "");
+  const token = process.env.BUILDER_INTERNAL_TOKEN || "";
+  if (!token) return null;
+  const response = await fetch(`${base}/api/internal/sessions/${encodeURIComponent(sessionId)}/available-bots`, {
+    headers: { "X-Builder-Internal-Token": token },
+  });
+  if (!response.ok) return null;
+  const data = await response.json().catch(() => null);
+  if (!data || typeof data !== "object") return null;
+  return {
+    resolvedUserId: String(data.resolvedUserId || ""),
+    nested: data.nested === true,
+    coordinatorBotId: String(data.coordinatorBotId || ""),
+  };
+}
+
+const botManagementService = createBotManagementService({
+  store,
+  plazaDb,
+  lookupControlSession: lookupControlSessionForBotManagement,
+  createAgent,
+  getUserToken: (userId) => usersById.get(String(userId))?.token || "",
   getAdminToken: () => getAistioAdminToken(),
 });
 
@@ -899,6 +926,16 @@ async function handle(req, res) {
   }
 
   if (await desktopReleases.handlePublicRoute({ req, res, pathname, method, json, fail })) {
+    return;
+  }
+
+  if (method === "POST" && pathname === CREATE_BOT_PATH) {
+    await handleBotManagementRequest(req, res, {
+      service: botManagementService,
+      expectedToken: process.env.BUILDER_INTERNAL_TOKEN || "",
+      readJson,
+      json,
+    });
     return;
   }
 
@@ -1662,13 +1699,23 @@ async function handle(req, res) {
       return;
     }
     if (method === "PATCH" && !rest) {
-      const body = await readJson(req);
-      // 本人的私有个人主 Bot 允许本人直接改名/改简介/改头像；其余 Bot 仍要求 bot_admin/admin。
-      const ownPersonalPrimary =
-        body.name != null || body.summary != null || body.avatar_url != null
-          ? await primaryBotService.isOwnPersonalPrimary(user, agentId)
-          : false;
-      if ((body.name != null || body.summary != null || body.avatar_url != null) && !ownPersonalPrimary) {
+      let body = await readJson(req);
+      // 无条件剥离客户端不得写入的系统元字段：可见性、归属、个人主 Bot 标记、labels 及任何 plaza.* 字段。
+      const rawBody = body && typeof body === "object" && !Array.isArray(body) ? body : {};
+      const body2 = {};
+      for (const [key, value] of Object.entries(rawBody)) {
+        if (["visibility", "owner_id", "ownerId", "is_personal_primary", "labels"].includes(key)) continue;
+        if (key.startsWith("plaza.")) continue;
+        body2[key] = value;
+      }
+      body = body2;
+      // 本人的私有 Bot（个人主 Bot，或 create_bot 创建的本人私有 Bot）允许本人直接改名/改简介/改头像；其余 Bot 仍要求 bot_admin/admin。
+      const wantsProfileEdit = body.name != null || body.summary != null || body.avatar_url != null;
+      const targetMeta = await primaryBotService.privateMeta(user, agentId);
+      const targetPrivate = Boolean(targetMeta?.private);
+      const ownPrivateBot = targetPrivate && Boolean(targetMeta.owner_id) && targetMeta.owner_id === String(user.id);
+      const targetPersonalPrimary = targetPrivate && Boolean(targetMeta.personal);
+      if (wantsProfileEdit && !ownPrivateBot) {
         requireEnterpriseRole(user, "bot_admin", "admin");
       }
       let name = await agentName(user, agentId);
@@ -1678,8 +1725,8 @@ async function handle(req, res) {
         try {
           await renameAgent(user.token, agentId, name);
         } catch (error) {
-          // 仅对已严格校验为「本人私有个人主 Bot」的目标，且本人 token 被控制面拒绝时，才代改。
-          const ownVerified = ownPersonalPrimary && (await primaryBotService.isOwnPersonalPrimary(user, agentId));
+          // 仅对已严格校验为「本人私有 Bot」的目标，且本人 token 被控制面拒绝时，才代改。
+          const ownVerified = ownPrivateBot && (await primaryBotService.isOwnPrivateBot(user, agentId));
           if (!ownVerified || ![401, 403].includes(Number(error?.status))) throw error;
           await renameAgent(await getAistioAdminToken(), agentId, name);
         }
@@ -1700,19 +1747,57 @@ async function handle(req, res) {
       } else {
         userRules = (await getUserBotPref(user.id, agentId))?.rules || "";
       }
-      const profilePatch = { ...body };
-      delete profilePatch.rules;
-      const profile = { ...store.upsertProfile(agentId, user.id, profilePatch), rules: userRules };
-      store.save();
-      json(res, 200, { ...profile, name, agent_id: agentId });
+      // 白名单：只有这些普通展示字段可以由 PATCH 写入 profile。
+      const profilePatch = {};
+      for (const key of ["summary", "avatar_url", "example_task"]) {
+        if (body[key] !== undefined) profilePatch[key] = body[key];
+      }
+      const hasProfileWrite = Object.keys(profilePatch).length > 0;
+      if (hasProfileWrite) store.upsertProfile(agentId, targetPrivate ? targetMeta.owner_id || user.id : user.id, profilePatch);
+      if (targetPrivate && store.state.profiles[agentId]) {
+        // 私有 Bot：无论请求体传什么，始终回到权威的可见性、归属与个人主 Bot 标记。
+        const stored = store.state.profiles[agentId];
+        stored.visibility = "private";
+        if (targetMeta.owner_id) stored.owner_id = String(targetMeta.owner_id);
+        if (targetPersonalPrimary) stored.is_personal_primary = true;
+        else stored.is_personal_primary = false;
+        store.save();
+      }
+      const out = { ...store.profile(agentId), rules: userRules, name, agent_id: agentId };
+      if (targetPrivate) {
+        out.visibility = "private";
+        if (targetMeta.owner_id) out.owner_id = String(targetMeta.owner_id);
+        out.is_personal_primary = targetPersonalPrimary;
+      }
+      json(res, 200, out);
       return;
     }
     if (method === "DELETE" && !rest) {
       if (await primaryBotService.isOwnPersonalPrimary(user, agentId)) return fail(res, 400, "主 Bot 不能删除");
-      requireEnterpriseRole(user, "bot_admin", "admin");
+      // 本人通过 create_bot 创建的私有 Bot（非个人主 Bot）允许本人删除；其余 Bot 仍要求 bot_admin/admin。
+      const ownPrivateBot = await primaryBotService.isOwnPrivateBot(user, agentId);
+      if (!ownPrivateBot) requireEnterpriseRole(user, "bot_admin", "admin");
       if (user.primary_bot_id === agentId) return fail(res, 400, "主 Bot 不能删除");
-      await archiveAgent(user.token, agentId);
+      if (ownPrivateBot && (await primaryBotService.isOwnPersonalPrimary(user, agentId))) return fail(res, 400, "主 Bot 不能删除");
+      try {
+        await archiveAgent(user.token, agentId);
+      } catch (error) {
+        const ownVerified = ownPrivateBot && (await primaryBotService.isOwnPrivateBot(user, agentId));
+        if (!ownVerified || ![401, 403].includes(Number(error?.status))) throw error;
+        await archiveAgent(await getAistioAdminToken(), agentId);
+      }
       store.purgeBot(user.id, agentId);
+      if (ownPrivateBot) {
+        // 清理该私有 Bot 的会话映射（含 scoped 会话）与 private_bot_meta KV，避免残留脏元数据。
+        for (const [key, item] of Object.entries(store.state.sessions || {})) {
+          const parts = key.split(":");
+          if (item?.agentId === agentId || (parts[0] === String(user.id) && parts[1] === agentId)) delete store.state.sessions[key];
+        }
+        store.save();
+        if (plazaDb && typeof plazaDb.deleteKV === "function") {
+          await plazaDb.deleteKV("private_bot_meta", agentId).catch(() => undefined);
+        }
+      }
       json(res, 200, { ok: true });
       return;
     }

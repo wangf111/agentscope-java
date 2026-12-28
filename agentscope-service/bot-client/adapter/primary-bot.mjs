@@ -132,15 +132,31 @@ export function createPrimaryBotService(deps) {
         mark(agentId, labels["plaza.owner_id"], personal);
       }
     }
+    const authoritative = new Set();
+    for (const [agentId, item] of catalog.entries()) {
+      const labels = parseLabels(item.labels);
+      if (labels["plaza.visibility"] === "private" || truthyFlag(labels["plaza.personal_primary"])) authoritative.add(agentId);
+    }
     const kvMeta = await readKV(KV_NS_PRIVATE_META);
     for (const [agentId, meta] of Object.entries(kvMeta)) {
       if (!meta || typeof meta !== "object") continue;
       if (meta.visibility === "private" || truthyFlag(meta.is_personal_primary)) {
         mark(agentId, meta.owner_id, truthyFlag(meta.is_personal_primary));
+        authoritative.add(agentId);
       }
     }
+    // user_primary_bot KV：登记的主 Bot 一定是该用户的个人主 Bot（权威）。
+    const primaryOwners = new Map();
+    const kvPrimary = await readKV(KV_NS_USER_PRIMARY);
+    for (const [userId, value] of Object.entries(kvPrimary)) {
+      const id = typeof value === "string" ? value : value?.primary_bot_id;
+      if (id) primaryOwners.set(String(id), String(value?.owner_id || userId));
+    }
+    for (const [agentId, ownerId] of primaryOwners.entries()) mark(agentId, ownerId, true);
+    // 本地 profile 只作为兜底：已被 control labels / KV 权威记录的 Bot，不再采纳 profile 中的私有与主 Bot 标记，
+    // 避免普通 profile 写入污染权威判定。
     for (const [agentId, profile] of Object.entries(store.state.profiles || {})) {
-      if (!profile) continue;
+      if (!profile || authoritative.has(agentId)) continue;
       if (profile.visibility === "private" || truthyFlag(profile.is_personal_primary)) {
         mark(agentId, profile.owner_id, truthyFlag(profile.is_personal_primary));
       }
@@ -175,7 +191,7 @@ export function createPrimaryBotService(deps) {
         visibility: "private",
         is_personal_primary: true,
         summary: profile?.summary || PERSONAL_PRIMARY_DESCRIPTION,
-      });
+      }, { system: true });
       store.state.profiles[agentId].owner_id = String(user.id);
       store.save();
     }
@@ -251,7 +267,7 @@ export function createPrimaryBotService(deps) {
       summary: PERSONAL_PRIMARY_DESCRIPTION,
       visibility: "private",
       is_personal_primary: true,
-    });
+    }, { system: true });
     return agentId;
   }
 
@@ -363,5 +379,19 @@ export function createPrimaryBotService(deps) {
     return Boolean(index.get(agentId)?.private);
   }
 
-  return { ensurePrimary, visibleAgents, isOwnPersonalPrimary, isPrivateBot, loadCatalog, loadPrivateIndex };
+  /** 目标 Bot 的私有归属元数据：{ private, owner_id, personal } 或 null（非私有） */
+  async function privateMeta(user, agentId) {
+    if (!agentId) return null;
+    const { catalog } = await loadCatalog(user);
+    const index = await loadPrivateIndex(catalog);
+    return index.get(agentId) || null;
+  }
+
+  /** 目标 Bot 是否为当前用户本人拥有的私有 Bot（含个人主 Bot） */
+  async function isOwnPrivateBot(user, agentId) {
+    const meta = await privateMeta(user, agentId);
+    return Boolean(meta && meta.private && meta.owner_id && meta.owner_id === String(user.id));
+  }
+
+  return { ensurePrimary, visibleAgents, isOwnPersonalPrimary, isPrivateBot, loadCatalog, loadPrivateIndex, privateMeta, isOwnPrivateBot };
 }

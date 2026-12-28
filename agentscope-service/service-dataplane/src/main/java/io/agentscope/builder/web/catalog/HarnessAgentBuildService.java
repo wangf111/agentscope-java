@@ -155,6 +155,18 @@ public class HarnessAgentBuildService {
         this.webResearchTools = webResearchTools;
     }
 
+    private io.agentscope.builder.web.contextopt.BotManagementProperties botManagementProperties;
+    private io.agentscope.builder.web.contextopt.BotManagementClient botManagementClient;
+
+    /** Optional conversational create_bot tool (registered only when enabled). */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setBotManagement(
+            io.agentscope.builder.web.contextopt.BotManagementProperties botManagementProperties,
+            io.agentscope.builder.web.contextopt.BotManagementClient botManagementClient) {
+        this.botManagementProperties = botManagementProperties;
+        this.botManagementClient = botManagementClient;
+    }
+
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     public void setCompactionProperties(
             io.agentscope.builder.web.contextopt.ContextCompactionProperties compactionProperties) {
@@ -521,6 +533,10 @@ public class HarnessAgentBuildService {
                             agentId,
                             compactionProperties.getHotMemoryMaxChars()));
         }
+        if (botManagementEnabled()) {
+            b.middleware(
+                    new io.agentscope.builder.web.contextopt.BotManagementGuidanceMiddleware());
+        }
         if (agentStateStore != null && managedEventLog != null) {
             b.middleware(
                     new io.agentscope.builder.web.contextopt.CompactionEventObserverMiddleware(
@@ -551,6 +567,12 @@ public class HarnessAgentBuildService {
                         .registerTool(
                                 new io.agentscope.builder.web.contextopt.BotDelegationTools(
                                         controlPlaneClient, session.id()));
+            }
+            if (botManagementEnabled()) {
+                agent.getToolkit()
+                        .registerTool(
+                                new io.agentscope.builder.web.contextopt.BotManagementTools(
+                                        botManagementClient, session.id()));
             }
             if (webResearchTools != null && webResearchTools.isEnabled()) {
                 agent.getToolkit().registerTool(webResearchTools);
@@ -867,5 +889,11 @@ public class HarnessAgentBuildService {
             }
         }
         return fallbackModel;
+    }
+
+    private boolean botManagementEnabled() {
+        return botManagementProperties != null
+                && botManagementClient != null
+                && botManagementProperties.isEnabled();
     }
 }
