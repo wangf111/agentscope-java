@@ -28,6 +28,7 @@ type Config struct {
 	BootstrapPassword     string // AISTIO_BOOTSTRAP_PASSWORD: used only on an empty database
 	AllowLocalEnvironment bool   // BUILDER_ALLOW_LOCAL_ENVIRONMENT
 	DataURL               string // BUILDER_DATA_URL
+	InternalBaseURL       string // AISTIO_INTERNAL_BASE_URL (optional; defaults to http://127.0.0.1:<port>)
 	VaultMasterKey        string // BUILDER_VAULT_MASTER_KEY (optional)
 }
 

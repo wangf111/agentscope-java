@@ -172,7 +172,7 @@ func normalizeBotConnectorPolicyMode(raw string) (string, error) {
 func scanGlobalConnectorRow(scan func(dest ...any) error) (globalConnectorRow, error) {
 	var row globalConnectorRow
 	var paramsJSON string
-	var headersJSON, queryJSON, schemaJSON string
+	var headersJSON, queryJSON, schemaJSON, allowedScopesJSON, authConfigJSON string
 	err := scan(
 		&row.ConnectorID, &row.Scope, &row.OwnerID, &row.TemplateID, &row.ServerName, &row.DisplayName,
 		&row.Enabled, &paramsJSON, &row.SecretsCiphertext,
@@ -180,6 +180,7 @@ func scanGlobalConnectorRow(scan func(dest ...any) error) (globalConnectorRow, e
 		&row.CreatedBy, &row.CreatedAt, &row.UpdatedAt,
 		&row.Template.TemplateID, &row.Template.Name, &row.Template.Description, &row.Template.Icon, &row.Template.Category,
 		&row.Template.Transport, &row.Template.URLTemplate, &headersJSON, &queryJSON, &schemaJSON,
+		&allowedScopesJSON, &authConfigJSON,
 		&row.Template.Builtin, &row.Template.Published, &row.Template.CreatedBy, &row.Template.CreatedAt, &row.Template.UpdatedAt,
 	)
 	if err != nil {
@@ -192,8 +193,13 @@ func scanGlobalConnectorRow(scan func(dest ...any) error) (globalConnectorRow, e
 	_ = json.Unmarshal([]byte(headersJSON), &row.Template.HeadersTemplate)
 	_ = json.Unmarshal([]byte(queryJSON), &row.Template.QueryParamsTemplate)
 	_ = json.Unmarshal([]byte(schemaJSON), &row.Template.ParamsSchema)
+	_ = json.Unmarshal([]byte(allowedScopesJSON), &row.Template.AllowedScopes)
+	_ = json.Unmarshal([]byte(authConfigJSON), &row.Template.AuthConfig)
 	if row.Template.ParamsSchema == nil {
 		row.Template.ParamsSchema = []ConnectorParamSchema{}
+	}
+	if row.Template.AllowedScopes == nil {
+		row.Template.AllowedScopes = []string{}
 	}
 	return row, nil
 }
@@ -205,6 +211,7 @@ SELECT g.connector_id, g.scope, g.owner_id, g.template_id, g.server_name, g.disp
        g.created_by, g.created_at, g.updated_at,
        t.template_id, t.name, t.description, t.icon, t.category, t.transport, t.url_template,
        t.headers_template_json, t.query_params_template_json, t.params_schema_json,
+       t.allowed_scopes_json, t.auth_config_json,
        t.builtin, t.published, t.created_by, t.created_at, t.updated_at
 FROM cp.global_connectors g
 JOIN cp.connector_templates t ON t.template_id = g.template_id
@@ -370,6 +377,10 @@ func (s *Server) createGlobalConnector(c *gin.Context) {
 		writeErr(c, http.StatusForbidden, "connector template is not published")
 		return
 	}
+	if err := validateTemplateAllowedScope(tpl, scope); err != nil {
+		writeErr(c, http.StatusBadRequest, err.Error())
+		return
+	}
 
 	serverName := strings.TrimSpace(req.ServerName)
 	if serverName == "" {
@@ -531,6 +542,7 @@ func (s *Server) updateGlobalConnector(c *gin.Context) {
 		writeErr(c, http.StatusInternalServerError, err.Error())
 		return
 	}
+	s.invalidateConnectorExchangeState(connectorID, existing.OwnerID)
 	updated, err := s.loadGlobalConnector(c.Request.Context(), connectorID)
 	if err != nil {
 		writeErr(c, http.StatusInternalServerError, err.Error())
@@ -567,6 +579,7 @@ func (s *Server) deleteGlobalConnector(c *gin.Context) {
 		writeErr(c, http.StatusInternalServerError, err.Error())
 		return
 	}
+	s.invalidateConnectorExchangeState(connectorID, existing.OwnerID)
 	s.recordAuditFromContext(c, actorID, "connector.global.delete", "global_connector", connectorID, "success", "api", map[string]any{
 		"connectorId": connectorID,
 		"scope":       existing.Scope,
@@ -675,6 +688,14 @@ func (s *Server) buildConnectorProbeClient(allowLoopbackOverride *bool) *http.Cl
 }
 
 func (s *Server) probeMCPConnector(ctx context.Context, spec runtimeConnectorServer) (int, error) {
+	return s.probeMCPConnectorWithAuth(ctx, spec, nil)
+}
+
+func (s *Server) probeMCPConnectorWithAuth(
+	ctx context.Context,
+	spec runtimeConnectorServer,
+	fetchBearer func(ctx context.Context, forceRefresh bool) (string, error),
+) (int, error) {
 	if _, err := validateConnectorProbeURL(spec.URL, s.connectorProbeAllowLoopback, nil); err != nil {
 		return 0, err
 	}
@@ -690,7 +711,7 @@ func (s *Server) probeMCPConnector(ctx context.Context, spec runtimeConnectorSer
 		targetURL.RawQuery = q.Encode()
 	}
 
-	probeCtx, cancel := context.WithTimeout(ctx, 6*time.Second)
+	probeCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
 	client := s.buildConnectorProbeClient(s.connectorProbeAllowLoopback)
 
@@ -707,46 +728,65 @@ func (s *Server) probeMCPConnector(ctx context.Context, spec runtimeConnectorSer
 			payload["id"] = id
 		}
 		body, _ := json.Marshal(payload)
-		req, err := http.NewRequestWithContext(probeCtx, http.MethodPost, targetURL.String(), bytes.NewReader(body))
-		if err != nil {
-			return nil, fmt.Errorf("构造探测请求失败")
+
+		maxAttempts := 1
+		if fetchBearer != nil {
+			maxAttempts = 2
 		}
-		for k, v := range spec.Headers {
-			req.Header.Set(k, v)
-		}
-		req.Header.Set("Content-Type", "application/json")
-		req.Header.Set("Accept", "application/json, text/event-stream")
-		if method != "initialize" {
-			req.Header.Set("MCP-Protocol-Version", protocol)
-		}
-		if sessionID != "" {
-			req.Header.Set("Mcp-Session-Id", sessionID)
-		}
-		resp, err := client.Do(req)
-		if err != nil {
-			if errors.Is(err, context.DeadlineExceeded) {
-				return nil, fmt.Errorf("连接超时（6 秒）")
+		for attempt := 0; attempt < maxAttempts; attempt++ {
+			req, err := http.NewRequestWithContext(probeCtx, http.MethodPost, targetURL.String(), bytes.NewReader(body))
+			if err != nil {
+				return nil, fmt.Errorf("构造探测请求失败")
 			}
-			return nil, fmt.Errorf("MCP 端点连接失败")
+			for k, v := range spec.Headers {
+				req.Header.Set(k, v)
+			}
+			if fetchBearer != nil {
+				tok, tokErr := fetchBearer(probeCtx, attempt > 0)
+				if tokErr != nil {
+					return nil, tokErr
+				}
+				req.Header.Set("Authorization", "Bearer "+tok)
+			}
+			req.Header.Set("Content-Type", "application/json")
+			req.Header.Set("Accept", "application/json, text/event-stream")
+			if method != "initialize" {
+				req.Header.Set("MCP-Protocol-Version", protocol)
+			}
+			if sessionID != "" {
+				req.Header.Set("Mcp-Session-Id", sessionID)
+			}
+			resp, err := client.Do(req)
+			if err != nil {
+				if errors.Is(err, context.DeadlineExceeded) {
+					return nil, fmt.Errorf("连接超时（10 秒）")
+				}
+				return nil, fmt.Errorf("MCP 端点连接失败")
+			}
+			if resp.StatusCode == http.StatusUnauthorized && fetchBearer != nil && attempt == 0 {
+				resp.Body.Close()
+				continue
+			}
+			defer resp.Body.Close()
+			if resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden {
+				return nil, fmt.Errorf("鉴权失败（HTTP %d），请检查连接器凭证", resp.StatusCode)
+			}
+			if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+				return nil, fmt.Errorf("MCP 端点返回异常状态（HTTP %d）", resp.StatusCode)
+			}
+			if method == "initialize" {
+				sessionID = strings.TrimSpace(resp.Header.Get("Mcp-Session-Id"))
+			}
+			if id == 0 {
+				return nil, nil
+			}
+			raw, err := readMCPProbeResponse(resp, id)
+			if err != nil {
+				return nil, fmt.Errorf("MCP 响应解析失败")
+			}
+			return raw, nil
 		}
-		defer resp.Body.Close()
-		if resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden {
-			return nil, fmt.Errorf("鉴权失败（HTTP %d），请检查连接器凭证", resp.StatusCode)
-		}
-		if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-			return nil, fmt.Errorf("MCP 端点返回异常状态（HTTP %d）", resp.StatusCode)
-		}
-		if method == "initialize" {
-			sessionID = strings.TrimSpace(resp.Header.Get("Mcp-Session-Id"))
-		}
-		if id == 0 {
-			return nil, nil
-		}
-		raw, err := readMCPProbeResponse(resp, id)
-		if err != nil {
-			return nil, fmt.Errorf("MCP 响应解析失败")
-		}
-		return raw, nil
+		return nil, fmt.Errorf("MCP 端点连接失败")
 	}
 
 	rawInit, err := doRPC("initialize", 1, map[string]any{
@@ -812,7 +852,29 @@ func (s *Server) testGlobalConnector(c *gin.Context) {
 	}
 
 	now := nowMillis()
-	toolCount, probeErr := s.probeMCPConnector(c.Request.Context(), spec)
+	var toolCount int
+	var probeErr error
+	authMode, modeErr := resolveConnectorAuthMode(existing.Template, existing.Params)
+	if modeErr != nil {
+		probeErr = modeErr
+	} else if authMode == connectorAuthModeOAuth2TokenExchange {
+		exchangeCfg, cfgErr := resolveTokenExchangeConfig(existing.Template, existing.Params, secrets, true)
+		if cfgErr != nil {
+			probeErr = cfgErr
+		} else if _, urlErr := validateConnectorProbeURL(exchangeCfg.TokenURL, s.connectorProbeAllowLoopback, nil); urlErr != nil {
+			probeErr = fmt.Errorf("换票端点校验失败: %w", urlErr)
+		} else {
+			tokenClient := s.buildConnectorTokenExchangeHTTPClient()
+			toolCount, probeErr = s.probeMCPConnectorWithAuth(c.Request.Context(), spec, func(pctx context.Context, forceRefresh bool) (string, error) {
+				if forceRefresh {
+					s.tokenCache().Invalidate(existing.ConnectorID, existing.OwnerID)
+				}
+				return s.tokenCache().GetOrExchange(pctx, existing.ConnectorID, existing.OwnerID, exchangeCfg, tokenClient, forceRefresh)
+			})
+		}
+	} else {
+		toolCount, probeErr = s.probeMCPConnector(c.Request.Context(), spec)
+	}
 	status := "ok"
 	message := fmt.Sprintf("连通正常 · %d 个工具", toolCount)
 	if probeErr != nil {
@@ -1056,6 +1118,28 @@ func (s *Server) resolveRuntimeConnectors(ctx context.Context, ownerID, agentID 
 		spec, err := renderConnectorSpec(g.Template, g.ServerName, g.Params, secrets)
 		if err != nil {
 			continue
+		}
+		if mode, mErr := resolveConnectorAuthMode(g.Template, g.Params); mErr == nil && mode == connectorAuthModeOAuth2TokenExchange {
+			exchangeCfg, cfgErr := resolveTokenExchangeConfig(g.Template, g.Params, secrets, false)
+			if cfgErr != nil {
+				continue
+			}
+			handle := s.proxyRegistry().Register(connectorProxyEntry{
+				connectorID: g.ConnectorID,
+				ownerUserID: g.OwnerID,
+				serverName:  g.ServerName,
+				upstreamURL: spec.URL,
+				queryParams: spec.QueryParams,
+				template:    g.Template,
+				params:      g.Params,
+				secrets:     secrets,
+				configHash:  exchangeCfg.hash(),
+			})
+			spec.URL = s.internalBaseURL() + "/api/internal/connector-proxy/" + handle
+			spec.QueryParams = nil
+			spec.Headers = map[string]string{
+				"X-Builder-Internal-Token": s.cfg.InternalToken,
+			}
 		}
 		prio := 1
 		kind := "global_org"

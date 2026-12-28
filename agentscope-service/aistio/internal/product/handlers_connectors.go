@@ -44,6 +44,8 @@ CREATE TABLE IF NOT EXISTS cp.connector_templates (
     headers_template_json      TEXT NOT NULL DEFAULT '{}',
     query_params_template_json TEXT NOT NULL DEFAULT '{}',
     params_schema_json         TEXT NOT NULL DEFAULT '[]',
+    allowed_scopes_json        TEXT NOT NULL DEFAULT '[]',
+    auth_config_json           TEXT NOT NULL DEFAULT '{}',
     builtin                    BOOLEAN NOT NULL DEFAULT false,
     published                  BOOLEAN NOT NULL DEFAULT true,
     created_by                 TEXT NOT NULL DEFAULT '',
@@ -75,6 +77,9 @@ CREATE TABLE IF NOT EXISTS cp.agent_creator_meta (
     created_at BIGINT NOT NULL,
     PRIMARY KEY (owner_id, agent_id)
 );
+
+ALTER TABLE cp.connector_templates ADD COLUMN IF NOT EXISTS allowed_scopes_json TEXT NOT NULL DEFAULT '[]';
+ALTER TABLE cp.connector_templates ADD COLUMN IF NOT EXISTS auth_config_json TEXT NOT NULL DEFAULT '{}';
 `
 
 var (
@@ -104,6 +109,8 @@ type connectorTemplateRow struct {
 	HeadersTemplate     map[string]string
 	QueryParamsTemplate map[string]string
 	ParamsSchema        []ConnectorParamSchema
+	AllowedScopes       []string
+	AuthConfig          ConnectorAuthConfig
 	Builtin             bool
 	Published           bool
 	CreatedBy           string
@@ -225,6 +232,10 @@ func (t connectorTemplateRow) toJSON() gin.H {
 	if schema == nil {
 		schema = []ConnectorParamSchema{}
 	}
+	allowedScopes := t.AllowedScopes
+	if allowedScopes == nil {
+		allowedScopes = []string{}
+	}
 	return gin.H{
 		"templateId":          t.TemplateID,
 		"name":                t.Name,
@@ -236,6 +247,8 @@ func (t connectorTemplateRow) toJSON() gin.H {
 		"headersTemplate":     headers,
 		"queryParamsTemplate": query,
 		"paramsSchema":        schema,
+		"allowedScopes":       allowedScopes,
+		"authConfig":          t.AuthConfig.toJSON(),
 		"builtin":             t.Builtin,
 		"published":           t.Published,
 		"createdBy":           t.CreatedBy,
@@ -255,6 +268,8 @@ type connectorTemplateReq struct {
 	HeadersTemplate     map[string]string      `json:"headersTemplate"`
 	QueryParamsTemplate map[string]string      `json:"queryParamsTemplate"`
 	ParamsSchema        []ConnectorParamSchema `json:"paramsSchema"`
+	AllowedScopes       []string               `json:"allowedScopes,omitempty"`
+	AuthConfig          *ConnectorAuthConfig   `json:"authConfig,omitempty"`
 	Published           *bool                  `json:"published"`
 }
 
@@ -300,6 +315,127 @@ type runtimeConnectorServer struct {
 
 func builtinConnectorTemplates(now int64) []connectorTemplateRow {
 	return []connectorTemplateRow{
+		{
+			TemplateID:          "bgi-kb-mcp",
+			Name:                "华大知识库",
+			Description:         "华大知识库（PolarRAG Streamable HTTP MCP），支持 RFC 8693 个人 PAT 动态换票鉴权（权限按员工严格隔离）及静态 Bearer 兼容模式，默认开放全部 15 个知识库工具。",
+			Icon:                "book",
+			Category:            "知识库",
+			Transport:           "streamable-http",
+			URLTemplate:         "{{mcp_url}}",
+			HeadersTemplate:     map[string]string{},
+			QueryParamsTemplate: map[string]string{},
+			AllowedScopes:       []string{globalConnectorScopePersonal},
+			AuthConfig: ConnectorAuthConfig{
+				SupportedModes: []string{connectorAuthModeOAuth2TokenExchange, connectorAuthModeStaticBearer},
+				DefaultMode:    connectorAuthModeOAuth2TokenExchange,
+				TokenExchangeDefaults: &ConnectorTokenExchangeDefaults{
+					TokenURL:         "http://112.74.220.4:8080/token",
+					Resource:         "http://10.224.26.148:8080/mcp",
+					Scope:            "mcp",
+					GrantType:        defaultRFC8693GrantType,
+					SubjectTokenType: defaultRFC8693SubjectTokenType,
+					ClientAuthMethod: clientAuthMethodBasic,
+					ClientIDEnv:      "BGI_KB_PAS_CLIENT_ID",
+					ClientSecretEnv:  "BGI_KB_PAS_CLIENT_SECRET",
+				},
+				StaticBearerDefaults: &ConnectorStaticBearerDefaults{
+					MCPURL: "https://bgipm.genomics.cn/gateway-test/pm-mcp/mcp/pm",
+				},
+			},
+			ParamsSchema: []ConnectorParamSchema{
+				{
+					Key:          "auth_mode",
+					Label:        "鉴权模式",
+					Type:         "text",
+					Required:     false,
+					Secret:       false,
+					DefaultValue: connectorAuthModeOAuth2TokenExchange,
+				},
+				{
+					Key:          "mcp_url",
+					Label:        "MCP 端点 URL",
+					Type:         "url",
+					Required:     true,
+					Secret:       false,
+					Placeholder:  "http://112.74.220.4:8080/mcp",
+					DefaultValue: "http://112.74.220.4:8080/mcp",
+				},
+				{
+					Key:          "token_url",
+					Label:        "换票端点（token_url）",
+					Type:         "url",
+					Required:     false,
+					Secret:       false,
+					Placeholder:  "http://112.74.220.4:8080/token",
+					DefaultValue: "http://112.74.220.4:8080/token",
+				},
+				{
+					Key:          "resource",
+					Label:        "目标资源（resource）",
+					Type:         "text",
+					Required:     false,
+					Secret:       false,
+					Placeholder:  "http://10.224.26.148:8080/mcp",
+					DefaultValue: "http://10.224.26.148:8080/mcp",
+				},
+				{
+					Key:          "scope",
+					Label:        "权限范围（scope）",
+					Type:         "text",
+					Required:     false,
+					Secret:       false,
+					Placeholder:  "mcp",
+					DefaultValue: "mcp",
+				},
+				{
+					Key:          "client_auth_method",
+					Label:        "Client 认证方式",
+					Type:         "text",
+					Required:     false,
+					Secret:       false,
+					Placeholder:  "client_secret_basic",
+					DefaultValue: clientAuthMethodBasic,
+				},
+				{
+					Key:         "client_id",
+					Label:       "Client ID（可选）",
+					Type:        "text",
+					Required:    false,
+					Secret:      false,
+					Placeholder: "留空则使用服务端默认应用凭证",
+				},
+				{
+					Key:         "client_secret",
+					Label:       "Client Secret（可选）",
+					Type:        "password",
+					Required:    false,
+					Secret:      true,
+					Placeholder: "留空则使用服务端默认应用凭证",
+				},
+				{
+					Key:         "subject_token",
+					Label:       "个人 PAT（subject_token）",
+					Type:        "password",
+					Required:    false,
+					Secret:      true,
+					Placeholder: "请输入个人 pm_pat_...",
+				},
+				{
+					Key:         "bearer_token",
+					Label:       "静态 Bearer Token",
+					Type:        "password",
+					Required:    false,
+					Secret:      true,
+					Placeholder: "静态 Bearer 模式下填写",
+				},
+			},
+			Builtin:   true,
+			Published: true,
+			CreatedBy: "system",
+			CreatedAt: now,
+			UpdatedAt: now,
+		},
 		{
 			TemplateID:          "github-mcp",
 			Name:                "GitHub MCP",
@@ -437,18 +573,41 @@ func seedBuiltinConnectorTemplates(ctx context.Context, db *DB) error {
 		headersJSON, _ := json.Marshal(tpl.HeadersTemplate)
 		queryJSON, _ := json.Marshal(tpl.QueryParamsTemplate)
 		schemaJSON, _ := json.Marshal(tpl.ParamsSchema)
+		allowedScopes := tpl.AllowedScopes
+		if allowedScopes == nil {
+			allowedScopes = []string{}
+		}
+		allowedScopesJSON, _ := json.Marshal(allowedScopes)
+		authConfigJSON := "{}"
+		if !tpl.AuthConfig.isEmpty() {
+			if raw, err := json.Marshal(tpl.AuthConfig); err == nil {
+				authConfigJSON = string(raw)
+			}
+		}
 		if _, err := db.Pool.Exec(ctx,
 			`INSERT INTO cp.connector_templates (
 				template_id, name, description, icon, category, transport, url_template,
 				headers_template_json, query_params_template_json, params_schema_json,
+				allowed_scopes_json, auth_config_json,
 				builtin, published, created_by, created_at, updated_at
-			) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15)
+			) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17)
 			ON CONFLICT (template_id) DO NOTHING`,
 			tpl.TemplateID, tpl.Name, tpl.Description, tpl.Icon, tpl.Category, tpl.Transport, tpl.URLTemplate,
 			string(headersJSON), string(queryJSON), string(schemaJSON),
+			string(allowedScopesJSON), authConfigJSON,
 			tpl.Builtin, tpl.Published, tpl.CreatedBy, tpl.CreatedAt, tpl.UpdatedAt,
 		); err != nil {
 			return fmt.Errorf("seed builtin connector template %s: %w", tpl.TemplateID, err)
+		}
+		// Idempotently backfill new metadata columns on existing builtin templates without overwriting user custom templates.
+		if _, err := db.Pool.Exec(ctx,
+			`UPDATE cp.connector_templates
+			 SET allowed_scopes_json = CASE WHEN allowed_scopes_json = '[]' THEN $2 ELSE allowed_scopes_json END,
+			     auth_config_json = CASE WHEN auth_config_json = '{}' THEN $3 ELSE auth_config_json END
+			 WHERE template_id = $1 AND builtin = true`,
+			tpl.TemplateID, string(allowedScopesJSON), authConfigJSON,
+		); err != nil {
+			return fmt.Errorf("backfill builtin connector template %s: %w", tpl.TemplateID, err)
 		}
 	}
 	return nil
@@ -467,6 +626,7 @@ func (s *Server) registerConnectors(r gin.IRouter) {
 
 	r.GET("/api/internal/agents/:ownerId/:agentId/connectors/runtime", s.internalAgentConnectorsRuntime)
 	r.GET("/api/internal/connectors/runtime", s.internalAgentConnectorsRuntime)
+	r.Any("/api/internal/connector-proxy/:handle", s.internalConnectorProxy)
 	s.registerGlobalConnectors(r)
 }
 
@@ -638,6 +798,27 @@ func renderConnectorSpec(tpl connectorTemplateRow, serverName string, params, se
 		if rendered, ok := renderConnectorTemplateString(vTpl, values); ok && strings.TrimSpace(rendered) != "" {
 			queryParams[k] = rendered
 		}
+	}
+
+	authMode, err := resolveConnectorAuthMode(tpl, values)
+	if err != nil {
+		return runtimeConnectorServer{}, err
+	}
+	switch authMode {
+	case connectorAuthModeOAuth2TokenExchange:
+		if _, err := resolveTokenExchangeConfig(tpl, values, secrets, false); err != nil {
+			return runtimeConnectorServer{}, err
+		}
+		delete(headers, "Authorization")
+	case connectorAuthModeStaticBearer:
+		bearer := strings.TrimSpace(secrets["bearer_token"])
+		if bearer == "" {
+			bearer = strings.TrimSpace(secrets["token"])
+		}
+		if bearer == "" {
+			return runtimeConnectorServer{}, fmt.Errorf("静态 Bearer 模式下缺少 bearer_token")
+		}
+		headers["Authorization"] = "Bearer " + bearer
 	}
 
 	spec := runtimeConnectorServer{
@@ -816,10 +997,11 @@ func (s *Server) bindingToJSON(b botConnectorBindingRow) gin.H {
 
 func scanConnectorTemplate(scanner interface{ Scan(...any) error }) (connectorTemplateRow, error) {
 	var t connectorTemplateRow
-	var headersJSON, queryJSON, schemaJSON string
+	var headersJSON, queryJSON, schemaJSON, allowedScopesJSON, authConfigJSON string
 	err := scanner.Scan(
 		&t.TemplateID, &t.Name, &t.Description, &t.Icon, &t.Category,
 		&t.Transport, &t.URLTemplate, &headersJSON, &queryJSON, &schemaJSON,
+		&allowedScopesJSON, &authConfigJSON,
 		&t.Builtin, &t.Published, &t.CreatedBy, &t.CreatedAt, &t.UpdatedAt,
 	)
 	if err != nil {
@@ -828,6 +1010,8 @@ func scanConnectorTemplate(scanner interface{ Scan(...any) error }) (connectorTe
 	_ = json.Unmarshal([]byte(headersJSON), &t.HeadersTemplate)
 	_ = json.Unmarshal([]byte(queryJSON), &t.QueryParamsTemplate)
 	_ = json.Unmarshal([]byte(schemaJSON), &t.ParamsSchema)
+	_ = json.Unmarshal([]byte(allowedScopesJSON), &t.AllowedScopes)
+	_ = json.Unmarshal([]byte(authConfigJSON), &t.AuthConfig)
 	if t.HeadersTemplate == nil {
 		t.HeadersTemplate = map[string]string{}
 	}
@@ -837,6 +1021,9 @@ func scanConnectorTemplate(scanner interface{ Scan(...any) error }) (connectorTe
 	if t.ParamsSchema == nil {
 		t.ParamsSchema = []ConnectorParamSchema{}
 	}
+	if t.AllowedScopes == nil {
+		t.AllowedScopes = []string{}
+	}
 	return t, nil
 }
 
@@ -844,6 +1031,7 @@ func (s *Server) loadConnectorTemplate(ctx context.Context, templateID string) (
 	row := s.db.Pool.QueryRow(ctx,
 		`SELECT template_id, name, description, icon, category, transport, url_template,
 		        headers_template_json, query_params_template_json, params_schema_json,
+		        allowed_scopes_json, auth_config_json,
 		        builtin, published, created_by, created_at, updated_at
 		 FROM cp.connector_templates WHERE template_id=$1`,
 		templateID,
@@ -855,6 +1043,7 @@ func (s *Server) listConnectorTemplates(c *gin.Context) {
 	includeUnpublished := strings.EqualFold(c.Query("includeUnpublished"), "true") && hasRole(currentRoles(c), "admin")
 	query := `SELECT template_id, name, description, icon, category, transport, url_template,
 	                 headers_template_json, query_params_template_json, params_schema_json,
+	                 allowed_scopes_json, auth_config_json,
 	                 builtin, published, created_by, created_at, updated_at
 	          FROM cp.connector_templates`
 	if !includeUnpublished {
@@ -900,15 +1089,28 @@ func (s *Server) createConnectorTemplate(c *gin.Context) {
 	headersJSON, _ := json.Marshal(req.HeadersTemplate)
 	queryJSON, _ := json.Marshal(req.QueryParamsTemplate)
 	schemaJSON, _ := json.Marshal(req.ParamsSchema)
+	allowedScopes := req.AllowedScopes
+	if allowedScopes == nil {
+		allowedScopes = []string{}
+	}
+	allowedScopesJSON, _ := json.Marshal(allowedScopes)
+	authConfigJSON := "{}"
+	if req.AuthConfig != nil && !req.AuthConfig.isEmpty() {
+		if raw, mErr := json.Marshal(req.AuthConfig); mErr == nil {
+			authConfigJSON = string(raw)
+		}
+	}
 	createdBy := currentUserID(c)
 	_, err := s.db.Pool.Exec(c.Request.Context(),
 		`INSERT INTO cp.connector_templates (
 			template_id, name, description, icon, category, transport, url_template,
 			headers_template_json, query_params_template_json, params_schema_json,
+			allowed_scopes_json, auth_config_json,
 			builtin, published, created_by, created_at, updated_at
-		) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,false,$11,$12,$13,$14)`,
+		) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,false,$13,$14,$15,$16)`,
 		req.TemplateID, req.Name, req.Description, req.Icon, req.Category, req.Transport, req.URLTemplate,
 		string(headersJSON), string(queryJSON), string(schemaJSON),
+		string(allowedScopesJSON), authConfigJSON,
 		published, createdBy, now, now,
 	)
 	if err != nil {
@@ -990,14 +1192,34 @@ func (s *Server) updateConnectorTemplate(c *gin.Context) {
 	headersJSON, _ := json.Marshal(req.HeadersTemplate)
 	queryJSON, _ := json.Marshal(req.QueryParamsTemplate)
 	schemaJSON, _ := json.Marshal(req.ParamsSchema)
+	allowedScopes := existing.AllowedScopes
+	if req.AllowedScopes != nil {
+		allowedScopes = req.AllowedScopes
+	}
+	if allowedScopes == nil {
+		allowedScopes = []string{}
+	}
+	allowedScopesJSON, _ := json.Marshal(allowedScopes)
+	authCfg := existing.AuthConfig
+	if req.AuthConfig != nil {
+		authCfg = *req.AuthConfig
+	}
+	authConfigJSON := "{}"
+	if !authCfg.isEmpty() {
+		if raw, mErr := json.Marshal(authCfg); mErr == nil {
+			authConfigJSON = string(raw)
+		}
+	}
 	if _, err := s.db.Pool.Exec(c.Request.Context(),
 		`UPDATE cp.connector_templates
 		 SET name=$1, description=$2, icon=$3, category=$4, transport=$5, url_template=$6,
 		     headers_template_json=$7, query_params_template_json=$8, params_schema_json=$9,
-		     published=$10, updated_at=$11
-		 WHERE template_id=$12`,
+		     allowed_scopes_json=$10, auth_config_json=$11,
+		     published=$12, updated_at=$13
+		 WHERE template_id=$14`,
 		req.Name, req.Description, req.Icon, req.Category, req.Transport, req.URLTemplate,
 		string(headersJSON), string(queryJSON), string(schemaJSON),
+		string(allowedScopesJSON), authConfigJSON,
 		published, now, templateID,
 	); err != nil {
 		writeErr(c, http.StatusInternalServerError, err.Error())
@@ -1045,6 +1267,7 @@ func (s *Server) loadBotConnectorBindings(ctx context.Context, ownerID, agentID 
 	                 b.params_json, b.secrets_ciphertext, b.created_at, b.updated_at,
 	                 t.template_id, t.name, t.description, t.icon, t.category, t.transport, t.url_template,
 	                 t.headers_template_json, t.query_params_template_json, t.params_schema_json,
+	                 t.allowed_scopes_json, t.auth_config_json,
 	                 t.builtin, t.published, t.created_by, t.created_at, t.updated_at
 	          FROM cp.bot_connector_bindings b
 	          JOIN cp.connector_templates t ON t.template_id = b.template_id
@@ -1062,12 +1285,13 @@ func (s *Server) loadBotConnectorBindings(ctx context.Context, ownerID, agentID 
 	for rows.Next() {
 		var b botConnectorBindingRow
 		var paramsJSON string
-		var headersJSON, queryJSON, schemaJSON string
+		var headersJSON, queryJSON, schemaJSON, allowedScopesJSON, authConfigJSON string
 		if err := rows.Scan(
 			&b.BindingID, &b.OwnerID, &b.AgentID, &b.TemplateID, &b.ServerName, &b.Enabled,
 			&paramsJSON, &b.SecretsCiphertext, &b.CreatedAt, &b.UpdatedAt,
 			&b.Template.TemplateID, &b.Template.Name, &b.Template.Description, &b.Template.Icon, &b.Template.Category,
 			&b.Template.Transport, &b.Template.URLTemplate, &headersJSON, &queryJSON, &schemaJSON,
+			&allowedScopesJSON, &authConfigJSON,
 			&b.Template.Builtin, &b.Template.Published, &b.Template.CreatedBy, &b.Template.CreatedAt, &b.Template.UpdatedAt,
 		); err != nil {
 			return nil, err
@@ -1079,6 +1303,8 @@ func (s *Server) loadBotConnectorBindings(ctx context.Context, ownerID, agentID 
 		_ = json.Unmarshal([]byte(headersJSON), &b.Template.HeadersTemplate)
 		_ = json.Unmarshal([]byte(queryJSON), &b.Template.QueryParamsTemplate)
 		_ = json.Unmarshal([]byte(schemaJSON), &b.Template.ParamsSchema)
+		_ = json.Unmarshal([]byte(allowedScopesJSON), &b.Template.AllowedScopes)
+		_ = json.Unmarshal([]byte(authConfigJSON), &b.Template.AuthConfig)
 		if b.Template.HeadersTemplate == nil {
 			b.Template.HeadersTemplate = map[string]string{}
 		}
@@ -1099,6 +1325,7 @@ func (s *Server) loadBotConnectorBinding(ctx context.Context, ownerID, agentID, 
 		        b.params_json, b.secrets_ciphertext, b.created_at, b.updated_at,
 		        t.template_id, t.name, t.description, t.icon, t.category, t.transport, t.url_template,
 		        t.headers_template_json, t.query_params_template_json, t.params_schema_json,
+		        t.allowed_scopes_json, t.auth_config_json,
 		        t.builtin, t.published, t.created_by, t.created_at, t.updated_at
 		 FROM cp.bot_connector_bindings b
 		 JOIN cp.connector_templates t ON t.template_id = b.template_id
@@ -1106,12 +1333,13 @@ func (s *Server) loadBotConnectorBinding(ctx context.Context, ownerID, agentID, 
 		ownerID, agentID, bindingID,
 	)
 	var b botConnectorBindingRow
-	var paramsJSON, headersJSON, queryJSON, schemaJSON string
+	var paramsJSON, headersJSON, queryJSON, schemaJSON, allowedScopesJSON, authConfigJSON string
 	err := row.Scan(
 		&b.BindingID, &b.OwnerID, &b.AgentID, &b.TemplateID, &b.ServerName, &b.Enabled,
 		&paramsJSON, &b.SecretsCiphertext, &b.CreatedAt, &b.UpdatedAt,
 		&b.Template.TemplateID, &b.Template.Name, &b.Template.Description, &b.Template.Icon, &b.Template.Category,
 		&b.Template.Transport, &b.Template.URLTemplate, &headersJSON, &queryJSON, &schemaJSON,
+		&allowedScopesJSON, &authConfigJSON,
 		&b.Template.Builtin, &b.Template.Published, &b.Template.CreatedBy, &b.Template.CreatedAt, &b.Template.UpdatedAt,
 	)
 	if err != nil {
@@ -1124,6 +1352,8 @@ func (s *Server) loadBotConnectorBinding(ctx context.Context, ownerID, agentID, 
 	_ = json.Unmarshal([]byte(headersJSON), &b.Template.HeadersTemplate)
 	_ = json.Unmarshal([]byte(queryJSON), &b.Template.QueryParamsTemplate)
 	_ = json.Unmarshal([]byte(schemaJSON), &b.Template.ParamsSchema)
+	_ = json.Unmarshal([]byte(allowedScopesJSON), &b.Template.AllowedScopes)
+	_ = json.Unmarshal([]byte(authConfigJSON), &b.Template.AuthConfig)
 	if b.Template.HeadersTemplate == nil {
 		b.Template.HeadersTemplate = map[string]string{}
 	}
