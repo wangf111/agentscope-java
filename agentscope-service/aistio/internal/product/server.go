@@ -93,6 +93,11 @@ type Server struct {
 	briefingOpenAPIBaseOverride string             // Optional endpoint override for DingTalk OpenAPI tests.
 	dwsAvatarManager            *dwsavatar.Manager // Per-user personal DingTalk DWS avatar process manager.
 	dwsBotReplyFn               DWSBotReplyFunc    // Optional Bot reply generator override for DWS tests.
+	dwsBotReplyTimeout          time.Duration      // Optional timeout override for real DWS Bot replies (default 120s).
+	dwsBotReplyPollInterval     time.Duration      // Optional poll interval override for real DWS Bot replies (default 500ms).
+	dwsBotReplyHTTPClient       *http.Client       // Optional HTTP client override for data-plane event polling tests.
+	dwsSessionLocksMu           sync.Mutex
+	dwsSessionLocks             map[string]*sync.Mutex
 	dwsIdentityBackfillMu       sync.Mutex
 	dwsIdentityBackfillAt       map[string]time.Time
 	dwsQueryRetryDelays         []time.Duration

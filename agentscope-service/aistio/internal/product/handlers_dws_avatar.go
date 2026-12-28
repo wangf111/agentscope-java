@@ -448,10 +448,15 @@ func (s *Server) maybeBackfillDWSAccountIdentity(ctx context.Context, ownerID st
 		}
 	}
 
-	qctx, cancel := context.WithTimeout(ctx, 8*time.Second)
+	qctx, cancel := context.WithTimeout(ctx, 20*time.Second)
 	defer cancel()
 	self, err := mgr.Runner().GetSelf(qctx, dirs)
 	if err != nil {
+		s.appendDWSAudit(ctx, ownerID, "identity_backfill_failed", "", "", "", "", "failed", "get_self_error", map[string]any{
+			"hasOpenDingTalkId": strings.TrimSpace(acct.OpenDingTalkID) != "",
+			"hasDisplayName":    strings.TrimSpace(acct.DisplayName) != "",
+			"errorCategory":     "get_self_error",
+		})
 		return acct
 	}
 	newCorp := firstNonEmptyStr(acct.CorpID, self.CorpID)
@@ -460,9 +465,14 @@ func (s *Server) maybeBackfillDWSAccountIdentity(ctx context.Context, ownerID st
 	newName := firstNonEmptyStr(acct.DisplayName, self.DisplayName)
 	if newCorp == acct.CorpID && newUser == acct.DingTalkUserID &&
 		newOpenID == acct.OpenDingTalkID && newName == acct.DisplayName {
+		s.appendDWSAudit(ctx, ownerID, "identity_backfill_failed", "", "", "", "", "incomplete", "identity_still_missing", map[string]any{
+			"hasOpenDingTalkId": strings.TrimSpace(newOpenID) != "",
+			"hasDisplayName":    strings.TrimSpace(newName) != "",
+			"diagnostic":        truncateRunes(strings.TrimSpace(self.Diagnostic), 120, "…"),
+		})
 		return acct
 	}
-	if _, err := s.db.Pool.Exec(ctx, `
+	if _, dbErr := s.db.Pool.Exec(ctx, `
 		UPDATE cp.dws_avatar_accounts
 		SET corp_id = CASE WHEN $2 <> '' THEN $2 ELSE corp_id END,
 		    dingtalk_user_id = CASE WHEN $3 <> '' THEN $3 ELSE dingtalk_user_id END,
@@ -470,12 +480,23 @@ func (s *Server) maybeBackfillDWSAccountIdentity(ctx context.Context, ownerID st
 		    display_name = CASE WHEN $5 <> '' THEN $5 ELSE display_name END,
 		    updated_at = NOW()
 		WHERE owner_user_id = $1 AND status = 'connected'
-	`, ownerID, newCorp, newUser, newOpenID, newName); err == nil {
-		acct.CorpID = newCorp
-		acct.DingTalkUserID = newUser
-		acct.OpenDingTalkID = newOpenID
-		acct.DisplayName = newName
+	`, ownerID, newCorp, newUser, newOpenID, newName); dbErr != nil {
+		s.appendDWSAudit(ctx, ownerID, "identity_backfill_failed", "", "", "", "", "failed", "db_update_failed", map[string]any{
+			"hasOpenDingTalkId": strings.TrimSpace(acct.OpenDingTalkID) != "",
+			"hasDisplayName":    strings.TrimSpace(acct.DisplayName) != "",
+			"errorCategory":     "db_update_failed",
+		})
+		return acct
 	}
+	acct.CorpID = newCorp
+	acct.DingTalkUserID = newUser
+	acct.OpenDingTalkID = newOpenID
+	acct.DisplayName = newName
+	s.appendDWSAudit(ctx, ownerID, "identity_backfill", "", "", "", "", "updated", "identity_backfilled", map[string]any{
+		"hasOpenDingTalkId": strings.TrimSpace(newOpenID) != "",
+		"hasDisplayName":    strings.TrimSpace(newName) != "",
+		"diagnostic":        truncateRunes(strings.TrimSpace(self.Diagnostic), 120, "…"),
+	})
 	return acct
 }
 
@@ -1605,8 +1626,16 @@ func (s *Server) processDWSInboundEvent(ctx context.Context, ownerID string, ev 
 		} else if aiDowngraded {
 			reason = "ai_flag_downgraded_to_draft"
 		}
-		suggested := s.generateDWSBotReply(ctx, ownerID, *matched, ev)
-		if matched.ReplyPrefix != "" && kind == "draft" {
+		suggested, genErr := s.generateDWSBotReply(ctx, ownerID, effectiveAction, *matched, ev)
+		var errCategory, errSummary string
+		if genErr != nil {
+			errCategory, errSummary = classifyDWSBotReplyError(genErr)
+			if kind == "summary" {
+				suggested = fmt.Sprintf("（%s，请查看原消息人工处理）", errSummary)
+			} else {
+				suggested = fmt.Sprintf("（%s，请本人补充后发送）", errSummary)
+			}
+		} else if matched.ReplyPrefix != "" && kind == "draft" {
 			suggested = matched.ReplyPrefix + " " + suggested
 		}
 		draftID := uuid.NewString()
@@ -1621,6 +1650,15 @@ func (s *Server) processDWSInboundEvent(ctx context.Context, ownerID string, ev 
 			ev.MessageAiSendFlag, suggested)
 		if err != nil {
 			return DWSProcessResult{}, err
+		}
+		if genErr != nil {
+			s.appendDWSAudit(ctx, ownerID, "bot_reply_failed", ev.ConversationID, ev.MessageID, matched.ID, matched.TargetAgentID, kind, "bot_reply_failed", map[string]any{
+				"draftId":       draftID,
+				"actionMode":    effectiveAction,
+				"errorCategory": errCategory,
+				"errorSummary":  errSummary,
+			})
+			return DWSProcessResult{Decision: kind, Reason: "bot_reply_failed", RouteID: matched.ID, DraftID: draftID}, nil
 		}
 		s.appendDWSAudit(ctx, ownerID, auditType, ev.ConversationID, ev.MessageID, matched.ID, matched.TargetAgentID, kind, reason, map[string]any{
 			"draftId":    draftID,
@@ -1668,7 +1706,33 @@ func (s *Server) processDWSInboundEvent(ctx context.Context, ownerID string, ev 
 	}
 
 	// Execute direct_reply with --ai-tag=true and record openMessageId receipt.
-	reply := s.generateDWSBotReply(ctx, ownerID, *matched, ev)
+	// Scheme A fallback: on Bot error/timeout, NEVER send echo/error externally;
+	// write sanitized bot_reply_failed audit and create a pending draft for the owner.
+	reply, genErr := s.generateDWSBotReply(ctx, ownerID, dwsavatar.ActionDirectReply, *matched, ev)
+	if genErr != nil {
+		errCategory, errSummary := classifyDWSBotReplyError(genErr)
+		draftID := uuid.NewString()
+		fallbackNote := fmt.Sprintf("（自动直回降级：%s，请本人确认并手工回复）", errSummary)
+		_, err := s.db.Pool.Exec(ctx, `
+			INSERT INTO cp.dws_avatar_drafts
+				(id, owner_user_id, route_id, kind, status, trigger_source, conversation_id,
+				 inbound_message_id, sender_open_dingtalk_id, sender_user_id, sender_name, inbound_content,
+				 ai_send_flag, suggested_reply)
+			VALUES ($1,$2,$3,'draft','pending',$4,$5,$6,$7,$8,$9,$10,$11,$12)
+		`, draftID, ownerID, matched.ID, ev.TriggerSource, ev.ConversationID,
+			ev.MessageID, ev.SenderOpenDingTalkID, ev.SenderUserID, ev.SenderName, ev.Content,
+			ev.MessageAiSendFlag, fallbackNote)
+		if err != nil {
+			return DWSProcessResult{}, err
+		}
+		s.appendDWSAudit(ctx, ownerID, "bot_reply_failed", ev.ConversationID, ev.MessageID, matched.ID, matched.TargetAgentID, "draft_fallback", "bot_reply_failed", map[string]any{
+			"draftId":       draftID,
+			"actionMode":    dwsavatar.ActionDirectReply,
+			"errorCategory": errCategory,
+			"errorSummary":  errSummary,
+		})
+		return DWSProcessResult{Decision: "draft", Reason: "bot_reply_failed", RouteID: matched.ID, DraftID: draftID}, nil
+	}
 	if matched.ReplyPrefix != "" {
 		reply = matched.ReplyPrefix + " " + reply
 	}
@@ -1701,20 +1765,19 @@ func (s *Server) processDWSInboundEvent(ctx context.Context, ownerID string, ev 
 	}, nil
 }
 
-func (s *Server) generateDWSBotReply(ctx context.Context, ownerID string, route DWSEventRouteDTO, ev dwsavatar.InboundEvent) string {
+func (s *Server) generateDWSBotReply(ctx context.Context, ownerID, actionMode string, route DWSEventRouteDTO, ev dwsavatar.InboundEvent) (string, error) {
 	if s.dwsBotReplyFn != nil {
-		if text, err := s.dwsBotReplyFn(ctx, ownerID, route, ev); err == nil && strings.TrimSpace(text) != "" {
-			return strings.TrimSpace(text)
+		text, err := s.dwsBotReplyFn(ctx, ownerID, route, ev)
+		if err != nil {
+			return "", err
 		}
+		trimmed := strings.TrimSpace(text)
+		if trimmed == "" {
+			return "", errors.New("bot_empty_reply: test reply hook returned empty text")
+		}
+		return trimmed, nil
 	}
-	agentLabel := route.TargetAgentName
-	if agentLabel == "" {
-		agentLabel = route.TargetAgentID
-	}
-	if route.ActionMode == dwsavatar.ActionSummaryOnly {
-		return fmt.Sprintf("【%s 汇总】来自 %s 的消息：%s", agentLabel, firstNonEmptyStr(ev.SenderName, ev.SenderOpenDingTalkID, "联系人"), truncateRunes(ev.Content, 160, "…"))
-	}
-	return fmt.Sprintf("已收到您的消息（由 %s 代为整理）：%s", agentLabel, truncateRunes(ev.Content, 160, "…"))
+	return s.invokeDWSBotReplyRuntime(ctx, ownerID, actionMode, route, ev)
 }
 
 func matchDWSRoute(r *DWSEventRouteDTO, ev dwsavatar.InboundEvent, now time.Time) bool {

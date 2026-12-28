@@ -134,6 +134,7 @@ type SelfIdentity struct {
 	UserID         string `json:"userId,omitempty"`
 	OpenDingTalkID string `json:"openDingtalkId,omitempty"`
 	DisplayName    string `json:"displayName,omitempty"`
+	Diagnostic     string `json:"-"` // Sanitized non-sensitive diagnostic status when partial/fallback.
 }
 
 // InboundEvent represents a normalized raw event from dws event consume (without --flatten).

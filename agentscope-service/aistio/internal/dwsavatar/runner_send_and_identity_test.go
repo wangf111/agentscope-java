@@ -164,3 +164,76 @@ exit 1
 		t.Fatalf("unexpected degraded GetSelf: %+v", selfDeg)
 	}
 }
+
+func TestExecDWSRunner_GetSelf_StderrNoiseAndResultShapes(t *testing.T) {
+	// Subtest 1: Both AuthStatus and get-self emit stderr noise, and get-self stdout has prefix text + JSON array result.
+	argsLog := filepath.Join(t.TempDir(), "self-args.log")
+	binNoise := writeFakeDWSBinary(t, `
+printf '%s\n' "$*" >> "`+argsLog+`"
+if [[ "$1" == "auth" && "$2" == "status" ]]; then
+  echo '[warn] token refresh notice on stderr' >&2
+  echo '{"authenticated":true,"corp_id":"ding-c-noise","user_id":"u-noise-1","user_name":"仅返回姓名"}'
+  exit 0
+fi
+if [[ "$1" == "contact" && "$2" == "user" && "$3" == "get-self" ]]; then
+  echo '[info] dws contact lookup notice on stderr' >&2
+  echo 'NOTICE: loading profile'
+  echo '{"ok":true,"result":[{"orgEmployeeModel":{"openDingTalkId":"D55667788","orgUserName":"完整显示名","userId":"u-noise-1","corpId":"ding-c-noise"}}]}'
+  echo 'done.'
+  exit 0
+fi
+exit 1
+`)
+	dirs, err := EnsureUserDirs(t.TempDir(), "u-noise-test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	runnerNoise := NewExecDWSRunner(binNoise)
+	self, err := runnerNoise.GetSelf(context.Background(), dirs)
+	if err != nil {
+		t.Fatalf("GetSelf with stderr noise failed: %v", err)
+	}
+	if self.OpenDingTalkID != "D55667788" || self.DisplayName != "仅返回姓名" || self.UserID != "u-noise-1" || self.CorpID != "ding-c-noise" {
+		t.Fatalf("unexpected GetSelf with stderr noise: %+v", self)
+	}
+	rawArgs, err := os.ReadFile(argsLog)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(rawArgs), "contact user get-self -f json") {
+		t.Fatalf("expected get-self to be invoked when open_dingtalk_id missing, got: %s", string(rawArgs))
+	}
+
+	// Subtest 2: result as a single object (direct and nested under data.result)
+	binObj := writeFakeDWSBinary(t, `
+if [[ "$1" == "auth" && "$2" == "status" ]]; then
+  echo '[warn] stderr line' >&2
+  echo '{"authenticated":true,"corp_id":"ding-c-obj","user_id":"u-obj-1"}'
+  exit 0
+fi
+if [[ "$1" == "contact" && "$2" == "user" && "$3" == "get-self" ]]; then
+  echo '[debug] stderr line 1' >&2
+  echo '{"ok":true,"data":{"result":{"orgEmployeeModel":{"open_dingtalk_id":"D11223344","displayName":"对象形态姓名","staffId":"u-obj-1","corpId":"ding-c-obj"}}}}'
+  exit 0
+fi
+exit 1
+`)
+	runnerObj := NewExecDWSRunner(binObj)
+	selfObj, err := runnerObj.GetSelf(context.Background(), dirs)
+	if err != nil {
+		t.Fatalf("GetSelf object shape failed: %v", err)
+	}
+	if selfObj.OpenDingTalkID != "D11223344" || selfObj.DisplayName != "对象形态姓名" || selfObj.UserID != "u-obj-1" {
+		t.Fatalf("unexpected object-shape GetSelf: %+v", selfObj)
+	}
+
+	// Subtest 3: Direct unit checks on parseContactGetSelfJSON for array & object shapes
+	arrParsed := parseContactGetSelfJSON(`prefix {"result":[{"openDingTalkId":"D-ARR-1","orgUserName":"数组名","userId":"u-arr"}]} suffix`)
+	if arrParsed.OpenDingTalkID != "D-ARR-1" || arrParsed.DisplayName != "数组名" || arrParsed.UserID != "u-arr" {
+		t.Fatalf("array parse failed: %+v", arrParsed)
+	}
+	objParsed := parseContactGetSelfJSON(`{"result":{"openDingtalkId":"D-OBJ-2","name":"单对象名","user_id":"u-obj"}}`)
+	if objParsed.OpenDingTalkID != "D-OBJ-2" || objParsed.DisplayName != "单对象名" || objParsed.UserID != "u-obj" {
+		t.Fatalf("object parse failed: %+v", objParsed)
+	}
+}
