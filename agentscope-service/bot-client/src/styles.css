@@ -2162,3 +2162,8 @@ img { display: block; }
   overflow: auto;
   max-width: 100%;
 }
+
+/* 运行中抑制本轮重复气泡：若该消息下没有可见的确认卡或 MCP App，整行（含头像）不占位。 */
+.row.bubble-suppressed:not(:has(.bot-stack > *)) {
+  display: none;
+}
