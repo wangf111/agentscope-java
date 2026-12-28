@@ -19,6 +19,9 @@ import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import io.agentscope.builder.runtime.config.ChannelConfigEntry;
 import io.agentscope.builder.runtime.config.ChannelTypeRegistry;
+import io.agentscope.builder.web.managed.dingtalk.ChannelRuntimeHealth;
+import io.agentscope.builder.web.managed.dingtalk.DingTalkStreamKeepaliveOptions;
+import io.agentscope.builder.web.managed.dingtalk.ResilientDingTalkChannel;
 import io.agentscope.extensions.channel.dingtalk.DingTalkChannel;
 import io.agentscope.extensions.channel.feishu.FeishuChannel;
 import io.agentscope.extensions.channel.github.GitHubChannel;
@@ -37,6 +40,7 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
@@ -73,6 +77,8 @@ public class SchedulerChannelRuntime implements SmartLifecycle {
     private final int configFetchRetries;
     private final long configFetchBackoffMs;
     private final long refreshIntervalMs;
+    private final boolean dingtalkResilientStreamEnabled;
+    private final DingTalkStreamKeepaliveOptions dingtalkKeepaliveOptions;
 
     private final ScheduledExecutorService refreshExecutor =
             Executors.newSingleThreadScheduledExecutor(
@@ -96,7 +102,23 @@ public class SchedulerChannelRuntime implements SmartLifecycle {
             ChannelRuntimeCatalog catalog,
             @Value("${builder.scheduler.channel-config-retries:12}") int configFetchRetries,
             @Value("${builder.scheduler.channel-config-backoff-ms:5000}") long backoffMs,
-            @Value("${builder.scheduler.channel-refresh-ms:15000}") long refreshIntervalMs) {
+            @Value("${builder.scheduler.channel-refresh-ms:15000}") long refreshIntervalMs,
+            @Value("${builder.scheduler.dingtalk.resilient-stream-enabled:true}")
+                    boolean dingtalkResilientStreamEnabled,
+            @Value("${builder.scheduler.dingtalk.ping-interval-ms:25000}")
+                    long dingtalkPingIntervalMs,
+            @Value("${builder.scheduler.dingtalk.pong-timeout-ms:15000}")
+                    long dingtalkPongTimeoutMs,
+            @Value("${builder.scheduler.dingtalk.clock-jump-threshold-ms:15000}")
+                    long dingtalkClockJumpThresholdMs,
+            @Value("${builder.scheduler.dingtalk.clock-jump-probe-timeout-ms:5000}")
+                    long dingtalkClockJumpProbeTimeoutMs,
+            @Value("${builder.scheduler.dingtalk.status-grace-ms:15000}")
+                    long dingtalkStatusGraceMs,
+            @Value("${builder.scheduler.dingtalk.initial-backoff-ms:1000}")
+                    long dingtalkInitialBackoffMs,
+            @Value("${builder.scheduler.dingtalk.max-backoff-ms:60000}")
+                    long dingtalkMaxBackoffMs) {
         this.channelManager = channelManager;
         this.gateway = gateway;
         this.controlPlane = controlPlane;
@@ -105,6 +127,16 @@ public class SchedulerChannelRuntime implements SmartLifecycle {
         this.configFetchRetries = configFetchRetries;
         this.configFetchBackoffMs = backoffMs;
         this.refreshIntervalMs = refreshIntervalMs;
+        this.dingtalkResilientStreamEnabled = dingtalkResilientStreamEnabled;
+        this.dingtalkKeepaliveOptions =
+                new DingTalkStreamKeepaliveOptions(
+                        dingtalkPingIntervalMs,
+                        dingtalkPongTimeoutMs,
+                        dingtalkClockJumpThresholdMs,
+                        dingtalkClockJumpProbeTimeoutMs,
+                        dingtalkStatusGraceMs,
+                        dingtalkInitialBackoffMs,
+                        dingtalkMaxBackoffMs);
     }
 
     /** Registers the bundled channel factories exactly once per JVM. */
@@ -246,10 +278,23 @@ public class SchedulerChannelRuntime implements SmartLifecycle {
         for (String id : activeIds) {
             Map<String, Object> item = new LinkedHashMap<>();
             item.put("channelId", id);
-            boolean started =
-                    channelManager.getChannel(id).isPresent() && !lastErrors.containsKey(id);
+            Optional<Channel> live = channelManager.getChannel(id);
+            boolean started = live.isPresent() && !lastErrors.containsKey(id);
+            String healthError = null;
+            if (started && live.get() instanceof ChannelRuntimeHealth health) {
+                ChannelRuntimeHealth.ReportedStatus status =
+                        ChannelRuntimeHealth.evaluate(
+                                health.healthSnapshot(),
+                                System.currentTimeMillis(),
+                                dingtalkKeepaliveOptions.statusGraceMs());
+                started = status.started();
+                healthError = status.error();
+            }
             item.put("started", started);
             String err = lastErrors.get(id);
+            if (err == null && !started) {
+                err = healthError;
+            }
             if (err != null) {
                 item.put("error", err);
             }
@@ -287,6 +332,23 @@ public class SchedulerChannelRuntime implements SmartLifecycle {
         if ("chatui".equals(type)) {
             log.debug("Channel '{}' is chatui; not hosted by the scheduler.", channelId);
             return null;
+        }
+        if (dingtalkResilientStreamEnabled && DingTalkChannel.TYPE.equals(type)) {
+            try {
+                return ResilientDingTalkChannel.fromProperties(
+                        channelId,
+                        entry.toChannelConfig(channelId),
+                        entry.getProperties(),
+                        dingtalkKeepaliveOptions);
+            } catch (RuntimeException ex) {
+                log.warn(
+                        "Failed to instantiate channel '{}' of type '{}': {}",
+                        channelId,
+                        type,
+                        ex.getMessage());
+                lastErrors.put(channelId, ex.getMessage());
+                return null;
+            }
         }
         ChannelFactory factory = ChannelTypeRegistry.get(type).orElse(null);
         if (factory == null) {
