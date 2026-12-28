@@ -43,6 +43,7 @@ import java.util.Optional;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
@@ -58,10 +59,17 @@ class ToolConfirmationCoordinatorTest {
     private final AtomicReference<CoordinationStore.HitlTicket> ticket = new AtomicReference<>();
     private final AtomicReference<CoordinationStore.LeaseHandle> turnLease =
             new AtomicReference<>();
+    private final AtomicReference<ManagedExecutionScope> scopeRef = new AtomicReference<>();
     private ToolConfirmationCoordinator coordinator;
 
     @BeforeEach
     void setUp() {
+        // Stub the managed scope exactly once per test. Background hitl-* threads keep
+        // invoking these mocks, and Mockito stubbing is not safe across threads, so tests
+        // switch the scope through scopeRef instead of re-stubbing the mock.
+        scopeRef.set(null);
+        when(controlPlaneClient.managedExecutionScope("session-a"))
+                .thenAnswer(invocation -> scopeRef.get());
         coordinator =
                 new ToolConfirmationCoordinator(
                         eventLog, sessionService, store, controlPlaneClient, 60_000L);
@@ -216,9 +224,7 @@ class ToolConfirmationCoordinatorTest {
 
     @Test
     void managedTicketUsesDeterministicIdFullFenceAndSafePreview() throws Exception {
-        when(controlPlaneClient.managedExecutionScope("session-a"))
-                .thenReturn(
-                        new ManagedExecutionScope("tenant-a", "task-a", "attempt-a", 3, "turn-a"));
+        scopeRef.set(new ManagedExecutionScope("tenant-a", "task-a", "attempt-a", 3, "turn-a"));
         CompletableFuture<Boolean> waiting =
                 requestManaged("tool-a", "web_search", deepInput(), "instance-a");
 
@@ -301,7 +307,7 @@ class ToolConfirmationCoordinatorTest {
 
     @Test
     void personalDecisionCannotResolveAnotherSessionsTicket() throws Exception {
-        when(controlPlaneClient.managedExecutionScope("session-a")).thenReturn(null);
+        scopeRef.set(null);
         CompletableFuture<Boolean> waiting =
                 coordinator.requestConfirmation(
                         "session-a", "shared-tool-id", "read_file", Map.of());
@@ -321,9 +327,7 @@ class ToolConfirmationCoordinatorTest {
 
     @Test
     void managedTimeoutWaitsForControlPlaneCancelledDecision() throws Exception {
-        when(controlPlaneClient.managedExecutionScope("session-a"))
-                .thenReturn(
-                        new ManagedExecutionScope("tenant-a", "task-a", "attempt-a", 3, "turn-a"));
+        scopeRef.set(new ManagedExecutionScope("tenant-a", "task-a", "attempt-a", 3, "turn-a"));
         CompletableFuture<Boolean> waiting =
                 requestManaged("tool-a", "web_search", Map.of("query", "weather"), "instance-a");
         CoordinationStore.HitlTicket created = ticket.get();
@@ -363,9 +367,7 @@ class ToolConfirmationCoordinatorTest {
 
     @Test
     void delayedApprovedOutboxDecisionRemainsValidAfterLocalDeadline() throws Exception {
-        when(controlPlaneClient.managedExecutionScope("session-a"))
-                .thenReturn(
-                        new ManagedExecutionScope("tenant-a", "task-a", "attempt-a", 3, "turn-a"));
+        scopeRef.set(new ManagedExecutionScope("tenant-a", "task-a", "attempt-a", 3, "turn-a"));
         CompletableFuture<Boolean> waiting =
                 requestManaged("tool-a", "web_search", Map.of("query", "weather"), "instance-a");
         CoordinationStore.HitlTicket created = ticket.get();
@@ -391,9 +393,7 @@ class ToolConfirmationCoordinatorTest {
 
     @Test
     void managedDecisionIsRejectedWhenTurnContinuationLeaseWasLost() {
-        when(controlPlaneClient.managedExecutionScope("session-a"))
-                .thenReturn(
-                        new ManagedExecutionScope("tenant-a", "task-a", "attempt-a", 3, "turn-a"));
+        scopeRef.set(new ManagedExecutionScope("tenant-a", "task-a", "attempt-a", 3, "turn-a"));
         CompletableFuture<Boolean> waiting =
                 requestManaged("tool-a", "web_search", Map.of("query", "weather"), "instance-a");
         CoordinationStore.HitlTicket created = ticket.get();
@@ -422,7 +422,7 @@ class ToolConfirmationCoordinatorTest {
     void replacementTurnLeaseCannotReleaseOldTicketAndMayReuseToolUseId() {
         ManagedExecutionScope oldScope =
                 new ManagedExecutionScope("tenant-a", "task-a", "attempt-a", 3, "turn-a");
-        when(controlPlaneClient.managedExecutionScope("session-a")).thenReturn(oldScope);
+        scopeRef.set(oldScope);
         CompletableFuture<Boolean> oldWaiting =
                 requestManaged("shared-tool", "web_search", Map.of("query", "old"), "instance-a");
         CoordinationStore.HitlTicket oldTicket = ticket.get();
@@ -448,9 +448,7 @@ class ToolConfirmationCoordinatorTest {
 
         coordinator.cancelSession("session-a", "new_turn_admitted");
         assertThat(oldWaiting.join()).isFalse();
-        when(controlPlaneClient.managedExecutionScope("session-a"))
-                .thenReturn(
-                        new ManagedExecutionScope("tenant-a", "task-a", "attempt-b", 4, "turn-b"));
+        scopeRef.set(new ManagedExecutionScope("tenant-a", "task-a", "attempt-b", 4, "turn-b"));
         CompletableFuture<Boolean> newWaiting =
                 requestManaged("shared-tool", "web_search", Map.of("query", "new"), "instance-b");
 
@@ -476,8 +474,7 @@ class ToolConfirmationCoordinatorTest {
 
     @Test
     void incompleteManagedScopeFailsClosedAndSessionCancellationReleasesWaiter() throws Exception {
-        when(controlPlaneClient.managedExecutionScope("session-a"))
-                .thenReturn(new ManagedExecutionScope(null, "task-a", "attempt-a", 3, "turn-a"));
+        scopeRef.set(new ManagedExecutionScope(null, "task-a", "attempt-a", 3, "turn-a"));
 
         assertThatThrownBy(
                         () ->
@@ -493,7 +490,7 @@ class ToolConfirmationCoordinatorTest {
                 .isInstanceOf(IllegalStateException.class)
                 .hasMessageContaining("complete immutable execution scope");
 
-        when(controlPlaneClient.managedExecutionScope("session-a")).thenReturn(null);
+        scopeRef.set(null);
         CompletableFuture<Boolean> waiting =
                 coordinator.requestConfirmation(
                         "session-a", "tool-b", "web_search", Map.of("query", "weather"));
@@ -505,9 +502,7 @@ class ToolConfirmationCoordinatorTest {
 
     @Test
     void staleControlPlaneMirrorNeverReleasesToolContinuation() {
-        when(controlPlaneClient.managedExecutionScope("session-a"))
-                .thenReturn(
-                        new ManagedExecutionScope("tenant-a", "task-a", "attempt-a", 3, "turn-a"));
+        scopeRef.set(new ManagedExecutionScope("tenant-a", "task-a", "attempt-a", 3, "turn-a"));
         doAnswer(
                         invocation -> {
                             SessionEventDto event = invocation.getArgument(0);
@@ -552,7 +547,7 @@ class ToolConfirmationCoordinatorTest {
                 new ManagedExecutionScope("tenant-a", "task-a", "attempt-a", 3, "turn-a");
         ManagedExecutionScope replacementScope =
                 new ManagedExecutionScope("tenant-a", "task-a", "attempt-b", 4, "turn-b");
-        when(controlPlaneClient.managedExecutionScope("session-a")).thenReturn(replacementScope);
+        scopeRef.set(replacementScope);
         turnLease.set(
                 new CoordinationStore.LeaseHandle(
                         "session-a", "owner-a", "instance-b", 2L, Long.MAX_VALUE));
@@ -582,9 +577,7 @@ class ToolConfirmationCoordinatorTest {
 
     @Test
     void nonOwnerPersistsDecisionButOwnerPollerAloneReleasesContinuation() throws Exception {
-        when(controlPlaneClient.managedExecutionScope("session-a"))
-                .thenReturn(
-                        new ManagedExecutionScope("tenant-a", "task-a", "attempt-a", 3, "turn-a"));
+        scopeRef.set(new ManagedExecutionScope("tenant-a", "task-a", "attempt-a", 3, "turn-a"));
         CompletableFuture<Boolean> waiting =
                 requestManaged("tool-a", "web_search", Map.of("query", "q"), "instance-a");
         CoordinationStore.HitlTicket created = ticket.get();
@@ -614,6 +607,34 @@ class ToolConfirmationCoordinatorTest {
         assertThat(ticket.get().continuationReady()).isTrue();
         assertThat(nonOwner.resolveManaged(approved))
                 .isEqualTo(ToolConfirmationCoordinator.DecisionResult.IDEMPOTENT);
+    }
+
+    @AfterEach
+    void tearDown() throws InterruptedException {
+        // Release every local waiter so the daemon hitl-poll-*/hitl-upload-* threads exit,
+        // then wait (bounded) for them to finish before the next test stubs its mocks.
+        // hitl-expiry-* threads only sleep until the deadline and are deliberately not awaited.
+        if (coordinator != null) {
+            coordinator.cancelSession("session-a", "test_cleanup");
+        }
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
+        while (hitlWorkerThreadsAlive() && System.nanoTime() < deadline) {
+            Thread.sleep(10L);
+        }
+        assertThat(hitlWorkerThreadsAlive())
+                .as("hitl-poll-*/hitl-upload-* threads must exit after cleanup")
+                .isFalse();
+    }
+
+    private static boolean hitlWorkerThreadsAlive() {
+        for (Thread thread : Thread.getAllStackTraces().keySet()) {
+            String name = thread.getName();
+            if (thread.isAlive()
+                    && (name.startsWith("hitl-poll-") || name.startsWith("hitl-upload-"))) {
+                return true;
+            }
+        }
+        return false;
     }
 
     private static boolean matches(
