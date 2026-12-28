@@ -558,6 +558,13 @@ export function ConnectorMarketplaceView({
                     ? { label: "官方预置", cls: "cm-tag cm-tag-accent" }
                     : { label: "社区上架", cls: "cm-tag cm-tag-success" };
                 const isConfirming = confirmDeleteId === tpl.templateId;
+                const isPersonalOnly =
+                  Array.isArray(tpl.allowedScopes) &&
+                  tpl.allowedScopes.length > 0 &&
+                  !tpl.allowedScopes.includes("org") &&
+                  tpl.allowedScopes.includes("personal");
+                const supportsTokenExchange = Array.isArray(tpl.authConfig?.supportedModes) &&
+                  tpl.authConfig.supportedModes.includes("oauth2_token_exchange");
                 return (
                   <article key={tpl.templateId} className="cm-card">
                     <div className="cm-card-head">
@@ -567,6 +574,8 @@ export function ConnectorMarketplaceView({
                       </div>
                       <div className="cm-card-tags">
                         <span className="cm-tag">{tpl.category || "未分类"}</span>
+                        {isPersonalOnly ? <span className="cm-tag cm-tag-personal">仅限个人</span> : null}
+                        {supportsTokenExchange ? <span className="cm-tag cm-tag-exchange">RFC 8693 换票</span> : null}
                         <span className={statusTag.cls}>{statusTag.label}</span>
                       </div>
                     </div>
@@ -594,7 +603,7 @@ export function ConnectorMarketplaceView({
                               setActiveTab("global");
                             }}
                           >
-                            启用到全局
+                            {isPersonalOnly ? "配置个人连接器" : "启用到全局"}
                           </button>
                         )}
                         <button

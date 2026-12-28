@@ -541,6 +541,7 @@ func main() {
 			BootstrapPassword:     os.Getenv("AISTIO_BOOTSTRAP_PASSWORD"),
 			AllowLocalEnvironment: allowLocalEnvironment,
 			DataURL:               os.Getenv("BUILDER_DATA_URL"),
+			InternalBaseURL:       resolveAistioInternalBaseURL(httpAddr),
 			VaultMasterKey:        os.Getenv("BUILDER_VAULT_MASTER_KEY"),
 			OAuthPublicURL:        os.Getenv("BUILDER_OAUTH_PUBLIC_URL"),
 		})
@@ -1028,6 +1029,27 @@ func probeSelf(addr string) error {
 		return fmt.Errorf("healthcheck: status %d", resp.StatusCode)
 	}
 	return nil
+}
+
+func resolveAistioInternalBaseURL(httpAddr string) string {
+	if raw := strings.TrimSpace(os.Getenv("AISTIO_INTERNAL_BASE_URL")); raw != "" {
+		return strings.TrimRight(raw, "/")
+	}
+	addr := strings.TrimSpace(httpAddr)
+	if addr == "" {
+		return "http://127.0.0.1:8080"
+	}
+	if strings.HasPrefix(addr, ":") {
+		return "http://127.0.0.1" + addr
+	}
+	host, port, err := net.SplitHostPort(addr)
+	if err == nil && port != "" {
+		if host == "" || host == "0.0.0.0" || host == "::" {
+			host = "127.0.0.1"
+		}
+		return "http://" + net.JoinHostPort(host, port)
+	}
+	return "http://127.0.0.1:8080"
 }
 
 func envOr(key, fallback string) string {

@@ -86,8 +86,13 @@ type TeamMemberActivityHook func(ctx context.Context, sessionID, status string)
 type Server struct {
 	accountDisableGuard         func(context.Context, string) error
 	oauthHTTPClient             *http.Client       // Optional transport override for in-process provider tests.
-	connectorProbeClient        *http.Client       // Optional HTTP client override for global connector probe tests.
-	connectorProbeAllowLoopback *bool              // Optional loopback override for global connector SSRF probe tests.
+	connectorProbeClient        *http.Client            // Optional HTTP client override for global connector probe tests.
+	connectorProbeAllowLoopback *bool                   // Optional loopback override for global connector SSRF probe tests.
+	connectorTokenClient        *http.Client            // Optional HTTP client override for connector OAuth2 token exchange tests.
+	connectorProxyClient        *http.Client            // Optional HTTP client override for connector reverse proxy tests.
+	connectorExchangeMu         sync.Mutex
+	connectorTokenCache         *connectorTokenCache
+	connectorProxyReg           *connectorProxyRegistry
 	briefingHTTPClient          *http.Client       // Optional HTTP client override for DingTalk briefing tests.
 	briefingWebhookURLOverride  string             // Optional endpoint override for DingTalk webhook tests.
 	briefingOpenAPIBaseOverride string             // Optional endpoint override for DingTalk OpenAPI tests.

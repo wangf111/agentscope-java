@@ -18,6 +18,28 @@ export function formatBeijingDateTime(ts: number): string {
   }
 }
 
+function isPersonalOnlyTemplate(tpl: any): boolean {
+  const scopes = tpl?.allowedScopes;
+  return Array.isArray(scopes) && scopes.length > 0 && !scopes.includes("org") && scopes.includes("personal");
+}
+
+function getSupportedAuthModes(tpl: any): string[] {
+  const modes = tpl?.authConfig?.supportedModes;
+  return Array.isArray(modes) ? modes.filter((m: unknown) => typeof m === "string" && m.trim()) : [];
+}
+
+function buildTemplateDefaultValues(tpl: any): Record<string, string> {
+  const defaults: Record<string, string> = {};
+  for (const f of tpl?.paramsSchema || []) {
+    if (!f.secret && f.defaultValue) defaults[f.key] = f.defaultValue;
+  }
+  const modes = getSupportedAuthModes(tpl);
+  if (modes.length > 0 && !defaults.auth_mode) {
+    defaults.auth_mode = tpl?.authConfig?.defaultMode || modes[0];
+  }
+  return defaults;
+}
+
 export function GlobalConnectorsPanel({
   templates,
   initialTemplateId,
@@ -78,15 +100,11 @@ export function GlobalConnectorsPanel({
     const tpl = templates.find((t) => t.templateId === initialTemplateId);
     if (!tpl) return;
     setEditingItem(null);
-    setFormScope(canManageOrg ? "org" : "personal");
+    setFormScope(isPersonalOnlyTemplate(tpl) ? "personal" : (canManageOrg ? "org" : "personal"));
     setFormTemplateId(tpl.templateId);
     setFormDisplayName(tpl.name || "");
     setFormServerName("");
-    const defaults: Record<string, string> = {};
-    for (const f of tpl.paramsSchema || []) {
-      if (!f.secret && f.defaultValue) defaults[f.key] = f.defaultValue;
-    }
-    setFormValues(defaults);
+    setFormValues(buildTemplateDefaultValues(tpl));
     setFormOpen(true);
     onClearInitialTemplate?.();
   }, [initialTemplateId, templates, canManageOrg]);
@@ -110,16 +128,12 @@ export function GlobalConnectorsPanel({
     setError("");
     setNotice("");
     setEditingItem(null);
-    setFormScope(canManageOrg ? "org" : "personal");
     const firstTpl = publishedTemplates[0];
+    setFormScope(isPersonalOnlyTemplate(firstTpl) ? "personal" : (canManageOrg ? "org" : "personal"));
     setFormTemplateId(firstTpl?.templateId || "");
     setFormDisplayName(firstTpl?.name || "");
     setFormServerName("");
-    const defaults: Record<string, string> = {};
-    for (const f of firstTpl?.paramsSchema || []) {
-      if (!f.secret && f.defaultValue) defaults[f.key] = f.defaultValue;
-    }
-    setFormValues(defaults);
+    setFormValues(buildTemplateDefaultValues(firstTpl));
     setFormOpen(true);
   }
 
@@ -131,9 +145,12 @@ export function GlobalConnectorsPanel({
     setFormTemplateId(item.templateId || "");
     setFormDisplayName(item.displayName || item.templateName || "");
     setFormServerName(item.serverName || "");
-    const init: Record<string, string> = {};
+    const init: Record<string, string> = buildTemplateDefaultValues(item.template);
     for (const f of item.template?.paramsSchema || []) {
-      init[f.key] = f.secret ? "" : (item.params?.[f.key] || "");
+      init[f.key] = f.secret ? "" : (item.params?.[f.key] ?? init[f.key] ?? "");
+    }
+    if (item.params?.auth_mode) {
+      init.auth_mode = item.params.auth_mode;
     }
     setFormValues(init);
     setFormOpen(true);
@@ -143,12 +160,11 @@ export function GlobalConnectorsPanel({
     setFormTemplateId(nextTplId);
     const tpl = publishedTemplates.find((t) => t.templateId === nextTplId);
     if (tpl) {
-      setFormDisplayName(tpl.name || "");
-      const defaults: Record<string, string> = {};
-      for (const f of tpl.paramsSchema || []) {
-        if (!f.secret && f.defaultValue) defaults[f.key] = f.defaultValue;
+      if (isPersonalOnlyTemplate(tpl)) {
+        setFormScope("personal");
       }
-      setFormValues(defaults);
+      setFormDisplayName(tpl.name || "");
+      setFormValues(buildTemplateDefaultValues(tpl));
     }
   }
 
@@ -317,7 +333,7 @@ export function GlobalConnectorsPanel({
               <div className="gc-field-block">
                 <label className="gc-label">生效范围</label>
                 <div className="cm-pills">
-                  {canManageOrg ? (
+                  {canManageOrg && !isPersonalOnlyTemplate(selectedTemplate) ? (
                     <button
                       type="button"
                       className={`cm-pill ${formScope === "org" ? "active" : ""}`}
@@ -328,12 +344,15 @@ export function GlobalConnectorsPanel({
                   ) : null}
                   <button
                     type="button"
-                    className={`cm-pill ${formScope === "personal" ? "active" : ""}`}
+                    className={`cm-pill ${formScope === "personal" || isPersonalOnlyTemplate(selectedTemplate) ? "active" : ""}`}
                     onClick={() => setFormScope("personal")}
                   >
                     我的个人（仅本人私密 Bot 可用）
                   </button>
                 </div>
+                {isPersonalOnlyTemplate(selectedTemplate) ? (
+                  <div className="gc-scope-hint">此模板按员工个人凭证隔离，仅支持创建个人连接器</div>
+                ) : null}
               </div>
             ) : null}
 
@@ -378,34 +397,159 @@ export function GlobalConnectorsPanel({
               </div>
             </div>
 
-            {selectedTemplate?.paramsSchema?.length ? (
-              <div className="gc-params-box">
-                <div className="gc-params-title">连接参数与凭证（所有密钥经服务端 AES-GCM 加密存储，永不明文回显）</div>
-                <div className="gc-params-grid">
-                  {selectedTemplate.paramsSchema.map((field: any) => (
-                    <div key={field.key} className="gc-field-block">
-                      <label className="gc-label" htmlFor={`gc-param-${field.key}`}>
-                        {field.label || field.key}
-                        {field.required ? " *" : ""}
-                        {field.secret ? "（加密密钥）" : ""}
-                      </label>
-                      <input
-                        id={`gc-param-${field.key}`}
-                        className="field"
-                        type={field.secret ? "password" : "text"}
-                        value={formValues[field.key] ?? ""}
-                        onChange={(e) => setFormValues({ ...formValues, [field.key]: e.target.value })}
-                        placeholder={
-                          field.secret && editingItem && (editingItem.secretKeysConfigured || []).includes(field.key)
-                            ? "已安全存储，留空保持不变"
-                            : (field.placeholder || `请输入 ${field.label || field.key}`)
-                        }
-                      />
+            {selectedTemplate?.paramsSchema?.length ? (() => {
+              const supportedModes = getSupportedAuthModes(selectedTemplate);
+              const isMultiAuth = supportedModes.length > 0;
+              const activeAuthMode = isMultiAuth
+                ? (formValues.auth_mode || selectedTemplate.authConfig?.defaultMode || supportedModes[0])
+                : "static_headers";
+              const envStatus = selectedTemplate.authConfig?.envFallbackStatus;
+              const envReady = Boolean(envStatus?.clientIdConfigured && envStatus?.clientSecretConfigured);
+              const staticGatewayUrl = selectedTemplate.authConfig?.staticBearerDefaults?.mcpUrl || "";
+              const configuredSecrets: string[] = Array.isArray(editingItem?.secretKeysConfigured)
+                ? editingItem.secretKeysConfigured
+                : [];
+
+              if (!isMultiAuth) {
+                return (
+                  <div className="gc-params-box">
+                    <div className="gc-params-title">连接参数与凭证（所有密钥经服务端 AES-GCM 加密存储，永不明文回显）</div>
+                    <div className="gc-params-grid">
+                      {selectedTemplate.paramsSchema.map((field: any) => (
+                        <div key={field.key} className="gc-field-block">
+                          <label className="gc-label" htmlFor={`gc-param-${field.key}`}>
+                            {field.label || field.key}
+                            {field.required ? " *" : ""}
+                            {field.secret ? "（加密密钥）" : ""}
+                          </label>
+                          <input
+                            id={`gc-param-${field.key}`}
+                            className="field"
+                            type={field.secret ? "password" : "text"}
+                            value={formValues[field.key] ?? ""}
+                            onChange={(e) => setFormValues({ ...formValues, [field.key]: e.target.value })}
+                            placeholder={
+                              field.secret && editingItem && configuredSecrets.includes(field.key)
+                                ? "已安全存储，留空保持不变"
+                                : (field.placeholder || `请输入 ${field.label || field.key}`)
+                            }
+                          />
+                        </div>
+                      ))}
                     </div>
-                  ))}
+                  </div>
+                );
+              }
+
+              const visibleKeys = activeAuthMode === "oauth2_token_exchange"
+                ? ["mcp_url", "token_url", "resource", "scope", "client_auth_method", "subject_token", "client_id", "client_secret"]
+                : ["mcp_url", "bearer_token"];
+              const schemaByKey = new Map<string, any>(
+                (selectedTemplate.paramsSchema || []).map((f: any) => [f.key, f]),
+              );
+
+              return (
+                <div className="gc-params-box">
+                  <div className="gc-auth-mode-bar">
+                    <div className="gc-params-title">鉴权模式与连接凭证（敏感字段经服务端 AES-GCM 加密存储，永不明文回显）</div>
+                    <div className="gc-segmented" role="tablist" aria-label="连接器鉴权模式">
+                      {supportedModes.includes("oauth2_token_exchange") ? (
+                        <button
+                          type="button"
+                          role="tab"
+                          aria-selected={activeAuthMode === "oauth2_token_exchange"}
+                          className={`gc-seg-btn ${activeAuthMode === "oauth2_token_exchange" ? "active" : ""}`}
+                          onClick={() => setFormValues({ ...formValues, auth_mode: "oauth2_token_exchange" })}
+                        >
+                          RFC 8693 动态换票
+                        </button>
+                      ) : null}
+                      {supportedModes.includes("static_bearer") ? (
+                        <button
+                          type="button"
+                          role="tab"
+                          aria-selected={activeAuthMode === "static_bearer"}
+                          className={`gc-seg-btn ${activeAuthMode === "static_bearer" ? "active" : ""}`}
+                          onClick={() => setFormValues({ ...formValues, auth_mode: "static_bearer" })}
+                        >
+                          静态 Bearer
+                        </button>
+                      ) : null}
+                    </div>
+                  </div>
+
+                  {activeAuthMode === "oauth2_token_exchange" && envStatus ? (
+                    <div className={`gc-env-status ${envReady ? "gc-env-status-ok" : "gc-env-status-warn"}`}>
+                      {envReady
+                        ? "服务端默认应用凭证已配置：Client ID 与 Client Secret 可留空自动回退，仅需填写个人 PAT（subject_token）。"
+                        : "服务端默认应用凭证未配置：请手动填写 Client ID、Client Secret 及个人 PAT（subject_token）。"}
+                    </div>
+                  ) : null}
+
+                  <div className="gc-params-grid">
+                    {visibleKeys.map((key) => {
+                      const field = schemaByKey.get(key);
+                      if (!field) return null;
+                      const isRequired =
+                        key === "mcp_url" ||
+                        (activeAuthMode === "oauth2_token_exchange" && (key === "token_url" || key === "subject_token")) ||
+                        (activeAuthMode === "static_bearer" && key === "bearer_token");
+                      if (key === "client_auth_method") {
+                        const methodVal = formValues.client_auth_method || "client_secret_basic";
+                        return (
+                          <div key={key} className="gc-field-block">
+                            <label className="gc-label" htmlFor="gc-param-client_auth_method">Client 认证方式</label>
+                            <select
+                              id="gc-param-client_auth_method"
+                              className="field"
+                              value={methodVal}
+                              onChange={(e) => setFormValues({ ...formValues, client_auth_method: e.target.value })}
+                            >
+                              <option value="client_secret_basic">Basic 认证（Authorization: Basic）</option>
+                              <option value="client_secret_post">Form Body（client_id / client_secret）</option>
+                            </select>
+                          </div>
+                        );
+                      }
+                      return (
+                        <div key={key} className="gc-field-block">
+                          <div className="gc-label-row">
+                            <label className="gc-label" htmlFor={`gc-param-${key}`}>
+                              {field.label || key}
+                              {isRequired ? " *" : ""}
+                              {field.secret ? "（加密密钥）" : ""}
+                            </label>
+                            {activeAuthMode === "static_bearer" && key === "mcp_url" && staticGatewayUrl ? (
+                              <button
+                                type="button"
+                                className="gc-helper-btn"
+                                onClick={() => setFormValues({ ...formValues, mcp_url: staticGatewayUrl })}
+                              >
+                                填入中台网关地址
+                              </button>
+                            ) : null}
+                          </div>
+                          <input
+                            id={`gc-param-${key}`}
+                            className="field"
+                            type={field.secret ? "password" : "text"}
+                            value={formValues[key] ?? ""}
+                            onChange={(e) => setFormValues({ ...formValues, [key]: e.target.value })}
+                            placeholder={
+                              field.secret && editingItem && configuredSecrets.includes(key)
+                                ? "已安全存储，留空保持不变"
+                                : (key === "client_id" || key === "client_secret"
+                                    ? "可留空以使用服务端默认应用凭证"
+                                    : (field.placeholder || `请输入 ${field.label || key}`))
+                            }
+                          />
+                        </div>
+                      );
+                    })}
+                  </div>
                 </div>
-              </div>
-            ) : null}
+              );
+            })() : null}
           </div>
 
           <div className="gc-form-footer">
@@ -439,6 +583,11 @@ export function GlobalConnectorsPanel({
                     <span className={`gc-scope-badge ${item.scope === "org" ? "gc-scope-org" : "gc-scope-personal"}`}>
                       {item.scope === "org" ? "企业公共" : "我的个人"}
                     </span>
+                    {item.params?.auth_mode === "oauth2_token_exchange" ? (
+                      <span className="gc-auth-badge">RFC 8693 动态换票</span>
+                    ) : item.params?.auth_mode === "static_bearer" ? (
+                      <span className="gc-auth-badge">静态 Bearer</span>
+                    ) : null}
                     <span className={`gc-probe-badge ${testOk ? "gc-probe-ok" : testErr ? "gc-probe-err" : "gc-probe-idle"}`}>
                       {testOk
                         ? (item.lastTestMessage || "连通正常")
