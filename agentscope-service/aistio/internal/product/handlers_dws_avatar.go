@@ -521,7 +521,7 @@ func (s *Server) plazaDWSStartLogin(c *gin.Context) {
 			_, _ = s.db.Pool.Exec(bgCtx, `
 				UPDATE cp.dws_avatar_accounts
 				SET status = 'error', last_error = $2, updated_at = NOW()
-				WHERE owner_user_id = $1
+				WHERE owner_user_id = $1 AND status = 'authorizing'
 			`, ownerID, errMsg)
 			return
 		}

@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { createRequire } from "node:module";
@@ -10,9 +11,8 @@ const here = path.dirname(fileURLToPath(import.meta.url));
 const require = createRequire(import.meta.url);
 
 function loadDecoder() {
-  const root = process.env.QR_DECODER_ROOT || "/tmp/node_modules";
-  const jsQR = require(path.join(root, "jsqr"));
-  return jsQR.default || jsQR;
+  const jsQRMod = require("jsqr");
+  return jsQRMod.default || jsQRMod;
 }
 
 async function loadQrComponent() {
@@ -25,11 +25,19 @@ async function loadQrComponent() {
     },
     fileName: "QrCodeSvg.tsx",
   }).outputText;
-  const outDir = path.join(here, ".qr-decode-tmp");
-  fs.mkdirSync(outDir, { recursive: true });
-  const out = path.join(outDir, "QrCodeSvg.mjs");
-  fs.writeFileSync(out, js);
-  return import(pathToFileURL(out).href + "?t=" + Date.now());
+  const outDir = fs.mkdtempSync(path.join(os.tmpdir(), "qr-decode-"));
+  // The transpiled module imports "react"; link this package's node_modules so
+  // resolution stays inside bot-client instead of walking up from the temp dir.
+  try {
+    fs.symlinkSync(path.join(here, "node_modules"), path.join(outDir, "node_modules"), "dir");
+    const out = path.join(outDir, "QrCodeSvg.mjs");
+    fs.writeFileSync(out, js);
+    const mod = await import(pathToFileURL(out).href + "?t=" + Date.now());
+    return { mod, outDir };
+  } catch (err) {
+    fs.rmSync(outDir, { recursive: true, force: true });
+    throw err;
+  }
 }
 
 function svgToPixels(svg: string, scale = 8) {
@@ -66,7 +74,9 @@ function svgToPixels(svg: string, scale = 8) {
 test("QrCodeSvg version 7 and 8 SVG decode back to the same placeholder link", async () => {
   const React = (await import("react")).default;
   const { renderToStaticMarkup } = await import("react-dom/server");
-  const { QrCodeSvg } = await loadQrComponent();
+  const { mod, outDir } = await loadQrComponent();
+  const { QrCodeSvg } = mod;
+  try {
   const jsQR = loadDecoder();
   const cases = [
     { name: "version7", value: "https://example.invalid/oauth/device?code=" + "A".repeat(110), version: 7 },
@@ -80,5 +90,7 @@ test("QrCodeSvg version 7 and 8 SVG decode back to the same placeholder link", a
     const decoded = jsQR(img.data, img.width, img.height)?.data ?? null;
     assert.equal(decoded, item.value);
   }
-  fs.rmSync(path.join(here, ".qr-decode-tmp"), { recursive: true, force: true });
+  } finally {
+    fs.rmSync(outDir, { recursive: true, force: true });
+  }
 });
