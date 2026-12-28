@@ -1,6 +1,8 @@
 import { useEffect, useState } from "react";
 import { api } from "./api";
 import { startSerialPolling } from "./polling";
+import { InlineMarkdown } from "./InlineMarkdown";
+import { formatDelegationRole } from "./delegationRole";
 
 type Step = {
   id: string;
@@ -111,12 +113,12 @@ export function DelegationPanel({ agentId }: { agentId: string }) {
                   <div className="process-item-head">
                     <strong>@{step.targetBotName || step.targetBotId}</strong>
                     <em>{STATUS_LABEL[step.status] || step.status}</em>
-                    <span className="process-time">{step.role || "executor"}</span>
+                    <span className="process-time">{formatDelegationRole(step.role)}</span>
                     {typeof step.durationMs === "number" && step.durationMs > 0 ? (
                       <span className="process-time">{(step.durationMs / 1000).toFixed(1)} 秒</span>
                     ) : null}
                   </div>
-                  {step.outputSummary ? <div className="process-content">{step.outputSummary}</div> : null}
+                  {step.outputSummary ? <div className="process-content"><InlineMarkdown text={step.outputSummary} /></div> : null}
                   {step.errorMessage ? <div className="process-task">{step.errorMessage}</div> : null}
                 </div>
               ))}
