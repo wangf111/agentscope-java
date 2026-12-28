@@ -32,6 +32,7 @@ type DwsAccount = {
   maxConsecutiveReplies: number;
   fallbackHandoffText: string;
   historyPollEnabled: boolean;
+  allowSelfChatTest?: boolean;
   lastError: string;
   lastHeartbeatAt?: string;
   listening: boolean;
@@ -232,6 +233,7 @@ export function DwsPersonalAvatarPanel({ home }: { home: any }) {
   const [maxConsecutiveReplies, setMaxConsecutiveReplies] = useState(3);
   const [fallbackHandoffText, setFallbackHandoffText] = useState("已为您转达本人，稍后回复您");
   const [historyPollEnabled, setHistoryPollEnabled] = useState(false);
+  const [allowSelfChatTest, setAllowSelfChatTest] = useState(false);
   const [profileName, setProfileName] = useState("");
 
   // Inline confirmation states (zero window.confirm)
@@ -266,6 +268,7 @@ export function DwsPersonalAvatarPanel({ home }: { home: any }) {
         setMaxConsecutiveReplies(a.maxConsecutiveReplies || 3);
         setFallbackHandoffText(a.fallbackHandoffText || "已为您转达本人，稍后回复您");
         setHistoryPollEnabled(Boolean(a.historyPollEnabled));
+        setAllowSelfChatTest(Boolean(a.allowSelfChatTest));
         setProfileName(a.profileName || "");
       }
       if (acctData.loginSession?.active && acctData.loginSession?.info) {
@@ -352,6 +355,7 @@ export function DwsPersonalAvatarPanel({ home }: { home: any }) {
         maxConsecutiveReplies: Number(maxConsecutiveReplies),
         fallbackHandoffText,
         historyPollEnabled,
+        allowSelfChatTest,
         profileName,
       });
       setNotice({ kind: "ok", text: "高级护栏参数已保存并立即生效。" });
@@ -760,6 +764,20 @@ export function DwsPersonalAvatarPanel({ home }: { home: any }) {
                 />
                 <span>断线历史兜底轮询（预留开关，默认关闭）</span>
               </label>
+              <div className="cc-field cc-field--full dws-self-chat-field">
+                <label className="cc-check">
+                  <input
+                    type="checkbox"
+                    data-testid="dws-allow-self-chat-checkbox"
+                    checked={allowSelfChatTest}
+                    onChange={(e) => setAllowSelfChatTest(e.target.checked)}
+                  />
+                  <span>允许本人自聊测试（测试专用，测完请关闭）</span>
+                </label>
+                <p className="dws-self-chat-hint">
+                  开启后，本人发出的单聊消息将进入托管路由供单人测试（保留回执、AI 标记、去重与连续回复上限四道防死循环保护）；测完请关闭以恢复他人单聊会话的防抢话静默。
+                </p>
+              </div>
             </div>
             <div className="cc-actions">
               <button

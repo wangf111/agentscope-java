@@ -195,6 +195,90 @@ func (r *ExecDWSRunner) StartDeviceLogin(ctx context.Context, dirs UserDirs, pro
 	}
 }
 
+func extractNestedMaps(root map[string]any) []map[string]any {
+	if len(root) == 0 {
+		return nil
+	}
+	out := []map[string]any{root}
+	dataMap := asMap(root["data"])
+	if len(dataMap) > 0 {
+		out = append(out, dataMap)
+	}
+	resMap := asMap(root["result"])
+	if len(resMap) > 0 {
+		out = append(out, resMap)
+	}
+	if len(dataMap) > 0 {
+		if dr := asMap(dataMap["result"]); len(dr) > 0 {
+			out = append(out, dr)
+		}
+	}
+	if len(resMap) > 0 {
+		if rd := asMap(resMap["data"]); len(rd) > 0 {
+			out = append(out, rd)
+		}
+	}
+	return out
+}
+
+func firstNestedString(root map[string]any, keys ...string) string {
+	for _, m := range extractNestedMaps(root) {
+		if v := firstString(m, keys...); v != "" {
+			return v
+		}
+	}
+	return ""
+}
+
+func extractSendMessageResult(raw string, fallbackTaskID string) SendMessageResult {
+	var parsed map[string]any
+	_ = json.Unmarshal([]byte(raw), &parsed)
+	return SendMessageResult{
+		OpenTaskID:         firstNonEmpty(firstNestedString(parsed, "openTaskId", "open_task_id", "taskId", "task_id"), fallbackTaskID),
+		OpenMessageID:      firstNestedString(parsed, "openMessageId", "open_message_id", "messageId", "message_id"),
+		OpenConversationID: firstNestedString(parsed, "openConversationId", "open_conversation_id", "conversationId", "conversation_id"),
+		RawOutput:          raw,
+	}
+}
+
+func parseContactGetSelfJSON(raw string) SelfIdentity {
+	var root map[string]any
+	if err := json.Unmarshal([]byte(raw), &root); err != nil || len(root) == 0 {
+		return SelfIdentity{}
+	}
+	maps := extractNestedMaps(root)
+	// Also inspect result[0] and result[0].orgEmployeeModel (dws contact user get-self -f json shape).
+	var extra []map[string]any
+	for _, container := range maps {
+		if arr, ok := container["result"].([]any); ok && len(arr) > 0 {
+			if elem := asMap(arr[0]); len(elem) > 0 {
+				if emp := asMap(elem["orgEmployeeModel"]); len(emp) > 0 {
+					extra = append(extra, emp)
+				}
+				extra = append(extra, elem)
+			}
+		}
+		if emp := asMap(container["orgEmployeeModel"]); len(emp) > 0 {
+			extra = append(extra, emp)
+		}
+	}
+	candidates := append(extra, maps...)
+	pick := func(keys ...string) string {
+		for _, m := range candidates {
+			if v := firstString(m, keys...); v != "" {
+				return v
+			}
+		}
+		return ""
+	}
+	return SelfIdentity{
+		CorpID:         pick("corpId", "corp_id"),
+		UserID:         pick("userId", "user_id", "staffId", "staff_id"),
+		OpenDingTalkID: pick("openDingTalkId", "openDingtalkId", "open_dingtalk_id"),
+		DisplayName:    pick("orgUserName", "displayName", "user_name", "userName", "name", "nick"),
+	}
+}
+
 // AuthStatus executes `dws auth status --readonly -f json` in the user's isolated dirs.
 func (r *ExecDWSRunner) AuthStatus(ctx context.Context, dirs UserDirs) (AuthStatusResult, error) {
 	bin, err := r.resolveBinary()
@@ -210,15 +294,18 @@ func (r *ExecDWSRunner) AuthStatus(ctx context.Context, dirs UserDirs) (AuthStat
 	var parsed map[string]any
 	if jErr := json.Unmarshal([]byte(raw), &parsed); jErr == nil && len(parsed) > 0 {
 		res := AuthStatusResult{
-			CorpID:         firstString(parsed, "corpId", "corp_id"),
-			UserID:         firstString(parsed, "userId", "user_id"),
-			OpenDingTalkID: firstString(parsed, "openDingtalkId", "open_dingtalk_id"),
-			DisplayName:    firstString(parsed, "displayName", "name", "nick"),
-			ProfileName:    firstString(parsed, "profile", "profileName", "currentProfile"),
+			CorpID:         firstNestedString(parsed, "corpId", "corp_id"),
+			UserID:         firstNestedString(parsed, "userId", "user_id"),
+			OpenDingTalkID: firstNestedString(parsed, "openDingTalkId", "openDingtalkId", "open_dingtalk_id"),
+			DisplayName:    firstNestedString(parsed, "displayName", "user_name", "userName", "name", "nick"),
+			ProfileName:    firstNestedString(parsed, "profile", "profileName", "currentProfile"),
 			RawOutput:      raw,
 		}
-		if b, ok := parsed["authenticated"].(bool); ok {
-			res.Authenticated = b
+		for _, m := range extractNestedMaps(parsed) {
+			if b, ok := m["authenticated"].(bool); ok {
+				res.Authenticated = b
+				break
+			}
 		}
 		return res, nil
 	}
@@ -229,17 +316,40 @@ func (r *ExecDWSRunner) AuthStatus(ctx context.Context, dirs UserDirs) (AuthStat
 }
 
 // GetSelf queries the authenticated user's DingTalk identity.
+// It calls AuthStatus first; if openDingTalkId or displayName is missing, it enriches from
+// read-only `dws contact user get-self -f json` with graceful degradation on failure.
 func (r *ExecDWSRunner) GetSelf(ctx context.Context, dirs UserDirs) (SelfIdentity, error) {
 	st, err := r.AuthStatus(ctx, dirs)
 	if err != nil {
 		return SelfIdentity{}, err
 	}
-	return SelfIdentity{
+	self := SelfIdentity{
 		CorpID:         st.CorpID,
 		UserID:         st.UserID,
 		OpenDingTalkID: st.OpenDingTalkID,
 		DisplayName:    st.DisplayName,
-	}, nil
+	}
+	if self.OpenDingTalkID != "" && self.DisplayName != "" {
+		return self, nil
+	}
+	bin, bErr := r.resolveBinary()
+	if bErr != nil {
+		return self, nil
+	}
+	cctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(cctx, bin, "contact", "user", "get-self", "-f", "json")
+	cmd.Env = r.isolatedEnv(dirs)
+	out, cErr := cmd.CombinedOutput()
+	if cErr != nil {
+		return self, nil
+	}
+	enriched := parseContactGetSelfJSON(strings.TrimSpace(string(out)))
+	self.CorpID = firstNonEmpty(self.CorpID, enriched.CorpID)
+	self.UserID = firstNonEmpty(self.UserID, enriched.UserID)
+	self.OpenDingTalkID = firstNonEmpty(self.OpenDingTalkID, enriched.OpenDingTalkID)
+	self.DisplayName = firstNonEmpty(self.DisplayName, enriched.DisplayName)
+	return self, nil
 }
 
 // ConsumeEvents runs `dws event consume <eventKey> -f ndjson` WITHOUT --flatten,
@@ -344,6 +454,8 @@ func (r *ExecDWSRunner) ConsumeEvents(ctx context.Context, dirs UserDirs, profil
 }
 
 // SendMessage runs `dws chat message send` with --ai-tag=true strictly enforced.
+// Compatible with dws v1.0.74: uses --open-dingtalk-id / --user for 1:1 chats, --conversation-id
+// for group chats, --content for message body, and omits unsupported --reply-to.
 func (r *ExecDWSRunner) SendMessage(ctx context.Context, dirs UserDirs, req SendMessageRequest) (SendMessageResult, error) {
 	bin, err := r.resolveBinary()
 	if err != nil {
@@ -354,18 +466,25 @@ func (r *ExecDWSRunner) SendMessage(ctx context.Context, dirs UserDirs, req Send
 
 	// Always force --ai-tag=true so DingTalk shows the official "通过 AI 发送" badge.
 	args := []string{"chat", "message", "send", "--ai-tag=true", "-f", "json"}
-	if strings.TrimSpace(req.ConversationID) != "" {
-		args = append(args, "--conversation-id", strings.TrimSpace(req.ConversationID))
-	} else if strings.TrimSpace(req.TargetUserID) != "" {
-		args = append(args, "--user-id", strings.TrimSpace(req.TargetUserID))
+	targetOpenID := strings.TrimSpace(req.TargetOpenDingTalkID)
+	targetUserID := strings.TrimSpace(req.TargetUserID)
+	convID := strings.TrimSpace(req.ConversationID)
+	switch {
+	case !req.IsGroup && targetOpenID != "":
+		args = append(args, "--open-dingtalk-id", targetOpenID)
+	case !req.IsGroup && targetUserID != "":
+		args = append(args, "--user", targetUserID)
+	case convID != "":
+		args = append(args, "--conversation-id", convID)
+	case targetOpenID != "":
+		args = append(args, "--open-dingtalk-id", targetOpenID)
+	case targetUserID != "":
+		args = append(args, "--user", targetUserID)
 	}
-	if strings.TrimSpace(req.IdempotencyKey) != "" {
-		args = append(args, "--idempotency-key", strings.TrimSpace(req.IdempotencyKey))
+	if k := strings.TrimSpace(req.IdempotencyKey); k != "" {
+		args = append(args, "--idempotency-key", k)
 	}
-	if strings.TrimSpace(req.ReplyToMessageID) != "" {
-		args = append(args, "--reply-to", strings.TrimSpace(req.ReplyToMessageID))
-	}
-	args = append(args, "--text", req.Content)
+	args = append(args, "--content", req.Content)
 
 	cmd := exec.CommandContext(cctx, bin, args...)
 	cmd.Env = r.isolatedEnv(dirs)
@@ -374,14 +493,7 @@ func (r *ExecDWSRunner) SendMessage(ctx context.Context, dirs UserDirs, req Send
 	if err != nil {
 		return SendMessageResult{RawOutput: raw}, fmt.Errorf("dws send failed: %w (%s)", err, raw)
 	}
-	var parsed map[string]any
-	_ = json.Unmarshal([]byte(raw), &parsed)
-	return SendMessageResult{
-		OpenTaskID:         firstString(parsed, "openTaskId", "open_task_id", "taskId"),
-		OpenMessageID:      firstString(parsed, "openMessageId", "open_message_id", "messageId"),
-		OpenConversationID: firstString(parsed, "openConversationId", "open_conversation_id", "conversationId"),
-		RawOutput:          raw,
-	}, nil
+	return extractSendMessageResult(raw, ""), nil
 }
 
 // QuerySendStatus runs `dws chat message query-send-status --open-task-id <id> -f json`.
@@ -392,19 +504,13 @@ func (r *ExecDWSRunner) QuerySendStatus(ctx context.Context, dirs UserDirs, open
 	}
 	cctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
-	cmd := exec.CommandContext(cctx, bin, "chat", "message", "query-send-status", "--open-task-id", strings.TrimSpace(openTaskID), "-f", "json")
+	trimmedTaskID := strings.TrimSpace(openTaskID)
+	cmd := exec.CommandContext(cctx, bin, "chat", "message", "query-send-status", "--open-task-id", trimmedTaskID, "-f", "json")
 	cmd.Env = r.isolatedEnv(dirs)
 	out, err := cmd.CombinedOutput()
 	raw := strings.TrimSpace(string(out))
 	if err != nil {
-		return SendMessageResult{OpenTaskID: openTaskID, RawOutput: raw}, fmt.Errorf("dws query-send-status failed: %w (%s)", err, raw)
+		return SendMessageResult{OpenTaskID: trimmedTaskID, RawOutput: raw}, fmt.Errorf("dws query-send-status failed: %w (%s)", err, raw)
 	}
-	var parsed map[string]any
-	_ = json.Unmarshal([]byte(raw), &parsed)
-	return SendMessageResult{
-		OpenTaskID:         firstNonEmpty(firstString(parsed, "openTaskId", "open_task_id"), openTaskID),
-		OpenMessageID:      firstString(parsed, "openMessageId", "open_message_id", "messageId"),
-		OpenConversationID: firstString(parsed, "openConversationId", "open_conversation_id", "conversationId"),
-		RawOutput:          raw,
-	}, nil
+	return extractSendMessageResult(raw, trimmedTaskID), nil
 }

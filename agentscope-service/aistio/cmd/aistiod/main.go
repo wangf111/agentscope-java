@@ -549,6 +549,7 @@ func main() {
 			os.Exit(1)
 		}
 		defer productSrv.Close()
+		go productSrv.RestoreConnectedDWSAccounts(context.Background())
 		if reporter, ok := runtimeStore.(interface{ RuntimePoolStatsAny() any }); ok {
 			productSrv.SetRuntimePoolStatsProvider(reporter.RuntimePoolStatsAny)
 		}

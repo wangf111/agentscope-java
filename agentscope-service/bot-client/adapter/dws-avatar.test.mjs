@@ -50,7 +50,7 @@ test("DWS avatar control client forwards X-Builder-Internal-Token and X-Builder-
   await client.getAccount("u-alice");
   await client.startLogin({ profileName: "corp1" }, "u-alice");
   await client.getLoginStatus("u-alice");
-  await client.updateSettings({ autoMuteMinutes: 20 }, "u-alice");
+  await client.updateSettings({ autoMuteMinutes: 20, allowSelfChatTest: true }, "u-alice");
   await client.emergencyStop({ reason: "pause" }, "u-alice");
   await client.resume("u-alice");
   await client.createRoute({ name: "R1", targetAgentId: "bot-1" }, "u-alice");
@@ -63,6 +63,8 @@ test("DWS avatar control client forwards X-Builder-Internal-Token and X-Builder-
   await client.unbindAccount("u-alice");
 
   assert.equal(calls.length, 14);
+  const settingsCall = calls.find((c) => c.url.endsWith("/dws-avatar/account/settings"));
+  assert.equal(settingsCall?.body?.allowSelfChatTest, true);
   for (const c of calls) {
     assert.equal(c.headers["X-Builder-Internal-Token"], "tok-dws-123");
     assert.equal(c.headers["X-Builder-Real-Actor"], "u-alice");

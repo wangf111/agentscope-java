@@ -154,11 +154,13 @@ type InboundEvent struct {
 
 // SendMessageRequest defines parameters for dws chat message send (always with --ai-tag=true).
 type SendMessageRequest struct {
-	ConversationID   string
-	TargetUserID     string
-	Content          string
-	IdempotencyKey   string
-	ReplyToMessageID string
+	ConversationID       string
+	TargetOpenDingTalkID string
+	TargetUserID         string
+	IsGroup              bool
+	Content              string
+	IdempotencyKey       string
+	ReplyToMessageID     string
 }
 
 // SendMessageResult captures openTaskId and openMessageId from send + query-send-status.

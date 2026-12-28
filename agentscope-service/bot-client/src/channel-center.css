@@ -707,6 +707,22 @@
   gap: 14px;
 }
 
+.dws-self-chat-field {
+  padding: 10px 12px;
+  border-radius: 10px;
+  border: 1px solid rgba(0, 0, 0, 0.08);
+  background: #ffffff;
+  gap: 6px;
+}
+
+.dws-self-chat-hint {
+  margin: 0;
+  padding-left: 22px;
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--muted, #6e6e73);
+}
+
 .dws-audit-details {
   background: var(--surface, #ffffff);
   padding: 16px 20px;
