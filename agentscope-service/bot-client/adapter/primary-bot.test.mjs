@@ -292,7 +292,9 @@ async function startMockControl(world) {
         }
         return send(200, { agent });
       }
-      if (p === "/api/v1/chats" && req.method === "GET") return send(200, { items: world.chats });
+      if (p === "/api/v1/chats" && req.method === "GET") {
+        return send(200, { items: world.chats.filter((c) => !c.creator || c.creator === token) });
+      }
       if (p === "/api/v1/chats" && req.method === "POST") {
         world.chatSeq += 1;
         const chat = {
@@ -683,6 +685,187 @@ test("http B2: 私有主 Bot 禁止上架/审批发布/订阅，列表不泄露"
     assert.equal(approve.status, 403, "审批发布私有主 Bot listing => " + approve.status);
     const homeB = await call(adapter2.port, "GET", "/bot-plaza/home", undefined, tb);
     assert.ok(!homeB.data.bots.some((b) => b.agent_id === pa), "B 首页不含 A 私有主 Bot");
+  } finally {
+    await stopAdapter(adapter2.child);
+  }
+});
+
+// ---------------------------------------------------------------------------
+// P2：PG 模式重启后会话归属映射冷启动兜底 + 广场次级路由私有 Bot 收口
+// ---------------------------------------------------------------------------
+
+function clearPersistedSessions(dataDir) {
+  const file = path.join(dataDir, "plaza.json");
+  const state = fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, "utf8")) : {};
+  state.sessions = {};
+  fs.writeFileSync(file, JSON.stringify(state));
+}
+
+test("http P2 cold-start: 重启后映射为空时本人按 listChats 重建并通过，他人/伪造/不可见 Bot 仍拒绝", async (t) => {
+  const world = createWorld();
+  const ctl = await startMockControl(world);
+  const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), "primary-bot-cold-"));
+  let adapter = await startAdapter(ctl.port, dataDir);
+  t.after(async () => {
+    await stopAdapter(adapter.child);
+    await new Promise((r) => ctl.server.close(r));
+    fs.rmSync(dataDir, { recursive: true, force: true });
+  });
+  const ta = await login(adapter.port, "empa");
+  const tb = await login(adapter.port, "empb");
+  const tadm = await login(adapter.port, "admin");
+  const homeA = await call(adapter.port, "GET", "/bot-plaza/home", undefined, ta);
+  const homeB = await call(adapter.port, "GET", "/bot-plaza/home", undefined, tb);
+  await call(adapter.port, "GET", "/bot-plaza/home", undefined, tadm);
+  const pa = homeA.data.primary_bot_id;
+  const pb = homeB.data.primary_bot_id;
+  const sid = homeA.data.bots.find((b) => b.agent_id === pa).session_id;
+  const rt = world.chats.find((c) => c.sessionId === sid).runtimeSessionId;
+  assert.ok(sid && rt);
+  // A 的 chats 中混入一条指向 B 私有主 Bot 的会话（本人回查命中但 Bot 不可见）
+  world.chats.push({
+    id: "chat-invisible",
+    sessionId: "sess-invisible-a",
+    runtimeSessionId: "rt-invisible-a",
+    agentId: pb,
+    status: "active",
+    title: "异常",
+    creator: "token-a",
+  });
+
+  const restartCold = async () => {
+    await stopAdapter(adapter.child);
+    clearPersistedSessions(dataDir);
+    adapter = await startAdapter(ctl.port, dataDir);
+  };
+  const chatBody = (sessionId, text = "冷启动后继续") => ({
+    session_id: sessionId,
+    input: { name: "user", role: "user", content: [{ type: "text", text }] },
+  });
+  const dataPlane = (from) => world.upstream.slice(from).filter((c) => /sessions|turns|interrupt|abort|compress/.test(c));
+
+  // 本人：每个入口都在冷启动状态下单独验证
+  const ownCases = [
+    ["GET messages", "GET", "/sessions/" + sid + "/messages", undefined],
+    ["POST interrupt", "POST", "/sessions/" + rt + "/interrupt", {}],
+    ["POST /chat/", "POST", "/chat/", chatBody(sid)],
+    ["POST compress", "POST", "/sessions/" + sid + "/compress", {}],
+    ["POST /chat/ /compress", "POST", "/chat/", chatBody(rt, "/compress")],
+  ];
+  for (const [label, method, pathname, body] of ownCases) {
+    await restartCold();
+    const before = world.upstream.length;
+    const r = await call(adapter.port, method, pathname, body, ta);
+    assert.equal(r.status, 200, "本人冷启动 " + label + " => " + r.status + " " + JSON.stringify(r.data));
+    assert.ok(world.upstream.slice(before).includes("GET /api/v1/chats"), label + " 应通过本人 listChats 重建映射");
+  }
+
+  // 他人（员工 B / admin）拿 A 的 session_id / runtimeSessionId：仍拒绝，数据面 0 调用
+  for (const [who, token] of [["员工 B", tb], ["admin", tadm]]) {
+    for (const target of [sid, rt]) {
+      await restartCold();
+      const before = world.upstream.length;
+      const results = [
+        ["POST /chat/", await call(adapter.port, "POST", "/chat/", chatBody(target, "越权"), token)],
+        ["GET messages", await call(adapter.port, "GET", "/sessions/" + target + "/messages", undefined, token)],
+        ["POST interrupt", await call(adapter.port, "POST", "/sessions/" + target + "/interrupt", {}, token)],
+      ];
+      for (const [label, r] of results) assert.equal(r.status, 403, who + " 冷启动 " + label + " " + target + " => " + r.status);
+      const c1 = await call(adapter.port, "POST", "/sessions/" + target + "/compress", {}, token);
+      assert.equal(c1.status, 403, who + " 冷启动 compress => " + c1.status);
+      const c2 = await call(adapter.port, "POST", "/chat/", chatBody(target, "/compress"), token);
+      assert.equal(c2.status, 403, who + " 冷启动 /chat/ /compress => " + c2.status);
+      assert.deepEqual(dataPlane(before), [], who + " 冷启动越权不得触发数据面: " + JSON.stringify(dataPlane(before)));
+    }
+  }
+
+  // 伪造 ID
+  await restartCold();
+  let before = world.upstream.length;
+  assert.equal((await call(adapter.port, "GET", "/sessions/forged-cold/messages", undefined, ta)).status, 403);
+  assert.equal((await call(adapter.port, "POST", "/chat/", chatBody("forged-cold"), ta)).status, 403);
+  assert.equal((await call(adapter.port, "POST", "/sessions/forged-cold/compress", {}, ta)).status, 403);
+  assert.equal((await call(adapter.port, "POST", "/chat/", chatBody("forged-cold", "/compress"), ta)).status, 403);
+  for (const token of [tb, tadm]) {
+    assert.equal((await call(adapter.port, "POST", "/sessions/forged-cold/compress", {}, token)).status, 403);
+    assert.equal((await call(adapter.port, "POST", "/chat/", chatBody("forged-cold", "/compress"), token)).status, 403);
+  }
+  assert.deepEqual(dataPlane(before), []);
+
+  // 本人 listChats 命中，但会话所属 Bot 对本人不可见 => 拒绝
+  await restartCold();
+  before = world.upstream.length;
+  assert.equal((await call(adapter.port, "GET", "/sessions/sess-invisible-a/messages", undefined, ta)).status, 403);
+  assert.equal((await call(adapter.port, "POST", "/chat/", chatBody("rt-invisible-a"), ta)).status, 403);
+  assert.equal((await call(adapter.port, "POST", "/sessions/sess-invisible-a/interrupt", {}, ta)).status, 403);
+  assert.equal((await call(adapter.port, "POST", "/sessions/sess-invisible-a/compress", {}, ta)).status, 403);
+  assert.equal((await call(adapter.port, "POST", "/chat/", chatBody("rt-invisible-a", "/compress"), ta)).status, 403);
+  assert.deepEqual(dataPlane(before), [], "不可见 Bot 会话不得触发数据面");
+
+  // 他人会话已在映射中：直接 403，且不调用 listChats
+  await restartCold();
+  assert.equal((await call(adapter.port, "GET", "/sessions/" + sid + "/messages", undefined, ta)).status, 200);
+  before = world.upstream.length;
+  assert.equal((await call(adapter.port, "GET", "/sessions/" + sid + "/messages", undefined, tb)).status, 403);
+  assert.ok(!world.upstream.slice(before).includes("GET /api/v1/chats"), "已映射的他人会话不应触发 listChats");
+});
+
+test("http P2 plaza: 历史脏数据私有 Bot listing 的 review(reject)/unsubscribe/rating 一律 403 且不泄露", async (t) => {
+  const world = createWorld();
+  const ctl = await startMockControl(world);
+  const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), "primary-bot-p2-plaza-"));
+  const adapter = await startAdapter(ctl.port, dataDir);
+  t.after(async () => {
+    await stopAdapter(adapter.child);
+    await new Promise((r) => ctl.server.close(r));
+    fs.rmSync(dataDir, { recursive: true, force: true });
+  });
+  const ta = await login(adapter.port, "empa");
+  const tb = await login(adapter.port, "empb");
+  const tadm = await login(adapter.port, "admin");
+  const homeA = await call(adapter.port, "GET", "/bot-plaza/home", undefined, ta);
+  await call(adapter.port, "GET", "/bot-plaza/home", undefined, tb);
+  const pa = homeA.data.primary_bot_id;
+  const paName = world.agents.find((a) => a.id === pa).displayName;
+  await stopAdapter(adapter.child);
+
+  const state = JSON.parse(fs.readFileSync(path.join(dataDir, "plaza.json"), "utf8"));
+  state.listings = state.listings || [];
+  state.listings.push(
+    { id: "dirty-pub", agent_id: pa, owner_id: "u-admin", publisher_id: "u-admin", name: paName, summary: "脏数据", category: "通用", status: "published", subscribe_count: 1 },
+    { id: "dirty-pending", agent_id: pa, owner_id: "u-admin", publisher_id: "u-admin", name: paName, summary: "脏数据", category: "通用", status: "pending", subscribe_count: 0 },
+    { id: "public-doc", agent_id: "pub-doc", owner_id: "u-admin", publisher_id: "u-admin", name: "文档", summary: "公共", category: "通用", status: "published", subscribe_count: 0 },
+  );
+  state.subscriptions = [...(state.subscriptions || []), { user_id: "u-b", listing_id: "dirty-pub", created_at: "x" }];
+  fs.writeFileSync(path.join(dataDir, "plaza.json"), JSON.stringify(state));
+  const adapter2 = await startAdapter(ctl.port, dataDir);
+  try {
+    const leak = (data) => {
+      const text = JSON.stringify(data);
+      return text.includes(pa) || text.includes(paName) || Object.prototype.hasOwnProperty.call(data || {}, "listing");
+    };
+    for (const [who, token] of [["admin", tadm], ["本人 A", ta]]) {
+      const reject = await call(adapter2.port, "POST", "/bot-plaza/listings/dirty-pending/review", { decision: "reject", reason: "x" }, token);
+      assert.equal(reject.status, 403, who + " review reject => " + reject.status + " " + JSON.stringify(reject.data));
+      assert.ok(!leak(reject.data), who + " reject 响应泄露: " + JSON.stringify(reject.data));
+      const other = await call(adapter2.port, "POST", "/bot-plaza/listings/dirty-pending/review", { decision: "whatever" }, token);
+      assert.equal(other.status, 403, who + " review 其他 decision => " + other.status);
+    }
+    const after = JSON.parse(fs.readFileSync(path.join(dataDir, "plaza.json"), "utf8"));
+    assert.equal(after.listings.find((l) => l.id === "dirty-pending").status, "pending", "驳回被拒后状态不变");
+
+    for (const [who, token] of [["员工 B", tb], ["admin", tadm], ["本人 A", ta]]) {
+      const unsub = await call(adapter2.port, "POST", "/bot-plaza/listings/dirty-pub/unsubscribe", {}, token);
+      assert.equal(unsub.status, 403, who + " unsubscribe => " + unsub.status);
+      assert.ok(!leak(unsub.data), who + " unsubscribe 响应泄露");
+      const rate = await call(adapter2.port, "POST", "/bot-plaza/listings/dirty-pub/rating", { score: 5, comment: "x" }, token);
+      assert.equal(rate.status, 403, who + " rating => " + rate.status);
+      assert.ok(!leak(rate.data), who + " rating 响应泄露: " + JSON.stringify(rate.data));
+    }
+    assert.equal((await call(adapter2.port, "POST", "/bot-plaza/listings/no-such/rating", { score: 5 }, tb)).status, 404);
+    // 公共 listing 不受影响
+    assert.equal((await call(adapter2.port, "POST", "/bot-plaza/listings/public-doc/rating", { score: 4 }, tb)).status, 200);
+    assert.equal((await call(adapter2.port, "POST", "/bot-plaza/listings/public-doc/unsubscribe", {}, tb)).status, 200);
   } finally {
     await stopAdapter(adapter2.child);
   }

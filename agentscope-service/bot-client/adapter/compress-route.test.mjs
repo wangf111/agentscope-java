@@ -63,7 +63,7 @@ async function startMockJava(calls) {
       if (/\/turns$/.test(url.pathname)) return send(200, { ok: true });
       if (/\/events$/.test(url.pathname)) return send(200, { events: [] });
       if (url.pathname === "/api/v1/chats") {
-        return send(200, { items: [{ id: "chat-1", sessionId: "sess_rt_1", agentId: "bot-1", status: "active", title: "对话" }] });
+        return send(200, { items: [{ id: "chat-1", sessionId: "sess_rt_1", runtimeSessionId: "sess_rt_1", agentId: "bot-1", status: "active", title: "对话" }] });
       }
       return send(200, {});
     });
@@ -275,22 +275,22 @@ test("compress authorization: IDOR, unmapped sessions and agent mismatch are rej
     assert.equal(compressCalls().length, before);
   });
 
-  await t.test("unknown session via POST /sessions/:id/compress -> 404", async () => {
+  await t.test("unknown session via POST /sessions/:id/compress -> 403", async () => {
     const before = compressCalls().length;
     const res = await call(adapter.port, "POST", "/sessions/sess_nonexistent_404/compress", {});
-    assert.equal(res.status, 404, JSON.stringify(res.data));
+    assert.equal(res.status, 403, JSON.stringify(res.data));
     const res2 = await call(adapter.port, "POST", "/sessions/sess_nonexistent_404/compress?agent_id=bot-1", {});
-    assert.equal(res2.status, 404, JSON.stringify(res2.data));
+    assert.equal(res2.status, 403, JSON.stringify(res2.data));
     assert.equal(compressCalls().length, before);
   });
 
-  await t.test("unknown session via POST /chat/ /compress -> 404, no LLM", async () => {
+  await t.test("unknown session via POST /chat/ /compress -> 403, no LLM", async () => {
     const before = compressCalls().length;
     const beforeTurns = turnCalls().length;
     const res = await call(adapter.port, "POST", "/chat/", compressText("sess_nonexistent_404"));
-    assert.equal(res.status, 404, JSON.stringify(res.data));
+    assert.equal(res.status, 403, JSON.stringify(res.data));
     const res2 = await call(adapter.port, "POST", "/chat/", compressText("sess_fake_999", "bot-1"));
-    assert.equal(res2.status, 404, JSON.stringify(res2.data));
+    assert.equal(res2.status, 403, JSON.stringify(res2.data));
     assert.equal(compressCalls().length, before);
     assert.equal(turnCalls().length, beforeTurns);
   });
@@ -326,4 +326,45 @@ test("compress authorization: IDOR, unmapped sessions and agent mismatch are rej
       assert.ok(made[0].internalToken.length > 0, "internal token header must be sent");
     });
   }
+});
+
+test("P2 cold-start: empty session mapping is rebuilt from the caller's own chats for /compress", async (t) => {
+  const calls = [];
+  const java = await startMockJava(calls);
+  const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), "compress-cold-"));
+  // 模拟 PG 模式重启后 store.state.sessions 为空
+  fs.writeFileSync(path.join(dataDir, "plaza.json"), JSON.stringify({ sessions: {} }));
+  const adapter = await startAdapter(java.port, dataDir);
+  t.after(() => {
+    adapter.child.kill("SIGTERM");
+    java.server.close();
+    fs.rmSync(dataDir, { recursive: true, force: true });
+  });
+  const compressCalls = () => calls.filter((c) => /\/agentscope\/sessions\/[^/]+\/compress$/.test(c.path));
+
+  // 用户 B 看不到 bot-1：即使控制面返回了该 chat，也必须拒绝且数据面 0 调用
+  const denied = await call(adapter.port, "POST", "/sessions/sess_rt_1/compress", {}, "token-b");
+  assert.equal(denied.status, 403, "B cold compress => " + denied.status);
+  const deniedChat = await call(adapter.port, "POST", "/chat/", {
+    session_id: "sess_rt_1",
+    input: { name: "user", role: "user", content: [{ type: "text", text: "/compress" }] },
+  }, "token-b");
+  assert.equal(deniedChat.status, 403, "B cold /chat/ compress => " + deniedChat.status);
+  assert.equal(compressCalls().length, 0, "越权冷启动不得调用数据面");
+  const unknown = await call(adapter.port, "POST", "/sessions/sess_unknown/compress", {});
+  assert.equal(unknown.status, 403);
+  const unknownChat = await call(adapter.port, "POST", "/chat/", {
+    session_id: "sess_unknown",
+    input: { name: "user", role: "user", content: [{ type: "text", text: "/compress" }] },
+  });
+  assert.equal(unknownChat.status, 403);
+  assert.equal(compressCalls().length, 0, "未知会话不得调用数据面");
+
+  // 本人 A：冷启动自动重建映射并压缩
+  const ok = await call(adapter.port, "POST", "/sessions/sess_rt_1/compress", {});
+  assert.equal(ok.status, 200, JSON.stringify(ok.data));
+  assert.equal(compressCalls().length, 1);
+  assert.equal(compressCalls()[0].path, "/agentscope/sessions/sess_rt_1/compress");
+  const persisted = JSON.parse(fs.readFileSync(path.join(dataDir, "plaza.json"), "utf8"));
+  assert.equal(persisted.sessions["u-a:bot-1"].runtimeSessionId, "sess_rt_1");
 });
