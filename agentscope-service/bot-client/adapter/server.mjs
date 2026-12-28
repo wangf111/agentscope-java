@@ -28,6 +28,7 @@ import {
   getAutomationRun,
   getControlSession,
   interruptRuntimeSession,
+  compressRuntimeSession,
   submitToolConfirmation,
   listAgents,
   listAutomationRuns,
@@ -621,6 +622,73 @@ async function assertVisibleBot(user, botId) {
     throw err;
   }
   return found;
+}
+
+/**
+ * /compress 统一授权解析：只信任服务端保存的会话映射（store.state.sessions），
+ * 同时支持按本地 sessionId 与 runtimeSessionId 反查；绝不把客户端传入的 ID 原样透传给数据面。
+ * 返回 { runtimeSessionId, agentId }；任何校验失败都抛出带 status 的错误（404/403），此时不会调用数据面。
+ */
+async function resolveAuthorizedCompressSession({ user, sessionId, requestedAgentId }) {
+  const value = String(sessionId || "").trim();
+  if (!value) {
+    const err = new Error("缺少 session_id，无法执行上下文压缩");
+    err.status = 400;
+    throw err;
+  }
+  const entries = Object.entries(store.state.sessions || {});
+  const hit = entries.find(([, item]) => item && (item.sessionId === value || item.runtimeSessionId === value));
+  if (!hit) {
+    const err = new Error("会话不存在或未建立映射，无法执行上下文压缩");
+    err.status = 404;
+    throw err;
+  }
+  const [key, mapped] = hit;
+  // 归属用户：优先记录内 userId，否则取存储键 "<userId>:<agentId>[:<scope>]" 的首段。
+  const ownerUserId = String(mapped.userId || String(key).split(":")[0] || "");
+  if (!ownerUserId || ownerUserId !== String(user.id)) {
+    const err = new Error("无权操作其他用户的会话");
+    err.status = 403;
+    throw err;
+  }
+  const resolvedAgentId = String(mapped.agentId || String(key).split(":")[1] || "");
+  if (!resolvedAgentId) {
+    const err = new Error("会话缺少所属 Bot，无法执行上下文压缩");
+    err.status = 404;
+    throw err;
+  }
+  const requested = String(requestedAgentId || "").trim();
+  if (requested && requested !== resolvedAgentId) {
+    const err = new Error("agent_id 与会话所属 Bot 不一致");
+    err.status = 403;
+    throw err;
+  }
+  await assertVisibleBot(user, resolvedAgentId);
+  let runtimeSessionId = String(mapped.runtimeSessionId || "");
+  if (!runtimeSessionId && mapped.sessionId) {
+    // 映射缺少 runtimeSessionId 时，仅用已授权的本地 sessionId 向控制面查询，失败即拒绝。
+    try {
+      const session = await getControlSession(user.token, mapped.sessionId);
+      runtimeSessionId = String(session?.runtimeSessionId || session?.sessionId || "");
+    } catch {
+      runtimeSessionId = "";
+    }
+  }
+  if (!runtimeSessionId) {
+    const err = new Error("会话不存在或未建立映射，无法执行上下文压缩");
+    err.status = 404;
+    throw err;
+  }
+  return { runtimeSessionId, agentId: resolvedAgentId };
+}
+
+function isCompressCommandText(text) {
+  return String(text || "").trim().toLowerCase() === "/compress";
+}
+
+function chatInputHasUploads(body) {
+  const blocks = Array.isArray(body?.input?.content) ? body.input.content : [];
+  return blocks.some((block) => block && typeof block === "object" && block.type && block.type !== "text");
 }
 
 async function runtimeSessionIdOf(user, sessionId) {
@@ -2086,7 +2154,7 @@ async function handle(req, res) {
     return;
   }
 
-  const sessionMatch = pathname.match(/^\/sessions\/([^/]+)\/(messages|stream|interrupt)$/);
+  const sessionMatch = pathname.match(/^\/sessions\/([^/]+)\/(messages|stream|interrupt|compress)$/);
   if (sessionMatch) {
     const sessionId = sessionMatch[1];
     const action = sessionMatch[2];
@@ -2094,6 +2162,19 @@ async function handle(req, res) {
     if (action === "messages" && method === "GET") {
       const events = await listEvents(user.token, sessionId);
       json(res, 200, { messages: eventsToMessages(events), is_running: isRunning(events) });
+      return;
+    }
+    if (action === "compress" && method === "POST") {
+      const compressBody = await readJson(req).catch(() => ({}));
+      const compressAgentId = url.searchParams.get("agent_id") || compressBody?.agent_id || "";
+      if (compressAgentId) await assertVisibleBot(user, compressAgentId);
+      const authorized = await resolveAuthorizedCompressSession({
+        user,
+        sessionId,
+        requestedAgentId: compressAgentId,
+      });
+      const result = await compressRuntimeSession(authorized.runtimeSessionId);
+      json(res, 200, { ok: true, command: "compress", compress: result });
       return;
     }
     if (action === "interrupt" && method === "POST") {
@@ -2180,6 +2261,18 @@ async function handle(req, res) {
       .map((block) => (typeof block === "string" ? block : block?.text || ""))
       .filter(Boolean)
       .join("\n");
+    // 双保险：/compress 绝不透传给 LLM，直接调用数据面压缩接口并返回统计。
+    if (isCompressCommandText(text) && !chatInputHasUploads(body)) {
+      if (!body.session_id) return fail(res, 400, "缺少 session_id，无法执行上下文压缩");
+      const authorized = await resolveAuthorizedCompressSession({
+        user,
+        sessionId: body.session_id,
+        requestedAgentId: body.agent_id || "",
+      });
+      const result = await compressRuntimeSession(authorized.runtimeSessionId);
+      json(res, 200, { ok: true, command: "compress", compress: result });
+      return;
+    }
     const session = store.findSessionById(body.session_id) || (await ensureChat(user, body.agent_id, body.agent_id));
     const before = await listEvents(user.token, session.sessionId);
     const afterSeq = before.length ? Number(before[before.length - 1].seq || 0) : 0;

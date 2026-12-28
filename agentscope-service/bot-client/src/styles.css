@@ -643,6 +643,15 @@ img { display: block; }
   color: var(--text);
   border-bottom-left-radius: 6px;
 }
+.bubble.bot.live,
+.bubble.bot:has(.think) {
+  min-width: min(232px, 100%);
+}
+/* 外层 .bot-stack 宽度随内容收缩，百分比 min-width 会失效；让承载思考气泡的 bot-stack 自身具备最小宽度，气泡随之撑满。 */
+.bot-stack:has(> .bubble.bot.live),
+.bot-stack:has(> .bubble.bot > .think) {
+  min-width: min(232px, 100%);
+}
 .bubble.me {
   background: var(--me);
   color: #ffffff;
@@ -664,6 +673,7 @@ img { display: block; }
 
 /* --- Thinking / Reasoning Trace --- */
 .think { margin: 0 0 8px; }
+.think:last-child { margin-bottom: 0; }
 .think-toggle {
   display: inline-flex;
   align-items: center;
@@ -675,6 +685,8 @@ img { display: block; }
   font-size: 12px;
   font-weight: 500;
   line-height: 1;
+  white-space: nowrap;
+  flex-shrink: 0;
 }
 .think-toggle:hover { color: var(--text); }
 .think-dot {
@@ -682,6 +694,7 @@ img { display: block; }
   height: 6px;
   border-radius: 50%;
   background: var(--text-3);
+  flex-shrink: 0;
 }
 .bubble.live .think-dot {
   background: var(--accent);
@@ -698,6 +711,7 @@ img { display: block; }
   max-height: 220px;
   overflow: auto;
   white-space: pre-wrap;
+  overflow-wrap: break-word;
 }
 .think-tool {
   margin: 0 0 8px;
@@ -1802,3 +1816,197 @@ img { display: block; }
   cursor: pointer;
   font-size: 13px;
 }
+
+/* ===== Markdown 块级渲染（Apple Design · Pure Light Mode） ===== */
+.md-body {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+  max-width: 100%;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.md-body > * { margin: 0; }
+.md-p {
+  margin: 0;
+  white-space: pre-wrap;
+  line-height: 1.65;
+}
+.md-heading {
+  margin: 6px 0 0;
+  font-weight: 650;
+  line-height: 1.35;
+  letter-spacing: -0.01em;
+  color: inherit;
+}
+.md-h1 { font-size: 20px; }
+.md-h2 { font-size: 18px; }
+.md-h3 { font-size: 16px; }
+.md-h4 { font-size: 15px; }
+.md-h5,
+.md-h6 { font-size: 14px; }
+.md-hr {
+  border: 0;
+  border-top: 1px solid #e5e5ea;
+  margin: 4px 0;
+  width: 100%;
+}
+.md-table-wrap {
+  max-width: 100%;
+  overflow-x: auto;
+  border: 1px solid #e5e5ea;
+  border-radius: 10px;
+  background: #ffffff;
+  -webkit-overflow-scrolling: touch;
+}
+.md-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 13px;
+  line-height: 1.5;
+  color: #1d1d1f;
+}
+.md-table th,
+.md-table td {
+  border-bottom: 1px solid #e5e5ea;
+  border-right: 1px solid #e5e5ea;
+  padding: 7px 10px;
+  text-align: left;
+  vertical-align: top;
+  white-space: nowrap;
+}
+.md-table th:last-child,
+.md-table td:last-child { border-right: 0; }
+.md-table tbody tr:last-child td { border-bottom: 0; }
+.md-table th {
+  background: #f5f5f7;
+  font-weight: 600;
+  color: #1d1d1f;
+}
+.md-table .md-align-center { text-align: center; }
+.md-table .md-align-right { text-align: right; }
+.md-table .md-align-left { text-align: left; }
+.md-quote {
+  margin: 0;
+  padding: 6px 12px;
+  border-left: 3px solid #d1d1d6;
+  border-radius: 0 8px 8px 0;
+  background: rgba(0, 0, 0, 0.03);
+  color: #3a3a3c;
+  white-space: pre-wrap;
+}
+.md-list {
+  margin: 0;
+  padding-left: 1.4em;
+}
+.md-list li {
+  margin: 2px 0;
+  line-height: 1.6;
+}
+.md-code-block {
+  max-width: 100%;
+  border: 1px solid #e5e5ea;
+  border-radius: 10px;
+  background: #f5f5f7;
+  overflow: hidden;
+}
+.md-code-lang {
+  padding: 4px 10px;
+  font-size: 11px;
+  color: #6e6e73;
+  border-bottom: 1px solid #e5e5ea;
+  font-family: var(--font-mono);
+}
+.md-pre {
+  margin: 0;
+  padding: 8px 10px;
+  overflow-x: auto;
+  max-width: 100%;
+  white-space: pre;
+  font-size: 12.5px;
+  line-height: 1.55;
+  font-family: var(--font-mono);
+  color: #1d1d1f;
+}
+.md-body code {
+  font-family: var(--font-mono);
+  font-size: 0.92em;
+}
+.md-p code,
+.md-list code,
+.md-quote code,
+.md-table code,
+.md-heading code {
+  padding: 1px 5px;
+  border-radius: 5px;
+  background: rgba(0, 0, 0, 0.05);
+}
+.md-link {
+  color: #007aff;
+  text-decoration: none;
+  overflow-wrap: anywhere;
+}
+.md-link:hover { text-decoration: underline; }
+.bubble.me .md-link { color: #ffffff; text-decoration: underline; }
+.bubble.me .md-quote { color: #ffffff; background: rgba(255, 255, 255, 0.14); border-left-color: rgba(255, 255, 255, 0.6); }
+.bubble.me .md-hr { border-top-color: rgba(255, 255, 255, 0.45); }
+.bubble.me .md-p code,
+.bubble.me .md-list code { background: rgba(255, 255, 255, 0.18); }
+.bubble .md-table-wrap,
+.bubble .md-code-block { color: #1d1d1f; }
+.summary-card-body .md-body,
+.process-task .md-body,
+.process-content .md-body { gap: 6px; }
+
+/* ===== /compress 本地系统提示卡片 ===== */
+.compress-notice-list {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  margin: 12px 0 4px;
+}
+.compress-notice-card {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  max-width: min(520px, 100%);
+  padding: 10px 12px;
+  border: 1px solid #e5e5ea;
+  border-radius: 12px;
+  background: #ffffff;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.05);
+  color: #1d1d1f;
+}
+.compress-notice-icon {
+  flex: none;
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 12px;
+  font-weight: 700;
+  background: #f5f5f7;
+  color: #6e6e73;
+}
+.compress-notice-card.tone-success .compress-notice-icon { background: rgba(52, 199, 89, 0.14); color: #248a3d; }
+.compress-notice-card.tone-info .compress-notice-icon { background: rgba(0, 122, 255, 0.12); color: #0066d6; }
+.compress-notice-card.tone-error .compress-notice-icon { background: rgba(255, 59, 48, 0.12); color: #d70015; }
+.compress-notice-text { min-width: 0; flex: 1; }
+.compress-notice-title { font-size: 13px; font-weight: 600; line-height: 1.4; }
+.compress-notice-detail { font-size: 12.5px; color: #6e6e73; line-height: 1.5; overflow-wrap: anywhere; }
+.compress-notice-close {
+  flex: none;
+  border: 0;
+  background: transparent;
+  color: #86868b;
+  font-size: 16px;
+  line-height: 1;
+  padding: 2px 4px;
+  border-radius: 6px;
+  cursor: pointer;
+}
+.compress-notice-close:hover { background: #f5f5f7; color: #1d1d1f; }

@@ -25,8 +25,8 @@ test("fenced code keeps literal bold markers", () => {
   assert.equal(parts[1].type, "code");
   assert.equal(parts[1].text.includes("**literal**"), true);
   const renderer = fs.readFileSync(new URL("./src/InlineMarkdown.tsx", import.meta.url), "utf8");
-  assert.match(renderer, /splitFencedCode/);
-  assert.match(renderer, /segment\.type === "code"/);
+  assert.match(renderer, /parseMarkdownBlocks/);
+  assert.match(renderer, /block\.type === "code"|case "code"/);
   assert.match(renderer, /<strong/);
 });
 

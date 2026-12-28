@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type DragEvent, type MouseEvent } from "react";
 import { api } from "./api";
 import { stripInjectedMemoryContext } from "./memory-text";
+import { stripMarkdownForPreview } from "./markdownBlocks";
 import { groupAvatarLayout, groupFaces } from "./groupAvatar";
 import { placeContextMenu } from "./menuPosition";
 import { listedSidebarBots } from "./sidebarList";
@@ -1085,7 +1086,7 @@ function ConvButton({
             {pinned ? `📌 ${name}` : name}
           </div>
         )}
-        <div className="preview">{stripInjectedMemoryContext(preview) || "开始对话"}</div>
+        <div className="preview">{stripMarkdownForPreview(stripInjectedMemoryContext(preview)) || "开始对话"}</div>
       </div>
       {unread ? <span className="unread-dot" /> : null}
     </button>

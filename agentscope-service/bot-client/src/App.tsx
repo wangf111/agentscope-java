@@ -15,7 +15,7 @@ import {
 import { ChannelCenterView } from "./ChannelCenterView";
 import { UserMemoryCenterView } from "./UserMemoryCenterView";
 import { stripInjectedMemoryContext } from "./memory-text";
-import { tokenizeInlineMarkdown } from "./groupInlineMarkdown";
+import { isCompressCommand, formatCompressFeedback, type CompressFeedback } from "./compressCommand";
 import { VisualSchedulePicker } from "./VisualSchedulePicker";
 import { buildCronFromVisual, defaultVisualSchedule, describeScheduleHuman, formatBeijingDateTime, type VisualScheduleConfig } from "./scheduleCron";
 import { progressModeLabel } from "./components/DingTalkProgressFields";
@@ -795,161 +795,8 @@ function handoffStatusMeta(item: any): { label: string; tone: string } {
 }
 
 
-function renderInlineMarkdown(text: string, keyPrefix: string) {
-  return tokenizeInlineMarkdown(String(text || "")).map((tok, i) => {
-    const key = keyPrefix + "-" + i;
-    if (tok.type === "strong") return <strong key={key}>{tok.text}</strong>;
-    if (tok.type === "em") return <em key={key}>{tok.text}</em>;
-    if (tok.type === "code") return <code key={key}>{tok.text}</code>;
-    if (tok.type === "mention") {
-      return (
-        <span className="mention-tag" key={key}>
-          {tok.text}
-        </span>
-      );
-    }
-    return <span key={key}>{tok.text}</span>;
-  });
-}
-
-function isTableSep(line: string) {
-  return /^\s*\|?\s*:?-{3,}:?\s*(\|\s*:?-{3,}:?\s*)+\|?\s*$/.test(line);
-}
-
-function splitTableRow(line: string) {
-  let s = line.trim();
-  if (s.startsWith("|")) s = s.slice(1);
-  if (s.endsWith("|")) s = s.slice(0, -1);
-  return s.split("|").map((c) => c.trim());
-}
-
-/** Render group conclusion / intake / clarify / process markdown as readable text. */
 function renderGroupMarkdown(content: string) {
-  const lines = String(content || "").replace(/\r\n/g, "\n").split("\n");
-  const blocks: any[] = [];
-  let i = 0;
-  let k = 0;
-  while (i < lines.length) {
-    const line = lines[i];
-    if (!line.trim()) {
-      i += 1;
-      continue;
-    }
-    if (/^\s{0,3}([-*_])(?:\s*\1){2,}\s*$/.test(line)) {
-      blocks.push(<hr className="group-md-hr" key={"hr" + k++} />);
-      i += 1;
-      continue;
-    }
-    if (/^\s*```/.test(line)) {
-      const buf: string[] = [];
-      i += 1;
-      while (i < lines.length && !/^\s*```/.test(lines[i])) {
-        buf.push(lines[i]);
-        i += 1;
-      }
-      if (i < lines.length) i += 1;
-      blocks.push(
-        <pre className="group-md-pre" key={"pre" + k++}>{buf.join("\n")}</pre>,
-      );
-      continue;
-    }
-    const heading = line.match(/^\s{0,3}(#{1,6})\s+(.*)$/);
-    if (heading) {
-      const level = heading[1].length;
-      const Tag = ("h" + Math.min(level + 2, 6)) as any;
-      blocks.push(
-        <Tag className="group-md-heading" key={"h" + k++}>
-          {renderInlineMarkdown(heading[2].replace(/#+$/, "").trim(), "h" + k)}
-        </Tag>,
-      );
-      i += 1;
-      continue;
-    }
-    if (line.includes("|") && i + 1 < lines.length && isTableSep(lines[i + 1])) {
-      const header = splitTableRow(line);
-      i += 2;
-      const rows: string[][] = [];
-      while (i < lines.length && lines[i].includes("|") && lines[i].trim()) {
-        rows.push(splitTableRow(lines[i]));
-        i += 1;
-      }
-      blocks.push(
-        <table className="group-md-table" key={"tb" + k++}>
-          <thead>
-            <tr>
-              {header.map((cell, ci) => (
-                <th key={ci}>{renderInlineMarkdown(cell, "th" + k + "-" + ci)}</th>
-              ))}
-            </tr>
-          </thead>
-          <tbody>
-            {rows.map((row, ri) => (
-              <tr key={ri}>
-                {row.map((cell, ci) => (
-                  <td key={ci}>{renderInlineMarkdown(cell, "td" + k + "-" + ri + "-" + ci)}</td>
-                ))}
-              </tr>
-            ))}
-          </tbody>
-        </table>,
-      );
-      continue;
-    }
-    if (/^\s*([-*+]|\d+[.)])\s+/.test(line)) {
-      const ordered = /^\s*\d+[.)]\s+/.test(line);
-      const items: string[] = [];
-      while (i < lines.length && /^\s*([-*+]|\d+[.)])\s+/.test(lines[i])) {
-        items.push(lines[i].replace(/^\s*([-*+]|\d+[.)])\s+/, ""));
-        i += 1;
-      }
-      const ListTag = ordered ? "ol" : "ul";
-      blocks.push(
-        <ListTag className="group-md-list" key={"l" + k++}>
-          {items.map((item, ii) => (
-            <li key={ii}>{renderInlineMarkdown(item, "li" + k + "-" + ii)}</li>
-          ))}
-        </ListTag>,
-      );
-      continue;
-    }
-    const para: string[] = [line];
-    i += 1;
-    while (
-      i < lines.length &&
-      lines[i].trim() &&
-      !/^\s{0,3}#{1,6}\s+/.test(lines[i]) &&
-      !/^\s*([-*+]|\d+[.)])\s+/.test(lines[i]) &&
-      !/^\s*```/.test(lines[i]) &&
-      !/^\s{0,3}([-*_])(?:\s*\1){2,}\s*$/.test(lines[i]) &&
-      !(lines[i].includes("|") && i + 1 < lines.length && isTableSep(lines[i + 1]))
-    ) {
-      para.push(lines[i]);
-      i += 1;
-    }
-    blocks.push(
-      <p className="group-md-p" key={"p" + k++}>
-        {para.map((pl, pi) => (
-          <span key={pi}>
-            {pi > 0 ? <br /> : null}
-            {renderInlineMarkdown(pl, "p" + k + "-" + pi)}
-          </span>
-        ))}
-      </p>,
-    );
-  }
-  return <div className="group-md">{blocks}</div>;
-}
-
-function renderWithMentions(content: string) {
-  const text = String(content || "");
-  const parts = text.split(/(@[\w\u4e00-\u9fa5._-]+)/g);
-  return parts.map((part, idx) =>
-    part.startsWith("@") && part.length > 1 ? (
-      <span className="mention-tag" key={idx}>{part}</span>
-    ) : (
-      <span key={idx}>{part}</span>
-    ),
-  );
+  return <InlineMarkdown text={String(content || "")} />;
 }
 
 function BotChat({
@@ -971,6 +818,7 @@ function BotChat({
   const [messages, setMessages] = useState<any[]>([]);
   const [text, setText] = useState("");
   const [sending, setSending] = useState(false);
+  const [compressNotices, setCompressNotices] = useState<Array<CompressFeedback & { id: string }>>([]);
   const [quotaWarning, setQuotaWarning] = useState("");
   const [memoryNotices, setMemoryNotices] = useState<{
     facts: any[];
@@ -1222,7 +1070,34 @@ function BotChat({
     };
   }, [agentId, detail?.session_id]);
 
+  function pushCompressNotice(feedback: CompressFeedback) {
+    setCompressNotices((prev) => [...prev, { ...feedback, id: String(Date.now()) + "-" + String(prev.length) }]);
+  }
+
+  async function sendCompress() {
+    if (!detail?.session_id) {
+      onError("请先保存模型凭证，再发送消息。");
+      return;
+    }
+    if (sending) return;
+    setSending(true);
+    try {
+      const res = await api.compressSession(detail.session_id, agentId);
+      pushCompressNotice(formatCompressFeedback(res));
+      setText("");
+      stick.stickNow();
+    } catch {
+      pushCompressNotice(formatCompressFeedback({ status: "error" }));
+    } finally {
+      setSending(false);
+    }
+  }
+
   async function send() {
+    if (isCompressCommand(text, uploads.length > 0)) {
+      await sendCompress();
+      return;
+    }
     if ((!text.trim() && !uploads.length) || runningRef.current) return;
     if (!detail?.session_id) {
       onError("请先保存模型凭证，再发送消息。");
@@ -1241,6 +1116,13 @@ function BotChat({
       const chatRes = await api.chat(agentId, detail.session_id, `${text.trim()}${fileHint}`.trim());
       if (chatRes?.quotaWarning) {
         setQuotaWarning(chatRes.quotaWarning);
+      }
+      if ((chatRes as any)?.command === "compress") {
+        // 适配层双保险拦截：返回压缩结果而非 LLM 回复，展示本地提示并结束等待。
+        pushCompressNotice(formatCompressFeedback(chatRes));
+        setText("");
+        setBusy(false);
+        return;
       }
       setText("");
       setUploads([]);
@@ -1485,6 +1367,27 @@ function BotChat({
             </div>
           );
         })() : null}
+        {compressNotices.length ? (
+          <div className="compress-notice-list" aria-live="polite">
+            {compressNotices.map((notice) => (
+              <div className={"compress-notice-card tone-" + notice.tone} role="status" key={notice.id}>
+                <span className="compress-notice-icon" aria-hidden="true">{notice.tone === "success" ? "✓" : notice.tone === "error" ? "!" : "i"}</span>
+                <div className="compress-notice-text">
+                  <div className="compress-notice-title">{notice.title}</div>
+                  <div className="compress-notice-detail">{notice.detail}</div>
+                </div>
+                <button
+                  type="button"
+                  className="compress-notice-close"
+                  aria-label="关闭提示"
+                  onClick={() => setCompressNotices((prev) => prev.filter((item) => item.id !== notice.id))}
+                >
+                  ×
+                </button>
+              </div>
+            ))}
+          </div>
+        ) : null}
         </div>
       </div>
       <ToolConfirmationPopover
@@ -1533,7 +1436,15 @@ function BotChat({
           value={text}
           placeholder={`给 ${detail?.name || "Bot"} 发消息`}
           onChange={(e) => setText(e.target.value)}
-          onKeyDown={(e) => e.key === "Enter" && (running ? stop() : send())}
+          onKeyDown={(e) => {
+            if (e.key !== "Enter") return;
+            if (isCompressCommand(text, uploads.length > 0)) {
+              void send();
+              return;
+            }
+            if (running) void stop();
+            else void send();
+          }}
         />
         <ChatModelSwitcher agentId={agentId} sessionId={detail?.session_id || ""} />
         {uploads.length ? (
@@ -1543,7 +1454,7 @@ function BotChat({
             ))}
           </div>
         ) : null}
-        {running || sending ? (
+        {(running || sending) && !isCompressCommand(text, uploads.length > 0) ? (
           <button className="send stop" disabled={interrupting} onClick={stop} title="停止生成">
             {interrupting ? "…" : "■"}
           </button>
@@ -1855,7 +1766,7 @@ function GroupChat({ groupId, home }: { groupId: string; home: any }) {
           ) : (
             <div className={"msg " + (msg.sender_type === "user" ? "mine" : "bot")} key={msg.id}>
               <div className="who">{msg.sender_name}</div>
-              <div className="bubble">{renderWithMentions(msg.content)}</div>
+              <div className="bubble"><InlineMarkdown text={String(msg.content || "")} /></div>
             </div>
           )
         ) : <div className="empty">工作群还没有消息。直接说一句话，协调 Bot 会接手并给出结论。</div>}
