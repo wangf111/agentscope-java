@@ -146,6 +146,15 @@ public class HarnessAgentBuildService {
     private io.agentscope.builder.web.contextopt.ContextCompactionProperties compactionProperties =
             io.agentscope.builder.web.contextopt.ContextCompactionProperties.defaults();
 
+    private io.agentscope.builder.web.webtools.WebResearchTools webResearchTools;
+
+    /** Optional built-in web_fetch / web_search tools (registered only when enabled). */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setWebResearchTools(
+            io.agentscope.builder.web.webtools.WebResearchTools webResearchTools) {
+        this.webResearchTools = webResearchTools;
+    }
+
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     public void setCompactionProperties(
             io.agentscope.builder.web.contextopt.ContextCompactionProperties compactionProperties) {
@@ -542,6 +551,9 @@ public class HarnessAgentBuildService {
                         .registerTool(
                                 new io.agentscope.builder.web.contextopt.BotDelegationTools(
                                         controlPlaneClient, session.id()));
+            }
+            if (webResearchTools != null && webResearchTools.isEnabled()) {
+                agent.getToolkit().registerTool(webResearchTools);
             }
         }
         log.info(

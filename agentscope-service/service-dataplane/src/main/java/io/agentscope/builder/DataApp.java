@@ -55,6 +55,7 @@ import org.springframework.scheduling.annotation.EnableScheduling;
             "io.agentscope.builder.web.persistence",
             "io.agentscope.builder.web.share",
             "io.agentscope.builder.web.toolbus",
+            "io.agentscope.builder.web.webtools",
             "io.agentscope.builder.web.workspace"
         })
 @EnableConfigurationProperties(BuilderE2bProperties.class)

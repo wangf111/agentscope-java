@@ -83,6 +83,26 @@ builder:
     public-url: ${BUILDER_DATAPLANE_PUBLIC_URL:}
     register-enabled: ${BUILDER_DATAPLANE_REGISTER:false}
     heartbeat-interval-ms: ${BUILDER_DATAPLANE_HEARTBEAT_MS:15000}
+    # ---- Built-in web research tools (web_fetch / web_search) ----
+    # enabled=false removes both tools from every managed agent (one-key rollback).
+    # Search keys are optional; without any key web_search falls back to Wikipedia + GitHub.
+    web-tools:
+      enabled: ${BUILDER_DATAPLANE_WEB_TOOLS_ENABLED:true}
+      connect-timeout-seconds: ${BUILDER_WEB_TOOLS_CONNECT_TIMEOUT_SECONDS:10}
+      read-timeout-seconds: ${BUILDER_WEB_TOOLS_READ_TIMEOUT_SECONDS:15}
+      max-body-bytes: ${BUILDER_WEB_TOOLS_MAX_BODY_BYTES:1048576}
+      max-redirects: ${BUILDER_WEB_TOOLS_MAX_REDIRECTS:5}
+      default-max-chars: ${BUILDER_WEB_TOOLS_DEFAULT_MAX_CHARS:8000}
+      max-allowed-chars: ${BUILDER_WEB_TOOLS_MAX_ALLOWED_CHARS:16000}
+      default-search-limit: ${BUILDER_WEB_TOOLS_DEFAULT_SEARCH_LIMIT:5}
+      max-search-limit: ${BUILDER_WEB_TOOLS_MAX_SEARCH_LIMIT:10}
+      # auto | tavily | bocha | brave | serper | searxng | fallback
+      search-provider: ${BUILDER_WEB_TOOLS_SEARCH_PROVIDER:auto}
+      tavily-api-key: ${TAVILY_API_KEY:}
+      bocha-api-key: ${BOCHA_API_KEY:}
+      brave-api-key: ${BRAVE_SEARCH_API_KEY:}
+      serper-api-key: ${SERPER_API_KEY:}
+      searxng-url: ${SEARXNG_URL:}
 
   # Platform-wide shared workspace root — MUST match the control plane layout.
   workspace-root: ${BUILDER_WORKSPACE_ROOT:${user.home}/.agentscope/builder/workspace}
