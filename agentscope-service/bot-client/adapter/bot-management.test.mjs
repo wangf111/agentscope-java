@@ -403,7 +403,7 @@ test("http: 本人对 create_bot 私有 Bot 的 PATCH 改名/改描述", async (
   assert.equal(r.data.summary, "新的简介");
   assert.equal(r.data.visibility, "private");
   assert.equal(r.data.owner_id, "u-a");
-  assert.equal(r.data.is_personal_primary, undefined);
+  assert.equal(r.data.is_personal_primary, false);
   const labels = world.agents.find((a) => a.id === id).labels;
   assert.deepEqual(labels, { "plaza.visibility": "private", "plaza.owner_id": "u-a" });
   assert.ok((await homeNames(adapter.port, ta)).includes("答疑助手"));
@@ -416,7 +416,7 @@ test("http: 本人对 create_bot 私有 Bot 的 PATCH 改名/改描述", async (
   assert.equal(lastPatch.token, "token-admin", "普通员工 403 时管理员代改");
   assert.deepEqual(world.agents.find((a) => a.id === id).labels, { "plaza.visibility": "private", "plaza.owner_id": "u-a" });
   assert.equal(r2.data.visibility, "private");
-  assert.equal(r2.data.is_personal_primary, undefined);
+  assert.equal(r2.data.is_personal_primary, false);
 
   const writesBefore = (world.patches || []).length;
   for (const [who, token] of [["员工 B", tb], ["admin", tadm]]) {
@@ -458,4 +458,41 @@ test("http: 本人删除 create_bot 私有 Bot，主 Bot 与越权边界保持",
   assert.equal(world.kv.private_bot_meta?.[id], undefined, "private_bot_meta KV 已清理");
   assert.equal((await homeNames(adapter.port, ta)).includes("答疑"), false);
   assert.equal((await call(adapter.port, "GET", "/bot-plaza/bots/" + id, undefined, ta)).status, 403);
+});
+
+test("http: 仅含篡改字段的 PATCH 不得污染私有 Bot，随后本人仍可删除", async (t) => {
+  const { world, adapter, ta, tb, id } = await lifecycleSetup(t, "create-bot-tamper-");
+  const tamper = {
+    visibility: "public",
+    owner_id: "u-b",
+    is_personal_primary: true,
+    labels: { "plaza.visibility": "public", "plaza.personal_primary": "true" },
+  };
+  const writesBefore = (world.patches || []).length;
+  const r = await call(adapter.port, "PATCH", "/bot-plaza/bots/" + id, tamper, ta);
+  assert.equal(r.status, 200, JSON.stringify(r.data));
+  assert.equal(r.data.visibility, "private");
+  assert.equal(r.data.owner_id, "u-a");
+  assert.equal(r.data.is_personal_primary, false);
+  assert.equal((world.patches || []).length, writesBefore, "纯篡改请求不应写 control");
+  assert.deepEqual(world.agents.find((a) => a.id === id).labels, { "plaza.visibility": "private", "plaza.owner_id": "u-a" });
+  const persisted = await call(adapter.port, "GET", "/bot-plaza/bots/" + id, undefined, ta);
+  assert.equal(persisted.status, 200);
+  assert.equal(persisted.data.profile.visibility, "private");
+  assert.equal(persisted.data.profile.owner_id, "u-a");
+  assert.notEqual(persisted.data.profile.is_personal_primary, true);
+  assert.equal((await homeNames(adapter.port, tb)).includes("答疑"), false, "员工 B 侧边栏不可见");
+  assert.equal((await call(adapter.port, "GET", "/bot-plaza/bots/" + id, undefined, tb)).status, 403);
+
+  const mixed = await call(adapter.port, "PATCH", "/bot-plaza/bots/" + id, { name: "答疑改名", summary: "混合", ...tamper }, ta);
+  assert.equal(mixed.status, 200, JSON.stringify(mixed.data));
+  assert.equal(mixed.data.name, "答疑改名");
+  assert.equal(mixed.data.summary, "混合");
+  assert.equal(mixed.data.visibility, "private");
+  assert.equal(mixed.data.owner_id, "u-a");
+  assert.equal(mixed.data.is_personal_primary, false);
+
+  const del = await call(adapter.port, "DELETE", "/bot-plaza/bots/" + id, undefined, ta);
+  assert.equal(del.status, 200, JSON.stringify(del.data));
+  assert.equal(world.agents.find((a) => a.id === id).status, "archived");
 });

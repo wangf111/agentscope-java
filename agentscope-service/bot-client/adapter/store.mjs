@@ -174,7 +174,7 @@ export class PlazaStore {
     );
   }
 
-  upsertProfile(agentId, ownerId, fields = {}) {
+  upsertProfile(agentId, ownerId, fields = {}, options = {}) {
     const current = this.profile(agentId);
     this.state.profiles[agentId] = {
       ...current,
@@ -187,9 +187,12 @@ export class PlazaStore {
       memory_enabled: current.memory_enabled ?? 1,
       updated_at: now(),
     };
-    // 个人专属主 Bot 的私有归属标记（仅在显式传入时写入，不影响既有调用）。
-    for (const key of ["visibility", "is_personal_primary"]) {
-      if (fields[key] !== undefined) this.state.profiles[agentId][key] = fields[key];
+    // 私有归属等系统元字段只能由服务端内部调用（options.system === true）写入；
+    // 普通 profile 写入一律忽略，防止客户端请求污染权威判定。
+    if (options && options.system === true) {
+      for (const key of ["visibility", "is_personal_primary"]) {
+        if (fields[key] !== undefined) this.state.profiles[agentId][key] = fields[key];
+      }
     }
     this.save();
     return this.state.profiles[agentId];

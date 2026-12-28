@@ -94,7 +94,7 @@ export function createBotManagementService(deps) {
     store.upsertProfile(agentId, userId, {
       summary: description || "",
       visibility: "private",
-    });
+    }, { system: true });
     store.state.profiles[agentId].owner_id = String(userId);
     store.state.profiles[agentId].visibility = "private";
     delete store.state.profiles[agentId].is_personal_primary;

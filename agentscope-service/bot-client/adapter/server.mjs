@@ -1699,19 +1699,24 @@ async function handle(req, res) {
       return;
     }
     if (method === "PATCH" && !rest) {
-      const body = await readJson(req);
+      let body = await readJson(req);
+      // 无条件剥离客户端不得写入的系统元字段：可见性、归属、个人主 Bot 标记、labels 及任何 plaza.* 字段。
+      const rawBody = body && typeof body === "object" && !Array.isArray(body) ? body : {};
+      const body2 = {};
+      for (const [key, value] of Object.entries(rawBody)) {
+        if (["visibility", "owner_id", "ownerId", "is_personal_primary", "labels"].includes(key)) continue;
+        if (key.startsWith("plaza.")) continue;
+        body2[key] = value;
+      }
+      body = body2;
       // 本人的私有 Bot（个人主 Bot，或 create_bot 创建的本人私有 Bot）允许本人直接改名/改简介/改头像；其余 Bot 仍要求 bot_admin/admin。
       const wantsProfileEdit = body.name != null || body.summary != null || body.avatar_url != null;
-      const ownPrivateBot = wantsProfileEdit ? await primaryBotService.isOwnPrivateBot(user, agentId) : false;
-      const ownPersonalPrimary = ownPrivateBot ? await primaryBotService.isOwnPersonalPrimary(user, agentId) : false;
+      const targetMeta = await primaryBotService.privateMeta(user, agentId);
+      const targetPrivate = Boolean(targetMeta?.private);
+      const ownPrivateBot = targetPrivate && Boolean(targetMeta.owner_id) && targetMeta.owner_id === String(user.id);
+      const targetPersonalPrimary = targetPrivate && Boolean(targetMeta.personal);
       if (wantsProfileEdit && !ownPrivateBot) {
         requireEnterpriseRole(user, "bot_admin", "admin");
-      }
-      if (ownPrivateBot) {
-        // 私有归属不可篡改：忽略任何试图修改可见性、归属或 labels 的字段。
-        for (const key of ["visibility", "owner_id", "ownerId", "is_personal_primary", "labels", "plaza.visibility", "plaza.owner_id", "plaza.personal_primary"]) {
-          delete body[key];
-        }
       }
       let name = await agentName(user, agentId);
       if (body.name != null) {
@@ -1742,17 +1747,29 @@ async function handle(req, res) {
       } else {
         userRules = (await getUserBotPref(user.id, agentId))?.rules || "";
       }
-      const profilePatch = { ...body };
-      delete profilePatch.rules;
-      const profile = { ...store.upsertProfile(agentId, user.id, profilePatch), rules: userRules };
-      if (ownPrivateBot && store.state.profiles[agentId]) {
-        // 本人私有 Bot：可见性与归属始终锁定；个人主 Bot 标记保持不变，非主 Bot 不得被注入该标记。
-        store.state.profiles[agentId].visibility = "private";
-        store.state.profiles[agentId].owner_id = String(user.id);
-        if (!ownPersonalPrimary) delete store.state.profiles[agentId].is_personal_primary;
+      // 白名单：只有这些普通展示字段可以由 PATCH 写入 profile。
+      const profilePatch = {};
+      for (const key of ["summary", "avatar_url", "example_task"]) {
+        if (body[key] !== undefined) profilePatch[key] = body[key];
       }
-      store.save();
-      json(res, 200, { ...store.profile(agentId), rules: userRules, name, agent_id: agentId });
+      const hasProfileWrite = Object.keys(profilePatch).length > 0;
+      if (hasProfileWrite) store.upsertProfile(agentId, targetPrivate ? targetMeta.owner_id || user.id : user.id, profilePatch);
+      if (targetPrivate && store.state.profiles[agentId]) {
+        // 私有 Bot：无论请求体传什么，始终回到权威的可见性、归属与个人主 Bot 标记。
+        const stored = store.state.profiles[agentId];
+        stored.visibility = "private";
+        if (targetMeta.owner_id) stored.owner_id = String(targetMeta.owner_id);
+        if (targetPersonalPrimary) stored.is_personal_primary = true;
+        else stored.is_personal_primary = false;
+        store.save();
+      }
+      const out = { ...store.profile(agentId), rules: userRules, name, agent_id: agentId };
+      if (targetPrivate) {
+        out.visibility = "private";
+        if (targetMeta.owner_id) out.owner_id = String(targetMeta.owner_id);
+        out.is_personal_primary = targetPersonalPrimary;
+      }
+      json(res, 200, out);
       return;
     }
     if (method === "DELETE" && !rest) {
