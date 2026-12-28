@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { callForkMcpAppRpc, readForkMcpAppResource, resolveForkMcpApp } from "./forkMcpApps";
+import { isUnmatchedMcpAppError, shouldResolveMcpApp } from "./mcpAppEligibility";
 import {
   initializeResult,
   injectMcpAppCsp,
@@ -32,7 +33,7 @@ export function ForkMcpAppHost({
   const [frameSrc, setFrameSrc] = useState<string | undefined>(undefined);
 
   useEffect(() => {
-    if (!sessionId || !toolName) return;
+    if (!sessionId || !toolName || !shouldResolveMcpApp(toolName)) return;
     let cancelled = false;
     initializedRef.current = false;
     setHtml(null);
@@ -146,6 +147,7 @@ export function ForkMcpAppHost({
   if (!sessionId) return null;
   if (!supported && !error) return null;
   if (loading) return <div className="mcp-app-status">正在打开表单…</div>;
+  if (error && isUnmatchedMcpAppError(error)) return null;
   if (error) return <div className="mcp-app-status error">{error}</div>;
   if (!html) return null;
 

@@ -21,6 +21,9 @@ export async function resolveForkMcpApp(sessionId: string, toolName: string) {
   const res = await fetch(`/api/sessions/${encodeURIComponent(sessionId)}/mcp-apps/resolve?${params}`, {
     headers: headers(),
   });
+  if (!res.ok) {
+    return { supported: false, toolName };
+  }
   return readJson<{
     supported: boolean;
     toolName?: string;

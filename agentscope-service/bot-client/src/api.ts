@@ -206,6 +206,10 @@ export const api = {
       method: "POST",
       body: JSON.stringify({ content }),
     }),
+  botDelegations: (agentId: string) =>
+    request<any>(`/bot-plaza/bots/${encodeURIComponent(agentId)}/delegations`),
+  cancelDelegation: (delegationId: string) =>
+    request<any>(`/bot-plaza/delegations/${encodeURIComponent(delegationId)}/cancel`, { method: "POST", body: "{}" }),
   messages: (sessionId: string, agentId: string) =>
     request<any>(`/sessions/${sessionId}/messages?agent_id=${agentId}`),
   confirmTool: (

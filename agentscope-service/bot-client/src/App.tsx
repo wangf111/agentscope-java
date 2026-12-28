@@ -42,6 +42,8 @@ import { api, clearToken, getToken, setToken } from "./api";
 import bgiSsoLogo from "./assets/bgi-sso-logo.png";
 import { claimSsoTicket, sharedSsoBoot } from "./ssoBoot";
 import { startSerialPolling } from "./polling";
+import { DelegationPanel } from "./DelegationPanel";
+import { InlineMarkdown } from "./InlineMarkdown";
 import { ForkMcpAppHost, toolBlocks } from "./ForkMcpAppHost";
 import { groupFaces } from "./groupAvatar";
 import { GroupAvatar, Sidebar, type View } from "./Sidebar";
@@ -120,7 +122,7 @@ function BotBubble({
         </div>
       ) : null}
       {liveTool ? <div className="think-tool">{liveTool}</div> : null}
-      {text ? <div className="bubble-text">{text}</div> : null}
+      {text ? <div className="bubble-text"><InlineMarkdown text={text} /></div> : null}
     </div>
   );
 }
@@ -1328,6 +1330,7 @@ function BotChat({
           </strong>
         )}
       </div>
+      <DelegationPanel agentId={agentId} />
       {!detail?.session_id ? <div className="error" style={{ padding: "0 28px" }}>还没有可用会话，请先保存模型凭证。</div> : null}
       <div className="messages" ref={stick.ref} onScroll={stick.onScroll}>
         <div className="messages-inner" ref={stick.innerRef}>
@@ -1337,7 +1340,7 @@ function BotChat({
             <div className={`row${mine ? " me" : ""}`} key={msg.id || index}>
               {!mine ? <Avatar name={detail?.name || "B"} url={detail?.profile?.avatar_url} /> : null}
               {mine ? (
-                <div className="bubble me">{stripInjectedMemoryContext(textOf(msg.content))}</div>
+                <div className="bubble me"><InlineMarkdown text={stripInjectedMemoryContext(textOf(msg.content))} /></div>
               ) : (
                 <div className="bot-stack">
                   <BotBubble content={msg.content} />

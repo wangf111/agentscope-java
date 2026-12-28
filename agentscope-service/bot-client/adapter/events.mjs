@@ -127,7 +127,7 @@ export function deltaFrom(previous, next) {
 
 export function isInternalTurn(text) {
   const value = String(text || "");
-  return value.includes("你正在工作群「") || value.includes("请互相介绍并同步当前任务。");
+  return value.includes("你正在工作群「") || value.includes("请互相介绍并同步当前任务。") || value.includes("[DELEGATION_WAKE]");
 }
 
 export function isRunning(events) {
@@ -205,8 +205,10 @@ export function eventsToMessages(events, { includeInternal = false } = {}) {
     if (type === "user.message") {
       flushAssistant();
       closed = false;
-      skipInternal = !includeInternal && isInternalTurn(event.content);
-      if (skipInternal) continue;
+      const internal = !includeInternal && isInternalTurn(event.content);
+      const wakeOnly = internal && String(event.content || "").includes("[DELEGATION_WAKE]");
+      skipInternal = internal && !wakeOnly;
+      if (internal) continue;
       messages.push({
         id: String(event.id || event.seq),
         role: "user",

@@ -82,25 +82,25 @@ type ManagedRuntimeFenceValidator func(ctx context.Context, sessionID string,
 type TeamMemberActivityHook func(ctx context.Context, sessionID, status string)
 
 type Server struct {
-	accountDisableGuard     func(context.Context, string) error
-	oauthHTTPClient             *http.Client // Optional transport override for in-process provider tests.
-	connectorProbeClient        *http.Client // Optional HTTP client override for global connector probe tests.
-	connectorProbeAllowLoopback *bool        // Optional loopback override for global connector SSRF probe tests.
-	briefingHTTPClient          *http.Client // Optional HTTP client override for DingTalk briefing tests.
-	briefingWebhookURLOverride  string       // Optional endpoint override for DingTalk webhook tests.
+	accountDisableGuard         func(context.Context, string) error
+	oauthHTTPClient             *http.Client       // Optional transport override for in-process provider tests.
+	connectorProbeClient        *http.Client       // Optional HTTP client override for global connector probe tests.
+	connectorProbeAllowLoopback *bool              // Optional loopback override for global connector SSRF probe tests.
+	briefingHTTPClient          *http.Client       // Optional HTTP client override for DingTalk briefing tests.
+	briefingWebhookURLOverride  string             // Optional endpoint override for DingTalk webhook tests.
 	briefingOpenAPIBaseOverride string             // Optional endpoint override for DingTalk OpenAPI tests.
 	dwsAvatarManager            *dwsavatar.Manager // Per-user personal DingTalk DWS avatar process manager.
 	dwsBotReplyFn               DWSBotReplyFunc    // Optional Bot reply generator override for DWS tests.
-	channelWork             *ChannelWorkRuntime
-	cfg                     Config
-	db                      *DB
-	vaultKey                []byte
-	teamContextLookup        TeamContextLookup
-	runtimePoolStatsProvider RuntimePoolStatsProvider
-	executionContextLookup  ManagedExecutionContextLookup
-	managedRuntimeValidator ManagedRuntimeFenceValidator
-	teamMemberActivityHook  TeamMemberActivityHook
-	sharedKBContentLookup   func(ctx context.Context, storageKey string) (string, bool)
+	channelWork                 *ChannelWorkRuntime
+	cfg                         Config
+	db                          *DB
+	vaultKey                    []byte
+	teamContextLookup           TeamContextLookup
+	runtimePoolStatsProvider    RuntimePoolStatsProvider
+	executionContextLookup      ManagedExecutionContextLookup
+	managedRuntimeValidator     ManagedRuntimeFenceValidator
+	teamMemberActivityHook      TeamMemberActivityHook
+	sharedKBContentLookup       func(ctx context.Context, storageKey string) (string, bool)
 }
 
 // SetTeamContextLookup injects the runtime-store TeamContext lookup used by resolve.
@@ -219,6 +219,7 @@ func (s *Server) Register(r gin.IRouter) {
 	s.registerFiles(r)
 	s.registerInternal(r)
 	s.registerPlaza(r)
+	s.registerBotDelegations(r)
 }
 
 // VerifyToken validates a console JWT, letting the shared REST server accept

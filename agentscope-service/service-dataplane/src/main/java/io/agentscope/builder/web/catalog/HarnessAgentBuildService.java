@@ -504,6 +504,8 @@ public class HarnessAgentBuildService {
         b.middleware(new TurnModelOverrideMiddleware());
         if (controlPlaneClient != null) {
             b.middleware(
+                    new io.agentscope.builder.web.contextopt.BotDelegationGuidanceMiddleware());
+            b.middleware(
                     new io.agentscope.builder.web.contextopt.UserHotMemoryMiddleware(
                             controlPlaneClient,
                             session.id(),
@@ -536,6 +538,10 @@ public class HarnessAgentBuildService {
                         .registerTool(
                                 new io.agentscope.builder.web.contextopt.UserMemorySearchTool(
                                         controlPlaneClient, session.id(), agentId));
+                agent.getToolkit()
+                        .registerTool(
+                                new io.agentscope.builder.web.contextopt.BotDelegationTools(
+                                        controlPlaneClient, session.id()));
             }
         }
         log.info(
