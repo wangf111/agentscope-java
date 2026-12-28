@@ -34,9 +34,10 @@ type LoginSessionSnapshot struct {
 }
 
 type loginSession struct {
-	proc   *DeviceLoginProcess
-	status string
-	errMsg string
+	proc     *DeviceLoginProcess
+	status   string
+	errMsg   string
+	canceled bool // set when this session is stopped on purpose (unbind, emergency stop, replacement, shutdown)
 }
 
 type listenerHandle struct {
@@ -96,10 +97,17 @@ func (m *Manager) StartDeviceLogin(ctx context.Context, ownerUserID, profile str
 	}
 
 	m.mu.Lock()
-	if prev, ok := m.logins[ownerUserID]; ok && prev.proc != nil && prev.proc.Cancel != nil {
-		prev.proc.Cancel()
+	var prevCancel func()
+	if prev, ok := m.logins[ownerUserID]; ok {
+		prev.canceled = true
+		if prev.proc != nil {
+			prevCancel = prev.proc.Cancel
+		}
 	}
 	m.mu.Unlock()
+	if prevCancel != nil {
+		prevCancel()
+	}
 
 	proc, err := m.runner.StartDeviceLogin(ctx, dirs, profile)
 	if err != nil {
@@ -111,16 +119,37 @@ func (m *Manager) StartDeviceLogin(ctx context.Context, ownerUserID, profile str
 		status: "pending",
 	}
 	m.mu.Lock()
+	var replacedCancel func()
+	if prev, ok := m.logins[ownerUserID]; ok && prev != sess {
+		// A concurrent start stored another session while this one was launching.
+		prev.canceled = true
+		if prev.proc != nil {
+			replacedCancel = prev.proc.Cancel
+		}
+	}
 	m.logins[ownerUserID] = sess
 	m.mu.Unlock()
+	if replacedCancel != nil {
+		replacedCancel()
+	}
 
 	go func() {
 		waitErr := <-proc.Done
+		if m.loginStoppedOnPurpose(ownerUserID, sess) {
+			return
+		}
 		var statusRes AuthStatusResult
 		if waitErr == nil {
 			statusRes, waitErr = m.runner.AuthStatus(context.Background(), dirs)
+			if m.loginStoppedOnPurpose(ownerUserID, sess) {
+				return
+			}
 		}
 		m.mu.Lock()
+		if sess.canceled || m.logins[ownerUserID] != sess {
+			m.mu.Unlock()
+			return
+		}
 		if cur, ok := m.logins[ownerUserID]; ok && cur == sess {
 			if waitErr != nil {
 				cur.status = "failed"
@@ -139,6 +168,14 @@ func (m *Manager) StartDeviceLogin(ctx context.Context, ownerUserID, profile str
 	}()
 
 	return proc.Info, nil
+}
+
+// loginStoppedOnPurpose reports whether sess was cancelled on purpose or is no longer
+// the active login session for ownerUserID. Such a session must not write back a result.
+func (m *Manager) loginStoppedOnPurpose(ownerUserID string, sess *loginSession) bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return sess.canceled || m.logins[ownerUserID] != sess
 }
 
 // GetLoginSession returns the current device-login snapshot for ownerUserID.
@@ -233,6 +270,7 @@ func (m *Manager) StopOwnerListeners(ownerUserID string) {
 func (m *Manager) StopOwner(ownerUserID string) {
 	m.mu.Lock()
 	if sess, ok := m.logins[ownerUserID]; ok {
+		sess.canceled = true
 		if sess.proc != nil && sess.proc.Cancel != nil {
 			sess.proc.Cancel()
 		}

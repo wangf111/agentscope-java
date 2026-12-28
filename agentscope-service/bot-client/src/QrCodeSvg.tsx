@@ -174,7 +174,10 @@ function encodeQrMatrix(text: string): boolean[][] {
   // Alignment patterns
   for (const r0 of align) {
     for (const c0 of align) {
-      if (reserved[r0][c0]) continue;
+      // Skip only alignment centers that overlap a finder pattern.
+      // Timing modules on row 6 / column 6 are reserved, but version 7+
+      // still needs the alignment patterns centered on those timing lines.
+      if ((r0 === 6 && c0 === 6) || (r0 === 6 && c0 === size - 7) || (r0 === size - 7 && c0 === 6)) continue;
       for (let dr = -2; dr <= 2; dr++) {
         for (let dc = -2; dc <= 2; dc++) {
           const dark = Math.abs(dr) === 2 || Math.abs(dc) === 2 || (dr === 0 && dc === 0);

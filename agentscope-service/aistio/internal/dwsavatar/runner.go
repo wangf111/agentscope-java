@@ -118,7 +118,12 @@ func (r *ExecDWSRunner) StartDeviceLogin(ctx context.Context, dirs UserDirs, pro
 		args = append(args, "--profile", p)
 	}
 
-	procCtx, cancel := context.WithCancel(ctx)
+	// Detach the login process from the HTTP request that started it.
+	// The request context is cancelled when login/start returns, and tying
+	// procCtx to it sends SIGTERM to `dws auth login --device` immediately.
+	// Explicit Cancel still stops the process: replacement, emergency stop,
+	// unbind, and service shutdown all call DeviceLoginProcess.Cancel.
+	procCtx, cancel := context.WithCancel(context.WithoutCancel(ctx))
 	cmd := exec.Command(bin, args...)
 	cmd.Env = r.isolatedEnv(dirs)
 	stderrPipe, err := cmd.StderrPipe()
@@ -187,9 +192,6 @@ func (r *ExecDWSRunner) StartDeviceLogin(ctx context.Context, dirs UserDirs, pro
 	case <-time.After(15 * time.Second):
 		gracefulStop()
 		return nil, fmt.Errorf("等待 dws 设备流授权码超时（15s）")
-	case <-ctx.Done():
-		gracefulStop()
-		return nil, ctx.Err()
 	}
 }
 
