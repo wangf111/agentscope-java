@@ -643,6 +643,15 @@ img { display: block; }
   color: var(--text);
   border-bottom-left-radius: 6px;
 }
+.bubble.bot.live,
+.bubble.bot:has(.think) {
+  min-width: min(232px, 100%);
+}
+/* 外层 .bot-stack 宽度随内容收缩，百分比 min-width 会失效；让承载思考气泡的 bot-stack 自身具备最小宽度，气泡随之撑满。 */
+.bot-stack:has(> .bubble.bot.live),
+.bot-stack:has(> .bubble.bot > .think) {
+  min-width: min(232px, 100%);
+}
 .bubble.me {
   background: var(--me);
   color: #ffffff;
@@ -664,6 +673,7 @@ img { display: block; }
 
 /* --- Thinking / Reasoning Trace --- */
 .think { margin: 0 0 8px; }
+.think:last-child { margin-bottom: 0; }
 .think-toggle {
   display: inline-flex;
   align-items: center;
@@ -675,6 +685,8 @@ img { display: block; }
   font-size: 12px;
   font-weight: 500;
   line-height: 1;
+  white-space: nowrap;
+  flex-shrink: 0;
 }
 .think-toggle:hover { color: var(--text); }
 .think-dot {
@@ -682,6 +694,7 @@ img { display: block; }
   height: 6px;
   border-radius: 50%;
   background: var(--text-3);
+  flex-shrink: 0;
 }
 .bubble.live .think-dot {
   background: var(--accent);
@@ -698,6 +711,7 @@ img { display: block; }
   max-height: 220px;
   overflow: auto;
   white-space: pre-wrap;
+  overflow-wrap: break-word;
 }
 .think-tool {
   margin: 0 0 8px;
