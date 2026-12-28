@@ -292,6 +292,23 @@ func (s *Server) awaitDWSBotReplyFromDataPlane(
 	}
 }
 
+// loadDWSBaselineSeq reads the session's persisted events before this turn is posted
+// and returns the maximum seq. Any read/decode failure is returned as an explicit
+// baseline_seq_unavailable error instead of silently defaulting to 0.
+func (s *Server) loadDWSBaselineSeq(ctx context.Context, sessionID, agentOwner string) (int64, error) {
+	existing, err := s.fetchDWSSessionEvents(ctx, sessionID, agentOwner, nil)
+	if err != nil {
+		return 0, fmt.Errorf("baseline_seq_unavailable: %w", err)
+	}
+	var baselineSeq int64
+	for _, item := range existing {
+		if item.Seq > baselineSeq {
+			baselineSeq = item.Seq
+		}
+	}
+	return baselineSeq, nil
+}
+
 // invokeDWSBotReplyRuntime executes the target Bot's real managed-session turn via
 // control-plane FindOrCreateSession + PostSessionWakeEvent + data-plane event polling.
 func (s *Server) invokeDWSBotReplyRuntime(
@@ -323,13 +340,11 @@ func (s *Server) invokeDWSBotReplyRuntime(
 	}
 
 	// Capture baseline max seq before waking the session so we never consume prior turns.
-	var baselineSeq int64
-	if existing, fErr := s.fetchDWSSessionEvents(ctx, sess.SessionID, agentOwner, nil); fErr == nil {
-		for _, item := range existing {
-			if item.Seq > baselineSeq {
-				baselineSeq = item.Seq
-			}
-		}
+	// A failed baseline read must abort: treating it as 0 could leak an older turn's
+	// agent.message as this turn's reply.
+	baselineSeq, bErr := s.loadDWSBaselineSeq(ctx, sess.SessionID, agentOwner)
+	if bErr != nil {
+		return "", bErr
 	}
 
 	prompt := buildDWSBotPrompt(actionMode, route, ev)
@@ -369,6 +384,8 @@ func classifyDWSBotReplyError(err error) (category string, summary string) {
 		return "quota_exceeded", "目标 Bot 调用配额不足"
 	case strings.Contains(msg, "agent_not_found"):
 		return "agent_not_found", "未找到目标 Bot 或缺少归属人"
+	case strings.Contains(msg, "baseline_seq_unavailable"):
+		return "baseline_unavailable", "读取目标 Bot 会话事件基线失败"
 	case strings.Contains(msg, "builder_data_url not configured"):
 		return "data_plane_unconfigured", "未配置数据面服务地址"
 	default:

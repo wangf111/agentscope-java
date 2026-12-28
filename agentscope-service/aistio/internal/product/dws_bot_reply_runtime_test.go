@@ -17,10 +17,11 @@ package product
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"sync"
@@ -249,7 +250,7 @@ func TestDWSBotReplyRuntime_EndToEnd_RealPath_FallbackSchemeA_And_IdentityBackfi
 		}
 	}
 	if _, err := db.Pool.Exec(ctx, `
-		INSERT INTO cp.environments(environment_id, owner_id, name, kind, config_json, created_at, updated_at)
+		INSERT INTO cp.environments(environment_id, owner_id, name, type, config_json, created_at, updated_at)
 		VALUES($1, $2, 'default-env', 'local', '{}', 0, 0)
 	`, envID, botOwnerID); err != nil {
 		t.Fatal(err)
@@ -265,6 +266,8 @@ func TestDWSBotReplyRuntime_EndToEnd_RealPath_FallbackSchemeA_And_IdentityBackfi
 	var dpMu sync.Mutex
 	sessionEvents := make(map[string][]dwsSessionEventDTO)
 	var failMode atomic.Bool
+	var baselineFail500 atomic.Bool
+	var postCount atomic.Int32
 	var postedPrompts []string
 	var seenSessionIDs []string
 
@@ -286,6 +289,10 @@ func TestDWSBotReplyRuntime_EndToEnd_RealPath_FallbackSchemeA_And_IdentityBackfi
 		switch r.Method {
 		case http.MethodGet:
 			afterStr := r.URL.Query().Get("after")
+			if afterStr == "" && baselineFail500.Load() {
+				http.Error(w, "baseline read failed", http.StatusInternalServerError)
+				return
+			}
 			all := sessionEvents[sid]
 			var out []dwsSessionEventDTO
 			if afterStr == "" {
@@ -312,6 +319,7 @@ func TestDWSBotReplyRuntime_EndToEnd_RealPath_FallbackSchemeA_And_IdentityBackfi
 			if len(body.Events) > 0 {
 				prompt, _ = body.Events[0].Payload["text"].(string)
 			}
+			postCount.Add(1)
 			postedPrompts = append(postedPrompts, prompt)
 			seenSessionIDs = append(seenSessionIDs, sid)
 			nextSeq := int64(len(sessionEvents[sid])) + 1
@@ -390,7 +398,11 @@ func TestDWSBotReplyRuntime_EndToEnd_RealPath_FallbackSchemeA_And_IdentityBackfi
 	`, aliceID).Scan(&auditDetail); err != nil {
 		t.Fatalf("expected identity_backfill audit row: %v", err)
 	}
-	if !strings.Contains(auditDetail, `"hasOpenDingTalkId":true`) || strings.Contains(auditDetail, "D-E2E-999") || strings.Contains(auditDetail, "实测员工") {
+	var auditFlags map[string]any
+	if err := json.Unmarshal([]byte(auditDetail), &auditFlags); err != nil {
+		t.Fatalf("decode audit detail: %v", err)
+	}
+	if auditFlags["hasOpenDingTalkId"] != true || auditFlags["hasDisplayName"] != true || strings.Contains(auditDetail, "D-E2E-999") || strings.Contains(auditDetail, "实测员工") {
 		t.Fatalf("identity_backfill audit must be sanitized booleans only, got: %s", auditDetail)
 	}
 
@@ -439,6 +451,86 @@ func TestDWSBotReplyRuntime_EndToEnd_RealPath_FallbackSchemeA_And_IdentityBackfi
 	if len(seenSessionIDs) != 2 || seenSessionIDs[0] != seenSessionIDs[1] {
 		t.Fatalf("expected multi-turn session reuse, got sessionIDs=%v", seenSessionIDs)
 	}
+	sharedSessionID := seenSessionIDs[0]
+
+	// Session must be created under the target Bot's real cp.agents.owner_id with externalKey dws|owner|conv|agent.
+	var sessOwner, sessAgent, sessExternalKey string
+	if err := db.Pool.QueryRow(ctx, `SELECT owner_id, agent_id, COALESCE(external_key, '') FROM sessions WHERE session_id = $1`, sharedSessionID).Scan(&sessOwner, &sessAgent, &sessExternalKey); err != nil {
+		t.Fatalf("load managed session row: %v", err)
+	}
+	wantKey := fmt.Sprintf("dws|%s|%s|%s", aliceID, "cid-real-1", agentID)
+	if sessOwner != botOwnerID || sessAgent != agentID || sessExternalKey != wantKey {
+		t.Fatalf("unexpected session binding: owner=%q agent=%q externalKey=%q (want owner=%q agent=%q key=%q)", sessOwner, sessAgent, sessExternalKey, botOwnerID, agentID, wantKey)
+	}
+
+	assertRealDraft := func(label, draftID, wantKind string, turn int) {
+		t.Helper()
+		var kind, status, suggested string
+		if err := db.Pool.QueryRow(ctx, `SELECT kind, status, suggested_reply FROM cp.dws_avatar_drafts WHERE id = $1`, draftID).Scan(&kind, &status, &suggested); err != nil {
+			t.Fatalf("%s: load draft: %v", label, err)
+		}
+		want := fmt.Sprintf("真实大模型答复 #%d", turn)
+		if kind != wantKind || status != "pending" || suggested != want {
+			t.Fatalf("%s: expected kind=%s pending suggested=%q, got kind=%s status=%s suggested=%q", label, wantKind, want, kind, status, suggested)
+		}
+	}
+
+	// draft_confirm: real Bot suggested reply persisted, no external send, same session reused.
+	if _, err := db.Pool.Exec(ctx, `UPDATE cp.dws_event_routes SET action_mode = 'draft_confirm' WHERE id = $1`, routeID); err != nil {
+		t.Fatal(err)
+	}
+	sentBeforeDraft := len(runner.sentReqs)
+	resDraft, err := s.processDWSInboundEvent(ctx, aliceID, dwsavatar.InboundEvent{
+		EventID: "ev-real-draft", MessageID: "msg-real-draft", TriggerSource: dwsavatar.TriggerO2OAll,
+		ConversationID: "cid-real-1", SenderOpenDingTalkID: "D-EXT-1", SenderName: "外部同事", Content: "帮我拟一条回复",
+	}, time.Now().UTC())
+	if err != nil || resDraft.Decision != "draft" || resDraft.DraftID == "" {
+		t.Fatalf("draft_confirm failed: res=%+v err=%v", resDraft, err)
+	}
+	assertRealDraft("draft_confirm", resDraft.DraftID, "draft", 3)
+	if len(runner.sentReqs) != sentBeforeDraft {
+		t.Fatalf("draft_confirm must not send externally")
+	}
+	dpMu.Lock()
+	lastPrompt := postedPrompts[len(postedPrompts)-1]
+	dpMu.Unlock()
+	if !strings.Contains(lastPrompt, "建议回复正文") {
+		t.Fatalf("draft_confirm prompt not used: %q", lastPrompt)
+	}
+
+	// summary_only: real Bot summary persisted as kind=summary, same session reused.
+	if _, err := db.Pool.Exec(ctx, `UPDATE cp.dws_event_routes SET action_mode = 'summary_only' WHERE id = $1`, routeID); err != nil {
+		t.Fatal(err)
+	}
+	resSummary, err := s.processDWSInboundEvent(ctx, aliceID, dwsavatar.InboundEvent{
+		EventID: "ev-real-summary", MessageID: "msg-real-summary", TriggerSource: dwsavatar.TriggerO2OAll,
+		ConversationID: "cid-real-1", SenderOpenDingTalkID: "D-EXT-1", SenderName: "外部同事", Content: "请汇总一下这周的安排",
+	}, time.Now().UTC())
+	if err != nil || resSummary.Decision != "summary" || resSummary.DraftID == "" {
+		t.Fatalf("summary_only failed: res=%+v err=%v", resSummary, err)
+	}
+	assertRealDraft("summary_only", resSummary.DraftID, "summary", 4)
+	dpMu.Lock()
+	lastPrompt = postedPrompts[len(postedPrompts)-1]
+	allSameSession := true
+	for _, sid := range seenSessionIDs {
+		if sid != sharedSessionID {
+			allSameSession = false
+		}
+	}
+	nSessions := len(seenSessionIDs)
+	dpMu.Unlock()
+	if !strings.Contains(lastPrompt, "简短的消息摘要") {
+		t.Fatalf("summary_only prompt not used: %q", lastPrompt)
+	}
+	if nSessions != 4 || !allSameSession {
+		t.Fatalf("expected all 4 turns to reuse session %s, got %v", sharedSessionID, seenSessionIDs)
+	}
+
+	// Back to direct_reply for the failure-path turns.
+	if _, err := db.Pool.Exec(ctx, `UPDATE cp.dws_event_routes SET action_mode = 'direct_reply' WHERE id = $1`, routeID); err != nil {
+		t.Fatal(err)
+	}
 
 	// Turn 3: Scheme A fallback on Bot error -> NO external message sent, bot_reply_failed audit + pending draft created
 	failMode.Store(true)
@@ -472,5 +564,181 @@ func TestDWSBotReplyRuntime_EndToEnd_RealPath_FallbackSchemeA_And_IdentityBackfi
 	if err := db.Pool.QueryRow(ctx, "SELECT COUNT(*) FROM cp.dws_avatar_audit_logs WHERE owner_user_id = $1 AND event_type = 'bot_reply_failed'", aliceID).Scan(&failAuditCount); err != nil || failAuditCount < 1 {
 		t.Fatalf("expected bot_reply_failed audit row, count=%d err=%v", failAuditCount, err)
 	}
-	_ = errors.New // keep errors imported if needed
+	// Turn 4: baseline GET returns 500 -> must abort before posting, never reuse old-turn reply,
+	// and follow Scheme A (no external send, bot_reply_failed audit, pending draft).
+	failMode.Store(false)
+	baselineFail500.Store(true)
+	postsBefore := postCount.Load()
+	sentBefore = len(runner.sentReqs)
+	res4, err := s.processDWSInboundEvent(ctx, aliceID, dwsavatar.InboundEvent{
+		EventID: "ev-real-4", MessageID: "msg-real-4", TriggerSource: dwsavatar.TriggerO2OAll,
+		ConversationID: "cid-real-1", SenderOpenDingTalkID: "D-EXT-1", SenderName: "外部同事", Content: "基线读取失败场景",
+	}, time.Now().UTC())
+	baselineFail500.Store(false)
+	if err != nil {
+		t.Fatalf("turn 4 baseline failure returned err: %v", err)
+	}
+	if res4.Decision != "draft" || res4.Reason != "bot_reply_failed" || res4.DraftID == "" {
+		t.Fatalf("expected scheme A draft fallback on baseline failure, got %+v", res4)
+	}
+	if postCount.Load() != postsBefore {
+		t.Fatalf("baseline failure must abort before posting wake event: posts %d -> %d", postsBefore, postCount.Load())
+	}
+	if len(runner.sentReqs) != sentBefore {
+		t.Fatalf("baseline failure must NEVER send external message")
+	}
+	if err := db.Pool.QueryRow(ctx, "SELECT suggested_reply FROM cp.dws_avatar_drafts WHERE id = $1", res4.DraftID).Scan(&draftSuggested); err != nil {
+		t.Fatalf("load baseline-failure draft: %v", err)
+	}
+	if !strings.Contains(draftSuggested, "读取目标 Bot 会话事件基线失败") || strings.Contains(draftSuggested, "真实大模型答复") {
+		t.Fatalf("unexpected baseline-failure draft suggested_reply: %q", draftSuggested)
+	}
+	var baselineAudit string
+	if err := db.Pool.QueryRow(ctx, `SELECT detail_json::text FROM cp.dws_avatar_audit_logs WHERE owner_user_id = $1 AND event_type = 'bot_reply_failed' ORDER BY created_at DESC LIMIT 1`, aliceID).Scan(&baselineAudit); err != nil {
+		t.Fatalf("expected bot_reply_failed audit: %v", err)
+	}
+	var baselineFlags map[string]any
+	if err := json.Unmarshal([]byte(baselineAudit), &baselineFlags); err != nil {
+		t.Fatalf("decode baseline audit: %v", err)
+	}
+	if baselineFlags["errorCategory"] != "baseline_unavailable" {
+		t.Fatalf("expected baseline_unavailable audit category, got %s", baselineAudit)
+	}
+}
+
+func TestDWSBotReplyRuntime_BaselineReadFailureReturnsError(t *testing.T) {
+	t.Run("http_500", func(t *testing.T) {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			http.Error(w, "boom", http.StatusInternalServerError)
+		}))
+		defer srv.Close()
+		s := &Server{cfg: Config{DataURL: srv.URL, InternalToken: "tok"}, dwsBotReplyHTTPClient: srv.Client()}
+		seq, err := s.loadDWSBaselineSeq(context.Background(), "sess-b", "owner-b")
+		if err == nil || seq != 0 {
+			t.Fatalf("expected baseline error, got seq=%d err=%v", seq, err)
+		}
+		if cat, _ := classifyDWSBotReplyError(err); cat != "baseline_unavailable" {
+			t.Fatalf("expected baseline_unavailable, got %q (%v)", cat, err)
+		}
+	})
+	t.Run("connection_failure", func(t *testing.T) {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {}))
+		client := srv.Client()
+		url := srv.URL
+		srv.Close()
+		s := &Server{cfg: Config{DataURL: url, InternalToken: "tok"}, dwsBotReplyHTTPClient: client}
+		_, err := s.loadDWSBaselineSeq(context.Background(), "sess-b", "owner-b")
+		if err == nil {
+			t.Fatalf("expected connection failure error")
+		}
+		if cat, _ := classifyDWSBotReplyError(err); cat != "baseline_unavailable" {
+			t.Fatalf("expected baseline_unavailable, got %q (%v)", cat, err)
+		}
+	})
+	t.Run("ok_returns_max_seq", func(t *testing.T) {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			_ = json.NewEncoder(w).Encode([]dwsSessionEventDTO{{Seq: 3}, {Seq: 7}, {Seq: 5}})
+		}))
+		defer srv.Close()
+		s := &Server{cfg: Config{DataURL: srv.URL, InternalToken: "tok"}, dwsBotReplyHTTPClient: srv.Client()}
+		seq, err := s.loadDWSBaselineSeq(context.Background(), "sess-b", "owner-b")
+		if err != nil || seq != 7 {
+			t.Fatalf("expected seq 7, got %d err=%v", seq, err)
+		}
+	})
+}
+
+// TestDWSIdentityBackfill_ExecRunnerStderrNoise_RestorePersistsPG drives the real
+// ExecDWSRunner against a fake dws executable that writes stderr noise, through
+// RestoreConnectedDWSAccounts, and asserts PG persistence plus sanitized audit.
+func TestDWSIdentityBackfill_ExecRunnerStderrNoise_RestorePersistsPG(t *testing.T) {
+	db, st := openTestBriefingDB(t)
+	ctx := t.Context()
+
+	ownerID := shortID("u-dws-exec-")
+	if _, err := db.Pool.Exec(ctx, "INSERT INTO users(user_id,username,display_name,password_hash,created_at) VALUES($1,$1,$1,'unused',0) ON CONFLICT DO NOTHING", ownerID); err != nil {
+		t.Fatal(err)
+	}
+
+	binDir := t.TempDir()
+	argsLog := filepath.Join(binDir, "args.log")
+	fake := filepath.Join(binDir, "fake-dws")
+	script := `#!/usr/bin/env bash
+printf '%s\n' "$*" >> "` + argsLog + `"
+if [[ "$1" == "--version" ]]; then
+  echo 'dws v1.0.74-fake'
+  exit 0
+fi
+if [[ "$1" == "auth" && "$2" == "status" ]]; then
+  echo '[warn] stderr notice before status' >&2
+  echo '{"authenticated":true,"corp_id":"ding-exec","user_id":"staff-exec","user_name":"状态姓名"}'
+  exit 0
+fi
+if [[ "$1" == "contact" && "$2" == "user" && "$3" == "get-self" ]]; then
+  echo '[info] stderr noise from get-self' >&2
+  echo 'NOTICE: loading profile'
+  echo '{"ok":true,"result":[{"orgEmployeeModel":{"openDingTalkId":"D-EXEC-4242","orgUserName":"通讯录姓名","userId":"staff-exec","corpId":"ding-exec"}}]}'
+  exit 0
+fi
+if [[ "$1" == "event" && "$2" == "consume" ]]; then
+  echo '[event] ready' >&2
+  trap 'exit 0' TERM
+  while true; do sleep 0.2 & wait $!; done
+fi
+exit 1
+`
+	if err := os.WriteFile(fake, []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	mgr := dwsavatar.NewManager(dwsavatar.NewExecDWSRunner(fake), t.TempDir())
+	defer mgr.Close()
+
+	s := &Server{
+		db:               db,
+		cfg:              DefaultConfig(),
+		vaultKey:         vaultKey("dws-vault-master-key", "jwt-secret"),
+		dwsAvatarManager: mgr,
+	}
+	s.SetChannelWorkRuntime(&ChannelWorkRuntime{Store: st})
+
+	if _, err := db.Pool.Exec(ctx, `
+		INSERT INTO cp.dws_avatar_accounts (owner_user_id, status, corp_id, dingtalk_user_id, open_dingtalk_id, display_name)
+		VALUES ($1, 'connected', 'ding-exec', 'staff-exec', '', '')
+	`, ownerID); err != nil {
+		t.Fatal(err)
+	}
+
+	s.RestoreConnectedDWSAccounts(ctx)
+	mgr.StopOwnerListeners(ownerID)
+
+	var openID, displayName string
+	if err := db.Pool.QueryRow(ctx, `SELECT open_dingtalk_id, display_name FROM cp.dws_avatar_accounts WHERE owner_user_id = $1`, ownerID).Scan(&openID, &displayName); err != nil {
+		t.Fatal(err)
+	}
+	if openID != "D-EXEC-4242" || displayName != "状态姓名" {
+		t.Fatalf("expected persisted identity from real ExecDWSRunner, got open=%q name=%q", openID, displayName)
+	}
+	rawArgs, err := os.ReadFile(argsLog)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(rawArgs), "contact user get-self -f json") {
+		t.Fatalf("expected fake dws get-self invocation, got: %s", string(rawArgs))
+	}
+	var detail string
+	if err := db.Pool.QueryRow(ctx, `
+		SELECT detail_json::text FROM cp.dws_avatar_audit_logs
+		WHERE owner_user_id = $1 AND event_type = 'identity_backfill'
+		ORDER BY created_at DESC LIMIT 1
+	`, ownerID).Scan(&detail); err != nil {
+		t.Fatalf("expected identity_backfill audit row: %v", err)
+	}
+	var auditFlags map[string]any
+	if err := json.Unmarshal([]byte(detail), &auditFlags); err != nil {
+		t.Fatalf("decode audit detail: %v", err)
+	}
+	if auditFlags["hasOpenDingTalkId"] != true || auditFlags["hasDisplayName"] != true || strings.Contains(detail, "D-EXEC-4242") || strings.Contains(detail, "状态姓名") || strings.Contains(detail, "通讯录姓名") {
+		t.Fatalf("identity_backfill audit must contain booleans only, got: %s", detail)
+	}
 }
