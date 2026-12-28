@@ -53,6 +53,11 @@ import {
   toolStepsFromContent,
   type ToolStep,
 } from "./toolSteps";
+import {
+  mergeConsecutiveAssistantMessages,
+  persistedCurrentTurnContent,
+  suppressedHistoryBubbleIndexes,
+} from "./assistantBubbles";
 import { groupFaces } from "./groupAvatar";
 import { GroupAvatar, Sidebar, type View } from "./Sidebar";
 import { useStickToBottom } from "./stickToBottom";
@@ -881,6 +886,8 @@ function BotChat({
   const abortedToolUseIdsRef = useRef<Set<string>>(new Set());
   const seenPendingConfirmIdsRef = useRef<Set<string>>(new Set());
   const fileRef = useRef<HTMLInputElement>(null);
+  // 本轮开始前已存在的消息 id：发送时记录，避免发送后、本轮用户消息刷新进来之前误抑制上一轮助手气泡。
+  const turnBaselineIdsRef = useRef<Set<string> | null>(null);
   const pendingConfirmations = collectPendingConfirmations(liveConfirmations, messages);
   const stick = useStickToBottom(
     agentId,
@@ -925,9 +932,8 @@ function BotChat({
     }
     if (sessionRef.current) {
       const data = await api.messages(sessionRef.current, agentId);
-      const next = applyAbortedConfirmationIdsToMessages<any>(
-        data.messages || [],
-        abortedToolUseIdsRef.current,
+      const next = mergeConsecutiveAssistantMessages(
+        applyAbortedConfirmationIdsToMessages<any>(data.messages || [], abortedToolUseIdsRef.current),
       );
       setMessages(next);
       if (typeof data.is_running === "boolean") setBusy(data.is_running);
@@ -955,6 +961,7 @@ function BotChat({
     setLiveConfirmations([]);
     setConfirmPopoverCollapsed(false);
     setBusy(false);
+    turnBaselineIdsRef.current = null;
     setMemoryNotices({ facts: [], pendingSuggestionsCount: 0, autoMemoryMode: "auto" });
     setConfirmNoticeDismissed(false);
     void refreshMemoryNotices("");
@@ -1045,7 +1052,6 @@ function BotChat({
                 void onRefresh().catch(() => undefined);
               }
             } else if (type === "RUN_INTERRUPTED" || type === "turn_aborted") {
-              setBusy(false);
               setInterrupting(false);
               setLiveToolSteps((prev) => markRunningStepsFailed(prev));
               setLiveConfirmations((prev) => {
@@ -1060,15 +1066,24 @@ function BotChat({
                 }
                 return abortPendingConfirmationsInMessages(prev);
               });
-            } else if (type === "REPLY_END") {
-              setBusy(false);
-              setInterrupting(false);
-              setLiveToolSteps([]);
+              // 先把历史中断结果（含「已停止生成」）加载进来，再清掉 live 内容并结束运行态，避免丢内容或残留第二个气泡。
               await load(false).catch(() => undefined);
               setLiveThinking("");
               setLiveText("");
               setLiveToolSteps([]);
               setLiveConfirmations([]);
+              setBusy(false);
+              turnBaselineIdsRef.current = null;
+            } else if (type === "REPLY_END") {
+              setInterrupting(false);
+              // 先把最终历史消息加载并替换进列表，再清空 live 内容并结束运行态，收尾瞬间不会同时出现两个「思考过程」。
+              await load(false).catch(() => undefined);
+              setLiveThinking("");
+              setLiveText("");
+              setLiveToolSteps([]);
+              setLiveConfirmations([]);
+              setBusy(false);
+              turnBaselineIdsRef.current = null;
               await onRefresh().catch(() => undefined);
             }
           }
@@ -1120,6 +1135,7 @@ function BotChat({
       return;
     }
     setSending(true);
+    turnBaselineIdsRef.current = new Set(messages.map((msg) => String(msg?.id ?? "")));
     setBusy(true);
     setLiveThinking("");
     setLiveText("");
@@ -1191,15 +1207,34 @@ function BotChat({
       for (const id of pendingIds) abortedToolUseIdsRef.current.add(id);
       setLiveConfirmations((prev) => abortPendingConfirmations(prev));
       setMessages((prev) => abortPendingConfirmationsInMessages(prev));
+      // 先加载历史中断结果，再清 live 内容并结束运行态。
+      await load(false).catch(() => undefined);
+      setLiveThinking("");
+      setLiveText("");
+      setLiveToolSteps([]);
+      setLiveConfirmations([]);
       setBusy(false);
       setInterrupting(false);
-      setLiveToolSteps([]);
+      turnBaselineIdsRef.current = null;
     } catch (err) {
       setInterrupting(false);
       onError(err instanceof Error ? err.message : "打断失败");
     }
   }
 
+  // 本轮仍在进行（运行中，或 live 气泡仍在显示本轮内容）时，本轮已落库 assistant 的重复气泡下标。
+  const currentTurnSuppressed = suppressedHistoryBubbleIndexes(messages, {
+    active: Boolean(running || liveThinking || liveText || liveToolSteps.length),
+    baselineIds: turnBaselineIdsRef.current,
+  });
+  const persistedTurn = persistedCurrentTurnContent(messages, currentTurnSuppressed);
+  // live 内容为空（例如运行中刷新页面、流从最新事件开始）时，用本轮已落库内容兜底，避免思考/工具步骤丢失。
+  const liveThinkingShown = liveThinking || (currentTurnSuppressed.size ? persistedTurn.thinking : "");
+  const liveTextShown = liveText || (currentTurnSuppressed.size ? persistedTurn.text : "");
+  const liveToolStepsShown =
+    liveToolSteps.length || !currentTurnSuppressed.size
+      ? liveToolSteps
+      : toolStepsFromContent(persistedTurn.tools.map((tool) => ({ ...tool, type: "tool" })));
   return (
     <>
       <div className="chat-top">
@@ -1232,20 +1267,30 @@ function BotChat({
       {!detail?.session_id ? <div className="error" style={{ padding: "0 28px" }}>还没有可用会话，请先保存模型凭证。</div> : null}
       <div className="messages" ref={stick.ref} onScroll={stick.onScroll}>
         <div className="messages-inner" ref={stick.innerRef}>
-        {messages.length ? messages.map((msg, index) => {
+        {messages.length ? (() => {
+        // 本轮仍在进行（运行中，或 live 气泡仍在显示本轮内容）时，抑制本轮已落库 assistant 的重复气泡本身；
+        // 该消息下的确认卡与 MCP App 仍照常渲染。
+        const suppressedBubbles = currentTurnSuppressed;
+        return messages.map((msg, index) => {
           const mine = msg.role === "user" || msg.name === "user";
+          const suppressBubble = !mine && suppressedBubbles.has(index);
+          const confirmations = mine ? [] : confirmationBlocks(msg.content);
+          const mcpTools = mine ? [] : toolBlocks(msg.content);
+          if (suppressBubble && confirmations.length === 0 && mcpTools.length === 0) return null;
           return (
-            <div className={`row${mine ? " me" : ""}`} key={msg.id || index}>
+            <div className={`row${mine ? " me" : ""}${suppressBubble ? " bubble-suppressed" : ""}`} key={msg.id || index}>
               {!mine ? <Avatar name={detail?.name || "B"} url={detail?.profile?.avatar_url} /> : null}
               {mine ? (
                 <div className="bubble me"><InlineMarkdown text={stripInjectedMemoryContext(textOf(msg.content))} /></div>
               ) : (
                 <div className="bot-stack">
-                  <BotBubble
-                    content={msg.content}
-                    hideToolSteps={running && liveToolSteps.length > 0 && index === messages.length - 1}
-                  />
-                  {confirmationBlocks(msg.content).map((conf) => (
+                  {suppressBubble ? null : (
+                    <BotBubble
+                      content={msg.content}
+                      hideToolSteps={running && liveToolSteps.length > 0 && index === messages.length - 1}
+                    />
+                  )}
+                  {confirmations.map((conf) => (
                     <ToolConfirmationCard
                       key={`${msg.id || index}-conf-${conf.toolUseId}`}
                       item={conf}
@@ -1254,7 +1299,7 @@ function BotChat({
                       onFocusDock={() => setConfirmPopoverCollapsed(false)}
                     />
                   ))}
-                  {toolBlocks(msg.content).map((tool, toolIndex) => (
+                  {mcpTools.map((tool, toolIndex) => (
                     <ForkMcpAppHost
                       key={`${msg.id || index}-${tool.toolName}-${toolIndex}`}
                       sessionId={detail?.session_id}
@@ -1267,7 +1312,8 @@ function BotChat({
               )}
             </div>
           );
-        }) : <div className="empty">给 {detail?.name || "Bot"} 发一条消息开始对话</div>}
+        });
+        })() : <div className="empty">给 {detail?.name || "Bot"} 发一条消息开始对话</div>}
         {!running && (memoryNotices.facts.length > 0 || memoryUndoToast || (memoryNotices.autoMemoryMode === "confirm" && memoryNotices.pendingSuggestionsCount > 0 && !confirmNoticeDismissed)) ? (
           <div className="um-chat-notices" data-testid="um-chat-notices">
             {memoryNotices.facts.map((fact: any) => {
@@ -1365,11 +1411,11 @@ function BotChat({
             <div className="row">
               <Avatar name={detail?.name || "B"} url={detail?.profile?.avatar_url} />
               <div className="bot-stack">
-                {running || liveThinking || liveText ? (
+                {running || liveThinking || liveText || liveThinkingShown || liveTextShown ? (
                   <BotBubble
-                    liveThinking={liveThinking}
-                    liveText={liveText}
-                    liveToolSteps={liveToolSteps}
+                    liveThinking={liveThinkingShown}
+                    liveText={liveTextShown}
+                    liveToolSteps={liveToolStepsShown}
                     running={running}
                   />
                 ) : null}
