@@ -223,6 +223,8 @@ async function startMockControl(world) {
       const parsed = body ? JSON.parse(body) : {};
       const token = String(req.headers.authorization || "").replace(/^Bearer /, "");
       const p = url.pathname;
+      world.upstream = world.upstream || [];
+      world.upstream.push(req.method + " " + p);
       if (p === "/api/auth/login" && req.method === "POST") {
         const t = LOGIN[parsed.username];
         if (!t) return send(401, { error: "bad credentials" });
@@ -363,7 +365,7 @@ async function startAdapter(controlPort, dataDir, { pg = false } = {}) {
 }
 
 async function stopAdapter(child) {
-  if (!child || child.exitCode !== null) return;
+  if (!child || child.exitCode !== null || child.signalCode !== null) return;
   await new Promise((resolve) => {
     child.once("exit", resolve);
     child.kill("SIGTERM");
@@ -545,4 +547,143 @@ test("http: 老账号 primary 指向公共「资料助手」，补建个人主 B
   assert.equal(world.events["sess-old"].length, 2);
   assert.equal(world.chats.filter((c) => c.id === "chat-old").length, 1);
   assert.equal(world.agents.find((x) => x.id === "pub-zl").status, "active");
+});
+
+// ---------------------------------------------------------------------------
+// QA 打回回归：B1 会话跨用户越权 / B2 广场上架泄露私有主 Bot
+// ---------------------------------------------------------------------------
+
+async function rawStatus(port, method, pathname, token) {
+  const res = await fetch("http://127.0.0.1:" + port + pathname, {
+    method,
+    headers: { Authorization: "Bearer " + token },
+  });
+  await res.text();
+  return res.status;
+}
+
+test("http B1: 仅凭 session_id 跨用户读写/中断他人私有主 Bot 会话一律 403 且 0 上游调用", async (t) => {
+  const world = createWorld();
+  const ctl = await startMockControl(world);
+  const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), "primary-bot-b1-"));
+  const adapter = await startAdapter(ctl.port, dataDir);
+  t.after(async () => {
+    await stopAdapter(adapter.child);
+    await new Promise((r) => ctl.server.close(r));
+    fs.rmSync(dataDir, { recursive: true, force: true });
+  });
+  const ta = await login(adapter.port, "empa");
+  const tb = await login(adapter.port, "empb");
+  const tadm = await login(adapter.port, "admin");
+  const homeA = await call(adapter.port, "GET", "/bot-plaza/home", undefined, ta);
+  await call(adapter.port, "GET", "/bot-plaza/home", undefined, tb);
+  await call(adapter.port, "GET", "/bot-plaza/home", undefined, tadm);
+  const pa = homeA.data.primary_bot_id;
+  const card = homeA.data.bots.find((b) => b.agent_id === pa);
+  const sid = card.session_id;
+  const chat = world.chats.find((c) => c.sessionId === sid);
+  assert.ok(sid && chat, "A 私有主 Bot 会话已建立");
+  const rt = chat.runtimeSessionId;
+  const chatBody = (sessionId) => ({ session_id: sessionId, input: { name: "user", role: "user", content: [{ type: "text", text: "越权写入" }] } });
+
+  for (const [who, token] of [["员工 B", tb], ["admin", tadm]]) {
+    for (const target of [sid, rt]) {
+      const before = world.upstream.length;
+      const r1 = await call(adapter.port, "POST", "/chat/", chatBody(target), token);
+      assert.equal(r1.status, 403, who + " POST /chat/ " + target + " => " + JSON.stringify(r1.data));
+      const r2 = await call(adapter.port, "GET", "/sessions/" + target + "/messages", undefined, token);
+      assert.equal(r2.status, 403, who + " GET messages " + target);
+      const r3 = await call(adapter.port, "POST", "/sessions/" + target + "/interrupt", {}, token);
+      assert.equal(r3.status, 403, who + " POST interrupt " + target);
+      const r4 = await rawStatus(adapter.port, "GET", "/sessions/" + target + "/stream", token);
+      assert.equal(r4, 403, who + " GET stream " + target);
+      const r5 = await call(adapter.port, "GET", "/api/sessions/" + target + "/mcp-apps/resolve?toolName=x", undefined, token);
+      assert.equal(r5.status, 403, who + " mcp-apps resolve " + target);
+      // 带上自己可见的 agent_id 也不能绕过
+      const r6 = await call(adapter.port, "POST", "/chat/", { ...chatBody(target), agent_id: "pub-zl" }, token);
+      assert.equal(r6.status, 403, who + " POST /chat/ with own agent_id " + target);
+      const upstreamAfter = world.upstream.slice(before).filter((c) => /sessions|turns|chats|interrupt|abort/.test(c));
+      assert.deepEqual(upstreamAfter, [], who + " 越权请求不得触发上游会话调用: " + JSON.stringify(upstreamAfter));
+    }
+  }
+
+  // 伪造/未知 session_id：无法证明归属当前用户，拒绝且 0 上游会话调用
+  const beforeUnknown = world.upstream.length;
+  assert.equal((await call(adapter.port, "GET", "/sessions/forged-xyz/messages", undefined, tb)).status, 403);
+  assert.equal((await call(adapter.port, "POST", "/sessions/forged-xyz/interrupt", {}, tb)).status, 403);
+  assert.equal((await call(adapter.port, "POST", "/chat/", chatBody("forged-xyz"), tb)).status, 403);
+  assert.deepEqual(world.upstream.slice(beforeUnknown).filter((c) => /sessions|turns|abort/.test(c)), []);
+
+  // 员工 A 本人正常访问
+  for (const target of [sid, rt]) {
+    const m = await call(adapter.port, "GET", "/sessions/" + target + "/messages?agent_id=" + pa, undefined, ta);
+    assert.equal(m.status, 200, "A 本人 messages " + target + " " + JSON.stringify(m.data));
+    const c = await call(adapter.port, "POST", "/chat/", { ...chatBody(target), agent_id: pa }, ta);
+    assert.equal(c.status, 200, "A 本人 chat " + target + " " + JSON.stringify(c.data));
+    const i = await call(adapter.port, "POST", "/sessions/" + target + "/interrupt?agent_id=" + pa, {}, ta);
+    assert.equal(i.status, 200, "A 本人 interrupt " + target);
+  }
+  const noSid = await call(adapter.port, "POST", "/chat/", { agent_id: pa, input: { content: [{ type: "text", text: "你好" }] } }, ta);
+  assert.equal(noSid.status, 200, "A 不带 session_id 正常对话");
+  assert.ok(world.upstream.some((c) => /\/turns$/.test(c)), "本人对话应到达上游 turns");
+});
+
+test("http B2: 私有主 Bot 禁止上架/审批发布/订阅，列表不泄露", async (t) => {
+  const world = createWorld();
+  const ctl = await startMockControl(world);
+  const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), "primary-bot-b2-"));
+  const adapter = await startAdapter(ctl.port, dataDir);
+  t.after(async () => {
+    await stopAdapter(adapter.child);
+    await new Promise((r) => ctl.server.close(r));
+    fs.rmSync(dataDir, { recursive: true, force: true });
+  });
+  const ta = await login(adapter.port, "empa");
+  const tb = await login(adapter.port, "empb");
+  const tadm = await login(adapter.port, "admin");
+  const homeA = await call(adapter.port, "GET", "/bot-plaza/home", undefined, ta);
+  await call(adapter.port, "GET", "/bot-plaza/home", undefined, tb);
+  const pa = homeA.data.primary_bot_id;
+  const paName = world.agents.find((a) => a.id === pa).displayName;
+
+  for (const [who, token] of [["admin", tadm], ["本人 A", ta], ["员工 B", tb]]) {
+    const r = await call(adapter.port, "POST", "/bot-plaza/listings", { agent_id: pa, name: "泄露" }, token);
+    assert.equal(r.status, 403, who + " 上架 A 私有主 Bot => " + r.status + " " + JSON.stringify(r.data));
+  }
+  // 公共 Bot 仍可由 admin 正常上架并审批
+  const pub = await call(adapter.port, "POST", "/bot-plaza/listings", { agent_id: "pub-doc", name: "文档" }, tadm);
+  assert.equal(pub.status, 200, JSON.stringify(pub.data));
+  assert.equal((await call(adapter.port, "POST", "/bot-plaza/listings/" + pub.data.id + "/review", { decision: "approve" }, tadm)).status, 200);
+  await stopAdapter(adapter.child);
+
+  // 历史脏数据：直接写入指向 A 私有主 Bot 的 published / pending listing
+  const state = JSON.parse(fs.readFileSync(path.join(dataDir, "plaza.json"), "utf8"));
+  state.listings = state.listings || [];
+  state.listings.push(
+    { id: "dirty-pub", agent_id: pa, owner_id: "u-admin", publisher_id: "u-admin", name: paName, summary: "脏数据", category: "通用", status: "published", subscribe_count: 0 },
+    { id: "dirty-pending", agent_id: pa, owner_id: "u-admin", publisher_id: "u-admin", name: paName, summary: "脏数据", category: "通用", status: "pending", subscribe_count: 0 },
+  );
+  fs.writeFileSync(path.join(dataDir, "plaza.json"), JSON.stringify(state));
+  const adapter2 = await startAdapter(ctl.port, dataDir);
+  try {
+    for (const [who, token] of [["员工 B", tb], ["admin", tadm], ["本人 A", ta]]) {
+      const list = await call(adapter2.port, "GET", "/bot-plaza/listings", undefined, token);
+      assert.equal(list.status, 200);
+      const text = JSON.stringify(list.data);
+      assert.ok(!list.data.items.some((i) => i.agent_id === pa), who + " listings 不含私有主 Bot");
+      assert.ok(!text.includes(pa) && !text.includes("dirty-pub"), who + " listings 不泄露私有主 Bot ID");
+      assert.ok(list.data.items.some((i) => i.agent_id === "pub-doc"), who + " 公共 listing 仍可见");
+    }
+    const reviews = await call(adapter2.port, "GET", "/bot-plaza/reviews", undefined, tadm);
+    assert.equal(reviews.status, 200);
+    assert.ok(!JSON.stringify(reviews.data).includes("dirty-pending"), "审核列表不泄露私有 Bot listing");
+    const sub = await call(adapter2.port, "POST", "/bot-plaza/listings/dirty-pub/subscribe", {}, tb);
+    assert.equal(sub.status, 403, "员工 B 订阅私有主 Bot listing => " + sub.status);
+    const approve = await call(adapter2.port, "POST", "/bot-plaza/listings/dirty-pending/review", { decision: "approve" }, tadm);
+    assert.equal(approve.status, 403, "审批发布私有主 Bot listing => " + approve.status);
+    const homeB = await call(adapter2.port, "GET", "/bot-plaza/home", undefined, tb);
+    assert.ok(!homeB.data.bots.some((b) => b.agent_id === pa), "B 首页不含 A 私有主 Bot");
+  } finally {
+    await stopAdapter(adapter2.child);
+  }
 });
