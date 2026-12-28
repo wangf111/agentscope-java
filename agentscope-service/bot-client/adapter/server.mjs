@@ -609,6 +609,45 @@ async function assertVisibleBot(user, botId) {
 }
 
 /**
+ * PG 模式重启冷启动兜底：adapter 重启后 store.state.sessions 可能尚未经 /bot-plaza/home 重建。
+ * 仅用当前登录用户自己的 token 向控制面查询本人 chats（控制面按 creatorRef 过滤），
+ * 命中后仍须通过 Bot 可见性/归属校验，绝不降级跨用户隔离。失败一律返回 null，由调用方按原规则拒绝。
+ */
+async function hydrateUserSessionFromControl(user, sessionId) {
+  const value = String(sessionId || "").trim();
+  if (!value || !user?.token) return null;
+  let chats;
+  try {
+    chats = await listChats(user.token);
+  } catch {
+    return null;
+  }
+  if (!Array.isArray(chats)) return null;
+  const chat = chats.find((item) => {
+    if (!item || item.status === "archived") return false;
+    const local = String(item.sessionId || item.session_id || "");
+    const runtime = String(item.runtimeSessionId || item.runtime_session_id || "");
+    return (local && local === value) || (runtime && runtime === value);
+  });
+  if (!chat) return null;
+  const agentId = String(chat.agentId || chat.agent_id || "").trim();
+  if (!agentId) return null;
+  try {
+    await assertVisibleBot(user, agentId);
+  } catch {
+    return null;
+  }
+  const normalized = {
+    ...chat,
+    sessionId: chat.sessionId || chat.session_id || "",
+    runtimeSessionId: chat.runtimeSessionId || chat.runtime_session_id || "",
+  };
+  const record = chatRecord(normalized, agentId, user.id);
+  store.setSession(user.id, agentId, record);
+  return { key: `${user.id}:${agentId}`, record };
+}
+
+/**
  * /compress 统一授权解析：只信任服务端保存的会话映射（store.state.sessions），
  * 同时支持按本地 sessionId 与 runtimeSessionId 反查；绝不把客户端传入的 ID 原样透传给数据面。
  * 返回 { runtimeSessionId, agentId }；任何校验失败都抛出带 status 的错误（404/403），此时不会调用数据面。
@@ -621,7 +660,12 @@ async function resolveAuthorizedCompressSession({ user, sessionId, requestedAgen
     throw err;
   }
   const entries = Object.entries(store.state.sessions || {});
-  const hit = entries.find(([, item]) => item && (item.sessionId === value || item.runtimeSessionId === value));
+  let hit = entries.find(([, item]) => item && (item.sessionId === value || item.runtimeSessionId === value));
+  if (!hit) {
+    // 冷启动兜底：仅在内存映射未命中时，按本人 token 回查控制面 chats。
+    const hydrated = await hydrateUserSessionFromControl(user, value);
+    if (hydrated) hit = [hydrated.key, hydrated.record];
+  }
   if (!hit) {
     const err = new Error("会话不存在或未建立映射，无法执行上下文压缩");
     err.status = 404;
@@ -681,9 +725,14 @@ async function assertSessionAccess(user, sessionId, requestedAgentId = "") {
     return err;
   };
   if (!value) throw deny("缺少 session_id");
-  const hit = Object.entries(store.state.sessions || {}).find(
+  let hit = Object.entries(store.state.sessions || {}).find(
     ([, item]) => item && (item.sessionId === value || item.runtimeSessionId === value),
   );
+  if (!hit) {
+    // 冷启动兜底：仅在内存映射未命中时，按本人 token 回查控制面 chats；他人已映射会话不会走到这里。
+    const hydrated = await hydrateUserSessionFromControl(user, value);
+    if (hydrated) hit = [hydrated.key, hydrated.record];
+  }
   if (!hit) throw deny("无权操作该会话或会话不存在");
   const [key, mapped] = hit;
   const ownerUserId = String(mapped.userId || String(key).split(":")[0] || "");
@@ -1432,8 +1481,8 @@ async function handle(req, res) {
     const body = await readJson(req);
     const listing = store.state.listings.find((item) => item.id === reviewMatch[1]);
     if (!listing) return fail(res, 404, "上架申请不存在");
-    if (body.decision === "approve" && (await primaryBotService.isPrivateBot(user, listing.agent_id))) {
-      return fail(res, 403, "个人专属私有 Bot 禁止上架到广场");
+    if (await primaryBotService.isPrivateBot(user, listing.agent_id)) {
+      return fail(res, 403, "个人专属私有 Bot 禁止在广场审核操作");
     }
     listing.status = body.decision === "approve" ? "published" : "rejected";
     listing.updated_at = now();
@@ -1467,6 +1516,9 @@ async function handle(req, res) {
         store.state.subscriptions.push({ user_id: user.id, listing_id: listing.id, created_at: now() });
       }
     } else {
+      if (listing && (await primaryBotService.isPrivateBot(user, listing.agent_id))) {
+        return fail(res, 403, "个人专属私有 Bot 禁止广场订阅操作");
+      }
       store.state.subscriptions = store.state.subscriptions.filter(
         (item) => !(item.user_id === user.id && item.listing_id === subMatch[1]),
       );
@@ -1481,6 +1533,11 @@ async function handle(req, res) {
 
   const rateMatch = pathname.match(/^\/bot-plaza\/listings\/([^/]+)\/rating$/);
   if (rateMatch && method === "POST") {
+    const ratingListing = store.state.listings.find((item) => item.id === rateMatch[1]);
+    if (!ratingListing) return fail(res, 404, "上架申请不存在");
+    if (await primaryBotService.isPrivateBot(user, ratingListing.agent_id)) {
+      return fail(res, 403, "个人专属私有 Bot 禁止广场评分");
+    }
     const body = await readJson(req);
     store.state.ratings = store.state.ratings.filter(
       (item) => !(item.user_id === user.id && item.listing_id === rateMatch[1]),

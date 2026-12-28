@@ -636,7 +636,23 @@ img { display: block; }
   font-size: 14px;
   line-height: 1.65;
   white-space: pre-wrap;
+  /* break-word：长连续串可断行，但不会像 anywhere 那样把 min-content 压到单字宽导致「好的。」逐字竖排。 */
+  overflow-wrap: break-word;
+  /* 允许 flex 子项收缩到容器宽度以内，长 URL 等不可断串在气泡内断行而不是撑出横向溢出。 */
+  min-width: 0;
+}
+/* 正文 markdown 容器自身声明了 overflow-wrap:anywhere，会继承到文字并把气泡收缩到单字宽；气泡内改为 break-word。 */
+.bubble .md-body,
+.bubble .md-body p,
+.bubble .md-body span,
+.bubble .md-body li {
+  overflow-wrap: break-word;
+}
+.bubble a,
+.bubble .md-link,
+.bubble code {
   overflow-wrap: anywhere;
+  word-break: break-word;
 }
 .bubble.bot {
   background: var(--surface-muted);
@@ -660,6 +676,9 @@ img { display: block; }
 }
 .bubble-text { white-space: pre-wrap; }
 .bot-stack { display: flex; flex-direction: column; gap: 10px; max-width: 86%; min-width: 0; }
+/* 根因：.bubble 的 max-width:74% 相对 .bot-stack 计算，而 .bot-stack 宽度又随气泡收缩，
+   循环收缩到单字宽，「好的。」被逐字竖排。.bot-stack 已限制 86%，其内气泡放开到 100%。 */
+.bot-stack > .bubble { max-width: 100%; }
 .mcp-app-host {
   overflow: hidden;
   border: 1px solid var(--line);
@@ -2010,3 +2029,136 @@ img { display: block; }
   cursor: pointer;
 }
 .compress-notice-close:hover { background: #f5f5f7; color: #1d1d1f; }
+
+/* --- Tool call steps card (Apple HIG, light) --- */
+.tool-steps {
+  margin: 0 0 8px;
+  max-width: 100%;
+  min-width: 0;
+}
+.tool-steps:last-child { margin-bottom: 0; }
+.tool-steps-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 100%;
+  border: 1px solid var(--line);
+  background: var(--surface);
+  color: var(--text-2);
+  border-radius: 999px;
+  padding: 3px 10px;
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1.4;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.tool-steps-toggle:hover { color: var(--text); border-color: var(--line-strong); }
+.tool-steps-text {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+}
+.tool-steps-dot,
+.tool-step-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  flex-shrink: 0;
+  background: var(--text-3);
+}
+.tool-steps-dot.done,
+.tool-step-dot.done { background: #34c759; }
+.tool-steps-dot.error,
+.tool-step-dot.error { background: #ff3b30; }
+.tool-steps-dot.running,
+.tool-step-dot.running {
+  background: var(--accent);
+  animation: think-pulse 1.2s ease-in-out infinite;
+}
+.tool-steps-caret,
+.tool-step-caret { font-size: 10px; color: var(--text-3); flex-shrink: 0; }
+.tool-steps-list {
+  list-style: none;
+  margin: 6px 0 0;
+  padding: 4px 0 4px 10px;
+  border-left: 2px solid var(--line-strong);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+.tool-step { min-width: 0; }
+.tool-step-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  max-width: 100%;
+  border: 0;
+  background: transparent;
+  padding: 3px 0;
+  color: var(--text);
+  font-size: 12.5px;
+  line-height: 1.4;
+  text-align: left;
+  cursor: pointer;
+  min-width: 0;
+}
+.tool-step-row:disabled { cursor: default; }
+.tool-step-name {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: var(--font-mono);
+  font-size: 12px;
+}
+.tool-step-badge {
+  flex-shrink: 0;
+  font-size: 11px;
+  padding: 0 6px;
+  border-radius: 999px;
+  background: rgba(0, 0, 0, 0.05);
+  color: var(--text-2);
+  white-space: nowrap;
+}
+.tool-step-badge.done { color: #248a3d; background: rgba(52, 199, 89, 0.12); }
+.tool-step-badge.error { color: #d70015; background: rgba(255, 59, 48, 0.1); }
+.tool-step-badge.running { color: var(--accent-text); background: var(--accent-soft); }
+.tool-step-duration {
+  flex-shrink: 0;
+  font-size: 11px;
+  color: var(--text-3);
+  font-variant-numeric: tabular-nums;
+}
+.tool-step-detail {
+  margin: 2px 0 6px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+.tool-step-detail-label {
+  font-size: 11px;
+  color: var(--text-3);
+  margin-bottom: 2px;
+}
+.tool-step-detail-pre {
+  margin: 0;
+  padding: 6px 8px;
+  border-radius: 8px;
+  background: rgba(0, 0, 0, 0.04);
+  color: var(--text-2);
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  line-height: 1.5;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+  max-height: 160px;
+  overflow: auto;
+  max-width: 100%;
+}

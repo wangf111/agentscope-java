@@ -1,19 +1,49 @@
 const SENSITIVE_KEY_RE =
   /token|secret|password|passwd|api[_-]?key|authorization|cookie|credential|appsecret|access[_-]?token|private[_-]?key/i;
 
+const TEXT_SECRET_PATTERNS = [
+  // Bearer <token>
+  /(Bearer\s+)([A-Za-z0-9._~+\/=-]{4,})/gi,
+  // token=xxx / api_key: xxx / password = xxx（纯文本或查询串）
+  /((?:token|secret|password|passwd|api[_-]?key|authorization|cookie|credential|appsecret|access[_-]?token|private[_-]?key)["']?\s*[=:]\s*)("(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|[^\s,;&}\]"']+)/gi,
+];
+
+function redactPlainText(text) {
+  let out = String(text);
+  out = out.replace(TEXT_SECRET_PATTERNS[0], (_m, prefix) => prefix + "********");
+  out = out.replace(TEXT_SECRET_PATTERNS[1], (_m, prefix, value) => {
+    const quote = value.startsWith('"') ? '"' : value.startsWith("'") ? "'" : "";
+    return prefix + quote + "********" + quote;
+  });
+  return out;
+}
+
+function looksLikeJson(text) {
+  const trimmed = String(text).trim();
+  return (trimmed.startsWith("{") && trimmed.endsWith("}")) || (trimmed.startsWith("[") && trimmed.endsWith("]"));
+}
+
+/**
+ * 统一脱敏：对象/数组递归掩码敏感键；JSON 字符串先解析再递归脱敏并保持字符串形态；
+ * 纯文本中的 Bearer / token=xxx / "api_key":"xxx" 同样掩码；超长字符串截断。
+ */
 export function redactToolInput(value, { maxStringLength = 400, maxDepth = 5 } = {}) {
   function walk(node, depth) {
     if (node == null) return node;
     if (typeof node === "string") {
-      const trimmed = node.trim();
-      if (depth === 0 && ((trimmed.startsWith("{") && trimmed.endsWith("}")) || (trimmed.startsWith("[") && trimmed.endsWith("]")))) {
+      if (looksLikeJson(node)) {
         try {
-          return walk(JSON.parse(trimmed), depth + 1);
+          const parsed = JSON.parse(node.trim());
+          if (parsed && typeof parsed === "object") {
+            const redacted = JSON.stringify(walk(parsed, depth + 1));
+            return redacted.length > maxStringLength ? redacted.slice(0, maxStringLength) + "…" : redacted;
+          }
         } catch {
           // fall through as plain string
         }
       }
-      return node.length > maxStringLength ? node.slice(0, maxStringLength) + "…" : node;
+      const masked = redactPlainText(node);
+      return masked.length > maxStringLength ? masked.slice(0, maxStringLength) + "…" : masked;
     }
     if (typeof node !== "object") return node;
     if (depth >= maxDepth) return "[已截断]";
@@ -31,6 +61,91 @@ export function redactToolInput(value, { maxStringLength = 400, maxDepth = 5 } =
     return out;
   }
   return walk(value, 0);
+}
+
+/** 工具结果脱敏：与入参同一套规则（JSON 字符串解析、敏感键递归掩码、纯文本凭据掩码、长度截断）。 */
+export function redactToolOutput(value, options = {}) {
+  return redactToolInput(value, { maxStringLength: 400, maxDepth: 6, ...options });
+}
+
+/** 供前端步骤卡片展示的结果摘要：始终为脱敏后的字符串，最长 maxLength 字符。 */
+export function toolOutputPreview(value, maxLength = 600) {
+  if (value === undefined || value === null) return "";
+  const redacted = redactToolOutput(value);
+  let text;
+  if (typeof redacted === "string") text = redacted;
+  else {
+    try {
+      text = JSON.stringify(redacted);
+    } catch {
+      text = String(redacted);
+    }
+  }
+  text = redactPlainText(text || "");
+  return text.length > maxLength ? text.slice(0, maxLength) + "…" : text;
+}
+
+function parseJsonObject(raw) {
+  if (raw && typeof raw === "object" && !Array.isArray(raw)) return raw;
+  if (typeof raw === "string" && looksLikeJson(raw) && raw.trim().startsWith("{")) {
+    try {
+      const parsed = JSON.parse(raw.trim());
+      if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) return parsed;
+    } catch {
+      return null;
+    }
+  }
+  return null;
+}
+
+/**
+ * 保守错误识别：只依据明确的结构化信号判定工具失败，绝不按文本关键词模糊匹配。
+ */
+export function isToolResultError(event, meta = {}, rawOutput) {
+  const m = meta && typeof meta === "object" ? meta : {};
+  if (event?.isError === true || m.isError === true || m.is_error === true) return true;
+  const state = String(m.state || m.status || event?.status || "").toUpperCase();
+  if (["ERROR", "FAILED", "DENIED"].includes(state)) return true;
+  const parsed = parseJsonObject(rawOutput);
+  if (parsed) {
+    if (parsed.ok === false) return true;
+    if (parsed.error != null && parsed.error !== "" && parsed.error !== false) return true;
+  }
+  return false;
+}
+
+function toolUseIdOf(event, meta = eventMeta(event)) {
+  return String(
+    event?.toolUseId ||
+      event?.tool_use_id ||
+      meta.toolUseId ||
+      meta.tool_use_id ||
+      meta.toolCallId ||
+      meta.callId ||
+      "",
+  ).trim();
+}
+
+function durationBetween(startedAt, endedAt) {
+  if (!startedAt || !endedAt) return null;
+  const start = Date.parse(startedAt);
+  const end = Date.parse(endedAt);
+  if (!Number.isFinite(start) || !Number.isFinite(end)) return null;
+  const diff = end - start;
+  return diff >= 0 ? diff : null;
+}
+
+function findToolForResult(tools, toolUseId, name) {
+  if (toolUseId) {
+    const byId = tools.find((item) => item.toolUseId && item.toolUseId === toolUseId);
+    if (byId) return byId;
+  }
+  const reversed = [...tools].reverse();
+  return (
+    reversed.find((item) => item.status === "running" && (!name || item.toolName === name)) ||
+    reversed.find((item) => !name || item.toolName === name) ||
+    tools[tools.length - 1]
+  );
 }
 
 function parseMetaObject(raw) {
@@ -178,6 +293,13 @@ export function eventsToMessages(events, { includeInternal = false } = {}) {
     return content;
   };
 
+  // 轮次结束时仍未收到 tool_result 的工具：中断/出错置为 error，正常 idle 视为已结束（done）。
+  const settleRunningTools = (status) => {
+    for (const tool of tools) {
+      if (tool.status === "running") tool.status = status;
+    }
+  };
+
   const flushAssistant = (fallbackText = "") => {
     if (!pendingAssistant && (thinking || tools.length || confirmations.length || fallbackText)) {
       pendingAssistant = {
@@ -261,16 +383,31 @@ export function eventsToMessages(events, { includeInternal = false } = {}) {
     if (type === "agent.tool_use") {
       tools.push({
         type: "tool",
+        toolUseId: toolUseIdOf(event),
         toolName: event.toolName || event.name || "工具",
         toolInput: redactToolInput(event.toolInput ?? event.content ?? {}),
         toolOutput: undefined,
+        toolOutputPreview: "",
+        status: "running",
+        startedAt: event.occurredAt || "",
+        endedAt: "",
+        durationMs: null,
       });
       continue;
     }
     if (type === "agent.tool_result") {
       const name = event.toolName || event.name || "";
-      const current = [...tools].reverse().find((item) => !name || item.toolName === name) || tools[tools.length - 1];
-      if (current) current.toolOutput = event.toolOutput ?? event.content ?? "";
+      const resultMeta = eventMeta(event);
+      const current = findToolForResult(tools, toolUseIdOf(event, resultMeta), name);
+      if (current) {
+        const rawOutput = event.toolOutput ?? event.content ?? "";
+        current.toolOutput = redactToolOutput(rawOutput);
+        current.toolOutputPreview = toolOutputPreview(rawOutput);
+        current.status = isToolResultError(event, resultMeta, rawOutput) ? "error" : "done";
+        current.endedAt = event.occurredAt || "";
+        current.durationMs = durationBetween(current.startedAt, current.endedAt);
+        if (!current.toolUseId) current.toolUseId = toolUseIdOf(event, resultMeta);
+      }
       const meta = eventMeta(event);
       const resToolUseId = String(meta.toolUseId || meta.tool_use_id || meta.toolCallId || "").trim();
       const pendingConf =
@@ -297,9 +434,11 @@ export function eventsToMessages(events, { includeInternal = false } = {}) {
       continue;
     }
     if (type === "session.status_idle" || type === "session.status_error") {
+      settleRunningTools(type === "session.status_error" ? "error" : "done");
       flushAssistant();
     }
     if (type === "session.interrupted") {
+      settleRunningTools("error");
       flushAssistant(pendingAssistant ? "" : "已停止生成");
       closed = true;
     }
@@ -312,6 +451,7 @@ export function createStreamTranslator() {
   let started = false;
   let thinking = "";
   let text = "";
+  let activeTools = [];
   return {
     translate(event) {
       const out = [];
@@ -321,6 +461,7 @@ export function createStreamTranslator() {
           started = true;
           thinking = "";
           text = "";
+          activeTools = [];
           out.push({ type: "REPLY_START" });
         }
         return out;
@@ -368,15 +509,42 @@ export function createStreamTranslator() {
           started = true;
           out.push({ type: "REPLY_START" });
         }
+        const toolName = event.toolName || event.name || "工具";
+        const step = {
+          toolUseId: toolUseIdOf(event),
+          toolName,
+          status: "running",
+          startedAt: event.occurredAt || "",
+        };
+        activeTools.push(step);
         out.push({
           type: "TOOL_CALL_START",
-          tool_call_name: event.toolName || event.name || "工具",
-          name: event.toolName || event.name || "工具",
+          tool_call_name: toolName,
+          name: toolName,
+          toolUseId: step.toolUseId,
+          toolInput: redactToolInput(event.toolInput ?? event.content ?? {}),
+          startedAt: step.startedAt,
         });
         return out;
       }
       if (type === "agent.tool_result") {
-        out.push({ type: "TOOL_RESULT_END" });
+        const name = event.toolName || event.name || "";
+        const meta = eventMeta(event);
+        const rawOutput = event.toolOutput ?? event.content ?? "";
+        const step = findToolForResult(activeTools, toolUseIdOf(event, meta), name);
+        const endedAt = event.occurredAt || "";
+        const status = isToolResultError(event, meta, rawOutput) ? "error" : "done";
+        if (step) step.status = status;
+        out.push({
+          type: "TOOL_RESULT_END",
+          toolUseId: (step && step.toolUseId) || toolUseIdOf(event, meta),
+          toolName: (step && step.toolName) || name || "工具",
+          status,
+          toolOutput: redactToolOutput(rawOutput),
+          toolOutputPreview: toolOutputPreview(rawOutput),
+          endedAt,
+          durationMs: step ? durationBetween(step.startedAt, endedAt) : null,
+        });
         return out;
       }
       if (type === "agent.message") {
@@ -390,10 +558,28 @@ export function createStreamTranslator() {
         return out;
       }
       if (type === "session.status_idle" || type === "session.status_error" || type === "session.interrupted") {
+        if (started && type !== "session.status_idle") {
+          // 中断/出错结束时，把仍在执行中的工具步骤以 error 收尾，前端不再停留在「执行中」。
+          for (const step of activeTools) {
+            if (step.status !== "running") continue;
+            step.status = "error";
+            out.push({
+              type: "TOOL_RESULT_END",
+              toolUseId: step.toolUseId,
+              toolName: step.toolName,
+              status: "error",
+              toolOutput: "",
+              toolOutputPreview: "",
+              endedAt: event.occurredAt || "",
+              durationMs: durationBetween(step.startedAt, event.occurredAt || ""),
+            });
+          }
+        }
         if (started) out.push({ type: "REPLY_END" });
         started = false;
         thinking = "";
         text = "";
+        activeTools = [];
       }
       return out;
     },

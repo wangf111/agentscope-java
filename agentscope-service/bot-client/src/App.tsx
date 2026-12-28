@@ -45,6 +45,14 @@ import { startSerialPolling } from "./polling";
 import { DelegationPanel } from "./DelegationPanel";
 import { InlineMarkdown } from "./InlineMarkdown";
 import { ForkMcpAppHost, toolBlocks } from "./ForkMcpAppHost";
+import { ToolStepsCard } from "./ToolStepsCard";
+import {
+  applyToolCallStart,
+  applyToolResultEnd,
+  markRunningStepsFailed,
+  toolStepsFromContent,
+  type ToolStep,
+} from "./toolSteps";
 import { groupFaces } from "./groupAvatar";
 import { GroupAvatar, Sidebar, type View } from "./Sidebar";
 import { useStickToBottom } from "./stickToBottom";
@@ -84,16 +92,19 @@ function BotBubble({
   content,
   liveThinking,
   liveText,
-  liveTool,
+  liveToolSteps,
+  hideToolSteps,
   running,
 }: {
   content?: unknown;
   liveThinking?: string;
   liveText?: string;
-  liveTool?: string;
+  liveToolSteps?: ToolStep[];
+  hideToolSteps?: boolean;
   running?: boolean;
 }) {
   const thinking = liveThinking ?? thinkingOf(content);
+  const toolSteps = liveToolSteps ?? (hideToolSteps ? [] : toolStepsFromContent(content));
   const text = liveText ?? textOf(content);
   const [open, setOpen] = useState(Boolean(running));
 
@@ -121,7 +132,7 @@ function BotBubble({
           ) : null}
         </div>
       ) : null}
-      {liveTool ? <div className="think-tool">{liveTool}</div> : null}
+      {toolSteps.length ? <ToolStepsCard steps={toolSteps} /> : null}
       {text ? <div className="bubble-text"><InlineMarkdown text={text} /></div> : null}
     </div>
   );
@@ -858,7 +869,7 @@ function BotChat({
   const [interrupting, setInterrupting] = useState(false);
   const [liveThinking, setLiveThinking] = useState("");
   const [liveText, setLiveText] = useState("");
-  const [liveTool, setLiveTool] = useState("");
+  const [liveToolSteps, setLiveToolSteps] = useState<ToolStep[]>([]);
   const [liveConfirmations, setLiveConfirmations] = useState<ToolConfirmationBlock[]>([]);
   const [confirmPopoverCollapsed, setConfirmPopoverCollapsed] = useState(false);
   const [plusOpen, setPlusOpen] = useState(false);
@@ -879,7 +890,8 @@ function BotChat({
       textOf(messages[messages.length - 1]?.content).length,
       liveThinking.length,
       liveText.length,
-      liveTool,
+      liveToolSteps.length,
+      liveToolSteps.map((step) => step.status).join(","),
       running ? "1" : "0",
       (detail?.handoffs || []).length,
       String((detail?.handoffs || []).at(-1)?.reply || "").length,
@@ -939,7 +951,7 @@ function BotChat({
     seenPendingConfirmIdsRef.current.clear();
     setLiveThinking("");
     setLiveText("");
-    setLiveTool("");
+    setLiveToolSteps([]);
     setLiveConfirmations([]);
     setConfirmPopoverCollapsed(false);
     setBusy(false);
@@ -984,7 +996,7 @@ function BotChat({
               setBusy(true);
               setLiveThinking("");
               setLiveText("");
-              setLiveTool("");
+              setLiveToolSteps([]);
             } else if (type === "THINKING_BLOCK_DELTA") {
               setBusy(true);
               setLiveThinking((value) => value + (event.delta || ""));
@@ -993,10 +1005,9 @@ function BotChat({
               setLiveText((value) => value + (event.delta || ""));
             } else if (type === "TOOL_CALL_START") {
               setBusy(true);
-              setLiveTool(`正在调用 ${event.tool_call_name || event.name || "工具"}`);
+              setLiveToolSteps((prev) => applyToolCallStart(prev, event));
             } else if (type === "tool_confirmation_required") {
               setBusy(true);
-              setLiveTool("");
               const toolUseId = String(event.toolUseId || event.tool_use_id || "");
               if (toolUseId) {
                 setLiveConfirmations((prev) => {
@@ -1028,11 +1039,11 @@ function BotChat({
                 ),
               );
             } else if (type === "TOOL_RESULT_END") {
-              setLiveTool("");
+              setLiveToolSteps((prev) => applyToolResultEnd(prev, event));
             } else if (type === "RUN_INTERRUPTED" || type === "turn_aborted") {
               setBusy(false);
               setInterrupting(false);
-              setLiveTool("");
+              setLiveToolSteps((prev) => markRunningStepsFailed(prev));
               setLiveConfirmations((prev) => {
                 for (const id of collectPendingConfirmationIds(prev, [])) {
                   abortedToolUseIdsRef.current.add(id);
@@ -1048,10 +1059,11 @@ function BotChat({
             } else if (type === "REPLY_END") {
               setBusy(false);
               setInterrupting(false);
-              setLiveTool("");
+              setLiveToolSteps([]);
               await load(false).catch(() => undefined);
               setLiveThinking("");
               setLiveText("");
+              setLiveToolSteps([]);
               setLiveConfirmations([]);
               await onRefresh().catch(() => undefined);
             }
@@ -1107,7 +1119,7 @@ function BotChat({
     setBusy(true);
     setLiveThinking("");
     setLiveText("");
-    setLiveTool("");
+    setLiveToolSteps([]);
     setLiveConfirmations([]);
     try {
       const fileHint = uploads.length
@@ -1177,7 +1189,7 @@ function BotChat({
       setMessages((prev) => abortPendingConfirmationsInMessages(prev));
       setBusy(false);
       setInterrupting(false);
-      setLiveTool("");
+      setLiveToolSteps([]);
     } catch (err) {
       setInterrupting(false);
       onError(err instanceof Error ? err.message : "打断失败");
@@ -1225,7 +1237,10 @@ function BotChat({
                 <div className="bubble me"><InlineMarkdown text={stripInjectedMemoryContext(textOf(msg.content))} /></div>
               ) : (
                 <div className="bot-stack">
-                  <BotBubble content={msg.content} />
+                  <BotBubble
+                    content={msg.content}
+                    hideToolSteps={running && liveToolSteps.length > 0 && index === messages.length - 1}
+                  />
                   {confirmationBlocks(msg.content).map((conf) => (
                     <ToolConfirmationCard
                       key={`${msg.id || index}-conf-${conf.toolUseId}`}
@@ -1350,7 +1365,7 @@ function BotChat({
                   <BotBubble
                     liveThinking={liveThinking}
                     liveText={liveText}
-                    liveTool={liveTool}
+                    liveToolSteps={liveToolSteps}
                     running={running}
                   />
                 ) : null}

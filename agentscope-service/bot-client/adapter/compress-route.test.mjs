@@ -63,7 +63,7 @@ async function startMockJava(calls) {
       if (/\/turns$/.test(url.pathname)) return send(200, { ok: true });
       if (/\/events$/.test(url.pathname)) return send(200, { events: [] });
       if (url.pathname === "/api/v1/chats") {
-        return send(200, { items: [{ id: "chat-1", sessionId: "sess_rt_1", agentId: "bot-1", status: "active", title: "对话" }] });
+        return send(200, { items: [{ id: "chat-1", sessionId: "sess_rt_1", runtimeSessionId: "sess_rt_1", agentId: "bot-1", status: "active", title: "对话" }] });
       }
       return send(200, {});
     });
@@ -326,4 +326,39 @@ test("compress authorization: IDOR, unmapped sessions and agent mismatch are rej
       assert.ok(made[0].internalToken.length > 0, "internal token header must be sent");
     });
   }
+});
+
+test("P2 cold-start: empty session mapping is rebuilt from the caller's own chats for /compress", async (t) => {
+  const calls = [];
+  const java = await startMockJava(calls);
+  const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), "compress-cold-"));
+  // 模拟 PG 模式重启后 store.state.sessions 为空
+  fs.writeFileSync(path.join(dataDir, "plaza.json"), JSON.stringify({ sessions: {} }));
+  const adapter = await startAdapter(java.port, dataDir);
+  t.after(() => {
+    adapter.child.kill("SIGTERM");
+    java.server.close();
+    fs.rmSync(dataDir, { recursive: true, force: true });
+  });
+  const compressCalls = () => calls.filter((c) => /\/agentscope\/sessions\/[^/]+\/compress$/.test(c.path));
+
+  // 用户 B 看不到 bot-1：即使控制面返回了该 chat，也必须拒绝且数据面 0 调用
+  const denied = await call(adapter.port, "POST", "/sessions/sess_rt_1/compress", {}, "token-b");
+  assert.ok(denied.status === 403 || denied.status === 404, "B cold compress => " + denied.status);
+  const deniedChat = await call(adapter.port, "POST", "/chat/", {
+    session_id: "sess_rt_1",
+    input: { name: "user", role: "user", content: [{ type: "text", text: "/compress" }] },
+  }, "token-b");
+  assert.ok(deniedChat.status === 403 || deniedChat.status === 404, "B cold /chat/ compress => " + deniedChat.status);
+  assert.equal(compressCalls().length, 0, "越权冷启动不得调用数据面");
+  const unknown = await call(adapter.port, "POST", "/sessions/sess_unknown/compress", {});
+  assert.equal(unknown.status, 404);
+
+  // 本人 A：冷启动自动重建映射并压缩
+  const ok = await call(adapter.port, "POST", "/sessions/sess_rt_1/compress", {});
+  assert.equal(ok.status, 200, JSON.stringify(ok.data));
+  assert.equal(compressCalls().length, 1);
+  assert.equal(compressCalls()[0].path, "/agentscope/sessions/sess_rt_1/compress");
+  const persisted = JSON.parse(fs.readFileSync(path.join(dataDir, "plaza.json"), "utf8"));
+  assert.equal(persisted.sessions["u-a:bot-1"].runtimeSessionId, "sess_rt_1");
 });

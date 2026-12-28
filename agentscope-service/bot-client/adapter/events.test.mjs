@@ -224,3 +224,151 @@ test("maps session.requires_action and user.tool_confirmation in history and SSE
   assert.equal(resEv.toolUseId, "call-101");
   assert.equal(resEv.allow, true);
 });
+
+// ---------------------------------------------------------------------------
+// P2：工具调用步骤（历史 + 流式）、保守错误识别、脱敏与耗时
+// ---------------------------------------------------------------------------
+import { isToolResultError, redactToolOutput, toolOutputPreview } from "./events.mjs";
+
+const toolTurn = (resultExtra = {}, useExtra = {}) => [
+  { id: 1, seq: 1, eventType: "user.message", content: "查资料", occurredAt: "2026-12-28T08:00:00.000Z" },
+  {
+    id: 2,
+    seq: 2,
+    eventType: "agent.tool_use",
+    toolName: "web_search",
+    toolInput: { q: "差旅", api_key: "sk-secret-1" },
+    occurredAt: "2026-12-28T08:00:01.000Z",
+    frameworkMeta: JSON.stringify({ toolUseId: "call-1" }),
+    ...useExtra,
+  },
+  {
+    id: 3,
+    seq: 3,
+    eventType: "agent.tool_result",
+    toolName: "web_search",
+    toolOutput: '{"ok":true,"token":"tok-secret","items":3}',
+    occurredAt: "2026-12-28T08:00:02.400Z",
+    frameworkMeta: JSON.stringify({ toolUseId: "call-1" }),
+    ...resultExtra,
+  },
+  { id: 4, seq: 4, eventType: "agent.message", content: "已查到", occurredAt: "2026-12-28T08:00:03.000Z" },
+  { id: 5, seq: 5, eventType: "session.status_idle" },
+];
+
+test("P2 history: tool_use/tool_result carry step status, redacted output and real duration", () => {
+  const tool = eventsToMessages(toolTurn())[1].content.find((b) => b.type === "tool");
+  assert.equal(tool.toolUseId, "call-1");
+  assert.equal(tool.toolName, "web_search");
+  assert.equal(tool.toolInput.api_key, "********");
+  assert.equal(tool.status, "done");
+  assert.equal(tool.toolOutput, '{"ok":true,"token":"********","items":3}');
+  assert.ok(tool.toolOutputPreview.includes("********"));
+  assert.ok(!JSON.stringify(tool).includes("tok-secret"));
+  assert.ok(!JSON.stringify(tool).includes("sk-secret-1"));
+  assert.equal(tool.durationMs, 1400);
+});
+
+test("P2 history: structured failure signals mark the step as error", () => {
+  const cases = [
+    { toolOutput: '{"ok":false}' },
+    { toolOutput: '{"error":"boom"}' },
+    { toolOutput: "x", frameworkMeta: JSON.stringify({ toolUseId: "call-1", isError: true }) },
+    { toolOutput: "x", frameworkMeta: JSON.stringify({ toolUseId: "call-1", state: "DENIED" }) },
+    { toolOutput: "x", status: "FAILED" },
+  ];
+  for (const extra of cases) {
+    const tool = eventsToMessages(toolTurn(extra))[1].content.find((b) => b.type === "tool");
+    assert.equal(tool.status, "error", JSON.stringify(extra));
+  }
+});
+
+test("P2 conservative error detection: plain text mentioning error/失败 is not treated as failure", () => {
+  assert.equal(isToolResultError({}, {}, "no error found, 失败次数为 0"), false);
+  assert.equal(isToolResultError({}, {}, '{"ok":true,"error":""}'), false);
+  assert.equal(isToolResultError({}, {}, '{"error":false}'), false);
+  const tool = eventsToMessages(toolTurn({ toolOutput: "查询完成，没有 error，失败 0 次" }))[1].content.find((b) => b.type === "tool");
+  assert.equal(tool.status, "done");
+});
+
+test("P2 duration is null when timestamps are missing or invalid (never fabricated)", () => {
+  const noTs = toolTurn({ occurredAt: undefined }, { occurredAt: undefined });
+  const tool = eventsToMessages(noTs)[1].content.find((b) => b.type === "tool");
+  assert.equal(tool.durationMs, null);
+  const badTs = toolTurn({}, { occurredAt: "t1" });
+  assert.equal(eventsToMessages(badTs)[1].content.find((b) => b.type === "tool").durationMs, null);
+});
+
+test("P2 history: unfinished running tools settle to error on interrupt/status_error and done on idle", () => {
+  const base = [
+    { id: 1, seq: 1, eventType: "user.message", content: "跑一下" },
+    { id: 2, seq: 2, eventType: "agent.tool_use", toolName: "shell", toolInput: {} },
+  ];
+  const interrupted = eventsToMessages([...base, { id: 3, seq: 3, eventType: "session.interrupted" }]);
+  assert.equal(interrupted[1].content.find((b) => b.type === "tool").status, "error");
+  const errored = eventsToMessages([...base, { id: 3, seq: 3, eventType: "session.status_error" }]);
+  assert.equal(errored[1].content.find((b) => b.type === "tool").status, "error");
+  const idle = eventsToMessages([...base, { id: 3, seq: 3, eventType: "session.status_idle" }]);
+  assert.equal(idle[1].content.find((b) => b.type === "tool").status, "done");
+  const running = eventsToMessages(base);
+  assert.equal(running[1].content.find((b) => b.type === "tool").status, "running");
+});
+
+test("P2 history: tool_result matches by toolUseId before toolName", () => {
+  const messages = eventsToMessages([
+    { id: 1, seq: 1, eventType: "user.message", content: "并行" },
+    { id: 2, seq: 2, eventType: "agent.tool_use", toolName: "search", frameworkMeta: { toolUseId: "a" } },
+    { id: 3, seq: 3, eventType: "agent.tool_use", toolName: "search", frameworkMeta: { toolUseId: "b" } },
+    { id: 4, seq: 4, eventType: "agent.tool_result", toolName: "search", toolOutput: "first", frameworkMeta: { toolUseId: "a" } },
+    { id: 5, seq: 5, eventType: "session.status_idle" },
+  ]);
+  const tools = messages[1].content.filter((b) => b.type === "tool");
+  assert.equal(tools[0].toolOutput, "first");
+  assert.equal(tools[0].status, "done");
+  assert.equal(tools[1].toolOutput, undefined);
+});
+
+test("P2 stream: TOOL_CALL_START / TOOL_RESULT_END carry step fields with redaction", () => {
+  const translator = createStreamTranslator();
+  const out = toolTurn({ toolOutput: '{"ok":false,"password":"pw-1"}' }).flatMap((e) => translator.translate(e));
+  const start = out.find((e) => e.type === "TOOL_CALL_START");
+  assert.equal(start.tool_call_name, "web_search");
+  assert.equal(start.name, "web_search");
+  assert.equal(start.toolUseId, "call-1");
+  assert.equal(start.toolInput.api_key, "********");
+  assert.equal(start.startedAt, "2026-12-28T08:00:01.000Z");
+  const end = out.find((e) => e.type === "TOOL_RESULT_END");
+  assert.equal(end.toolUseId, "call-1");
+  assert.equal(end.toolName, "web_search");
+  assert.equal(end.status, "error");
+  assert.equal(end.durationMs, 1400);
+  assert.ok(!JSON.stringify(end).includes("pw-1"));
+});
+
+test("P2 stream: interrupted turn closes running tool steps as error before REPLY_END", () => {
+  const translator = createStreamTranslator();
+  const out = [
+    { eventType: "session.status_running" },
+    { eventType: "agent.tool_use", toolName: "shell" },
+    { eventType: "session.interrupted" },
+  ].flatMap((e) => translator.translate(e));
+  assert.deepEqual(out.map((e) => e.type), ["REPLY_START", "TOOL_CALL_START", "TOOL_RESULT_END", "REPLY_END"]);
+  assert.equal(out[2].status, "error");
+});
+
+test("P2 redaction: output masks sensitive keys, JSON strings, Bearer and key=value text, and truncates", () => {
+  assert.deepEqual(redactToolOutput({ Authorization: "Bearer x", nested: { cookie: "c", ok: 1 } }), {
+    Authorization: "********",
+    nested: { cookie: "********", ok: 1 },
+  });
+  assert.equal(redactToolOutput('{"private_key":"abc","n":1}'), '{"private_key":"********","n":1}');
+  const text = redactToolOutput("header Bearer abcdef123456 then token=zzz999 and \"api_key\":\"sk-xyz\"");
+  assert.ok(!text.includes("abcdef123456"), text);
+  assert.ok(!text.includes("zzz999"), text);
+  assert.ok(!text.includes("sk-xyz"), text);
+  const long = toolOutputPreview("a".repeat(2000));
+  assert.ok(long.length <= 601, String(long.length));
+  const longSecret = redactToolOutput("password=" + "s".repeat(1000));
+  assert.ok(!longSecret.includes("ssss"));
+  assert.ok(redactToolOutput("b".repeat(1000)).length <= 401);
+});
