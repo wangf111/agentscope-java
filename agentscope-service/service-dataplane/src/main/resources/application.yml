@@ -5,6 +5,13 @@ spring:
   application:
     name: builder-data
 
+  autoconfigure:
+    # WebFlux stack: no ReactiveUserDetailsService bean is defined and the security
+    # chain uses JWT / internal-token / environment-key filters only. Excluding the
+    # default reactive user-details auto-configuration stops the unused generated
+    # default user and its "Using generated security password" startup log.
+    exclude: org.springframework.boot.security.autoconfigure.ReactiveUserDetailsServiceAutoConfiguration
+
   # --------------------------------------------------------------------------
   # Dataplane JDBC — schema `dp` only. Control-plane tables live in `cp` and
   # must be accessed via ControlPlaneClient, never by SELECT.
