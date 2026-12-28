@@ -1700,13 +1700,18 @@ async function handle(req, res) {
     }
     if (method === "PATCH" && !rest) {
       const body = await readJson(req);
-      // 本人的私有个人主 Bot 允许本人直接改名/改简介/改头像；其余 Bot 仍要求 bot_admin/admin。
-      const ownPersonalPrimary =
-        body.name != null || body.summary != null || body.avatar_url != null
-          ? await primaryBotService.isOwnPersonalPrimary(user, agentId)
-          : false;
-      if ((body.name != null || body.summary != null || body.avatar_url != null) && !ownPersonalPrimary) {
+      // 本人的私有 Bot（个人主 Bot，或 create_bot 创建的本人私有 Bot）允许本人直接改名/改简介/改头像；其余 Bot 仍要求 bot_admin/admin。
+      const wantsProfileEdit = body.name != null || body.summary != null || body.avatar_url != null;
+      const ownPrivateBot = wantsProfileEdit ? await primaryBotService.isOwnPrivateBot(user, agentId) : false;
+      const ownPersonalPrimary = ownPrivateBot ? await primaryBotService.isOwnPersonalPrimary(user, agentId) : false;
+      if (wantsProfileEdit && !ownPrivateBot) {
         requireEnterpriseRole(user, "bot_admin", "admin");
+      }
+      if (ownPrivateBot) {
+        // 私有归属不可篡改：忽略任何试图修改可见性、归属或 labels 的字段。
+        for (const key of ["visibility", "owner_id", "ownerId", "is_personal_primary", "labels", "plaza.visibility", "plaza.owner_id", "plaza.personal_primary"]) {
+          delete body[key];
+        }
       }
       let name = await agentName(user, agentId);
       if (body.name != null) {
@@ -1715,8 +1720,8 @@ async function handle(req, res) {
         try {
           await renameAgent(user.token, agentId, name);
         } catch (error) {
-          // 仅对已严格校验为「本人私有个人主 Bot」的目标，且本人 token 被控制面拒绝时，才代改。
-          const ownVerified = ownPersonalPrimary && (await primaryBotService.isOwnPersonalPrimary(user, agentId));
+          // 仅对已严格校验为「本人私有 Bot」的目标，且本人 token 被控制面拒绝时，才代改。
+          const ownVerified = ownPrivateBot && (await primaryBotService.isOwnPrivateBot(user, agentId));
           if (!ownVerified || ![401, 403].includes(Number(error?.status))) throw error;
           await renameAgent(await getAistioAdminToken(), agentId, name);
         }
@@ -1740,16 +1745,42 @@ async function handle(req, res) {
       const profilePatch = { ...body };
       delete profilePatch.rules;
       const profile = { ...store.upsertProfile(agentId, user.id, profilePatch), rules: userRules };
+      if (ownPrivateBot && store.state.profiles[agentId]) {
+        // 本人私有 Bot：可见性与归属始终锁定；个人主 Bot 标记保持不变，非主 Bot 不得被注入该标记。
+        store.state.profiles[agentId].visibility = "private";
+        store.state.profiles[agentId].owner_id = String(user.id);
+        if (!ownPersonalPrimary) delete store.state.profiles[agentId].is_personal_primary;
+      }
       store.save();
-      json(res, 200, { ...profile, name, agent_id: agentId });
+      json(res, 200, { ...store.profile(agentId), rules: userRules, name, agent_id: agentId });
       return;
     }
     if (method === "DELETE" && !rest) {
       if (await primaryBotService.isOwnPersonalPrimary(user, agentId)) return fail(res, 400, "主 Bot 不能删除");
-      requireEnterpriseRole(user, "bot_admin", "admin");
+      // 本人通过 create_bot 创建的私有 Bot（非个人主 Bot）允许本人删除；其余 Bot 仍要求 bot_admin/admin。
+      const ownPrivateBot = await primaryBotService.isOwnPrivateBot(user, agentId);
+      if (!ownPrivateBot) requireEnterpriseRole(user, "bot_admin", "admin");
       if (user.primary_bot_id === agentId) return fail(res, 400, "主 Bot 不能删除");
-      await archiveAgent(user.token, agentId);
+      if (ownPrivateBot && (await primaryBotService.isOwnPersonalPrimary(user, agentId))) return fail(res, 400, "主 Bot 不能删除");
+      try {
+        await archiveAgent(user.token, agentId);
+      } catch (error) {
+        const ownVerified = ownPrivateBot && (await primaryBotService.isOwnPrivateBot(user, agentId));
+        if (!ownVerified || ![401, 403].includes(Number(error?.status))) throw error;
+        await archiveAgent(await getAistioAdminToken(), agentId);
+      }
       store.purgeBot(user.id, agentId);
+      if (ownPrivateBot) {
+        // 清理该私有 Bot 的会话映射（含 scoped 会话）与 private_bot_meta KV，避免残留脏元数据。
+        for (const [key, item] of Object.entries(store.state.sessions || {})) {
+          const parts = key.split(":");
+          if (item?.agentId === agentId || (parts[0] === String(user.id) && parts[1] === agentId)) delete store.state.sessions[key];
+        }
+        store.save();
+        if (plazaDb && typeof plazaDb.deleteKV === "function") {
+          await plazaDb.deleteKV("private_bot_meta", agentId).catch(() => undefined);
+        }
+      }
       json(res, 200, { ok: true });
       return;
     }

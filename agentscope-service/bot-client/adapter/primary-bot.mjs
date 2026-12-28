@@ -363,5 +363,19 @@ export function createPrimaryBotService(deps) {
     return Boolean(index.get(agentId)?.private);
   }
 
-  return { ensurePrimary, visibleAgents, isOwnPersonalPrimary, isPrivateBot, loadCatalog, loadPrivateIndex };
+  /** 目标 Bot 的私有归属元数据：{ private, owner_id, personal } 或 null（非私有） */
+  async function privateMeta(user, agentId) {
+    if (!agentId) return null;
+    const { catalog } = await loadCatalog(user);
+    const index = await loadPrivateIndex(catalog);
+    return index.get(agentId) || null;
+  }
+
+  /** 目标 Bot 是否为当前用户本人拥有的私有 Bot（含个人主 Bot） */
+  async function isOwnPrivateBot(user, agentId) {
+    const meta = await privateMeta(user, agentId);
+    return Boolean(meta && meta.private && meta.owner_id && meta.owner_id === String(user.id));
+  }
+
+  return { ensurePrimary, visibleAgents, isOwnPersonalPrimary, isPrivateBot, loadCatalog, loadPrivateIndex, privateMeta, isOwnPrivateBot };
 }

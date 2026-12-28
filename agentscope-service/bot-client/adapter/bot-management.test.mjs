@@ -77,6 +77,12 @@ async function startMockControl(world) {
       if (p.startsWith("/api/internal/plaza/")) {
         const kvList = p.match(/^\/api\/internal\/plaza\/kv\/([^/]+)$/);
         if (kvList && req.method === "GET") return send(200, { items: world.kv[decodeURIComponent(kvList[1])] || {} });
+        const kvDel = p.match(/^\/api\/internal\/plaza\/kv\/([^/]+)\/(.+)$/);
+        if (kvDel && req.method === "DELETE") {
+          const ns = decodeURIComponent(kvDel[1]);
+          if (world.kv[ns]) delete world.kv[ns][decodeURIComponent(kvDel[2])];
+          return send(200, { ok: true });
+        }
         const kvPut = p.match(/^\/api\/internal\/plaza\/kv\/([^/]+)\/(.+)$/);
         if (kvPut && req.method === "PUT") {
           const ns = decodeURIComponent(kvPut[1]);
@@ -125,6 +131,15 @@ async function startMockControl(world) {
       if (one) {
         const agent = world.agents.find((a) => a.id === decodeURIComponent(one[1]));
         if (!agent) return send(404, { error: "not found" });
+        if (req.method === "PATCH") {
+          world.patches = world.patches || [];
+          if (world.forbidEmployeeWrite && token !== "token-admin") return send(403, { error: "forbidden" });
+          if (parsed.displayName) agent.displayName = parsed.displayName;
+          if (parsed.status) agent.status = parsed.status;
+          agent.version += 1;
+          world.patches.push({ token, id: agent.id, body: parsed });
+          return send(200, { agent });
+        }
         return send(200, { agent });
       }
       if (p === "/api/v1/chats" && req.method === "GET") {
@@ -347,4 +362,100 @@ test("http: create_bot 内部接口归属、私有标记、隔离与拒绝路径
     const r2 = await internal(adapter.port, { sessionId: "rt-nouser", name: "孤儿" });
     assert.equal(r2.status, 403);
   });
+});
+
+async function lifecycleSetup(t, prefix) {
+  const world = createWorld();
+  const ctl = await startMockControl(world);
+  const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), prefix));
+  const adapter = await startAdapter(ctl.port, dataDir);
+  t.after(async () => {
+    await stopAdapter(adapter.child);
+    await new Promise((r) => ctl.server.close(r));
+    fs.rmSync(dataDir, { recursive: true, force: true });
+  });
+  const ta = await login(adapter.port, "empa");
+  const tb = await login(adapter.port, "empb");
+  const tadm = await login(adapter.port, "admin");
+  const homeA = await call(adapter.port, "GET", "/bot-plaza/home", undefined, ta);
+  await call(adapter.port, "GET", "/bot-plaza/home", undefined, tb);
+  await call(adapter.port, "GET", "/bot-plaza/home", undefined, tadm);
+  const pa = homeA.data.primary_bot_id;
+  const detailA = await call(adapter.port, "GET", "/bot-plaza/bots/" + pa, undefined, ta);
+  const sessionA = detailA.data.session_id;
+  const chatA = world.chats.find((c) => c.sessionId === sessionA);
+  const runtimeA = chatA?.runtimeSessionId || sessionA;
+  world.sessions[runtimeA] = { userId: "u-a", agentId: pa };
+  world.sessions[sessionA] = { userId: "u-a", agentId: pa };
+  const created = await internal(adapter.port, { sessionId: runtimeA, name: "答疑", description: "回答问题" });
+  assert.equal(created.status, 200, JSON.stringify(created.data));
+  return { world, adapter, ta, tb, tadm, pa, id: created.data.bot.id };
+}
+
+const homeNames = async (port, token) => ((await call(port, "GET", "/bot-plaza/home", undefined, token)).data.bots || []).map((b) => b.name);
+
+test("http: 本人对 create_bot 私有 Bot 的 PATCH 改名/改描述", async (t) => {
+  const { world, adapter, ta, tb, tadm, id } = await lifecycleSetup(t, "create-bot-patch-");
+  const r = await call(adapter.port, "PATCH", "/bot-plaza/bots/" + id, { name: "答疑助手", summary: "新的简介", visibility: "public", owner_id: "u-b", is_personal_primary: true }, ta);
+  assert.equal(r.status, 200, JSON.stringify(r.data));
+  assert.equal(r.data.name, "答疑助手");
+  assert.equal(world.agents.find((a) => a.id === id).displayName, "答疑助手");
+  assert.equal(r.data.summary, "新的简介");
+  assert.equal(r.data.visibility, "private");
+  assert.equal(r.data.owner_id, "u-a");
+  assert.equal(r.data.is_personal_primary, undefined);
+  const labels = world.agents.find((a) => a.id === id).labels;
+  assert.deepEqual(labels, { "plaza.visibility": "private", "plaza.owner_id": "u-a" });
+  assert.ok((await homeNames(adapter.port, ta)).includes("答疑助手"));
+
+  world.forbidEmployeeWrite = true;
+  const r2 = await call(adapter.port, "PATCH", "/bot-plaza/bots/" + id, { name: "答疑二号" }, ta);
+  world.forbidEmployeeWrite = false;
+  assert.equal(r2.status, 200, JSON.stringify(r2.data));
+  const lastPatch = world.patches.filter((x) => x.id === id && x.body.displayName === "答疑二号").pop();
+  assert.equal(lastPatch.token, "token-admin", "普通员工 403 时管理员代改");
+  assert.deepEqual(world.agents.find((a) => a.id === id).labels, { "plaza.visibility": "private", "plaza.owner_id": "u-a" });
+  assert.equal(r2.data.visibility, "private");
+  assert.equal(r2.data.is_personal_primary, undefined);
+
+  const writesBefore = (world.patches || []).length;
+  for (const [who, token] of [["员工 B", tb], ["admin", tadm]]) {
+    assert.equal((await call(adapter.port, "PATCH", "/bot-plaza/bots/" + id, { name: "劫持" }, token)).status, 403, who);
+  }
+  assert.equal((world.patches || []).length, writesBefore, "越权 PATCH 不得写 control");
+  assert.equal(world.agents.find((a) => a.id === id).displayName, "答疑二号");
+
+  for (const token of [ta, tb]) {
+    assert.equal((await call(adapter.port, "PATCH", "/bot-plaza/bots/pub-zl", { name: "改公共" }, token)).status, 403);
+  }
+  assert.equal((world.patches || []).length, writesBefore);
+});
+
+test("http: 本人删除 create_bot 私有 Bot，主 Bot 与越权边界保持", async (t) => {
+  const { world, adapter, ta, tb, tadm, pa, id } = await lifecycleSetup(t, "create-bot-delete-");
+  assert.equal((await call(adapter.port, "DELETE", "/bot-plaza/bots/" + pa, undefined, ta)).status, 400);
+
+  const writesBefore = (world.patches || []).length;
+  for (const [who, token] of [["员工 B", tb], ["admin", tadm]]) {
+    assert.equal((await call(adapter.port, "DELETE", "/bot-plaza/bots/" + id, undefined, token)).status, 403, who);
+    assert.equal((await call(adapter.port, "DELETE", "/bot-plaza/bots/" + pa, undefined, token)).status, 403, who + " 主 Bot");
+  }
+  for (const token of [ta, tb]) {
+    assert.equal((await call(adapter.port, "DELETE", "/bot-plaza/bots/pub-zl", undefined, token)).status, 403);
+  }
+  assert.equal((world.patches || []).length, writesBefore, "越权 DELETE 不得写 control");
+
+  // 先打开该 Bot 建立会话映射，便于验证删除后清理。
+  assert.equal((await call(adapter.port, "GET", "/bot-plaza/bots/" + id, undefined, ta)).status, 200);
+  world.forbidEmployeeWrite = true;
+  const del = await call(adapter.port, "DELETE", "/bot-plaza/bots/" + id, undefined, ta);
+  world.forbidEmployeeWrite = false;
+  assert.equal(del.status, 200, JSON.stringify(del.data));
+  const archive = (world.patches || []).filter((x) => x.id === id && x.body.status === "archived").pop();
+  assert.ok(archive, "archive called");
+  assert.equal(archive.token, "token-admin", "普通员工 403 时管理员代删");
+  assert.equal(world.agents.find((a) => a.id === id).status, "archived");
+  assert.equal(world.kv.private_bot_meta?.[id], undefined, "private_bot_meta KV 已清理");
+  assert.equal((await homeNames(adapter.port, ta)).includes("答疑"), false);
+  assert.equal((await call(adapter.port, "GET", "/bot-plaza/bots/" + id, undefined, ta)).status, 403);
 });
