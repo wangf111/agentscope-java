@@ -187,6 +187,10 @@ export class PlazaStore {
       memory_enabled: current.memory_enabled ?? 1,
       updated_at: now(),
     };
+    // 个人专属主 Bot 的私有归属标记（仅在显式传入时写入，不影响既有调用）。
+    for (const key of ["visibility", "is_personal_primary"]) {
+      if (fields[key] !== undefined) this.state.profiles[agentId][key] = fields[key];
+    }
     this.save();
     return this.state.profiles[agentId];
   }

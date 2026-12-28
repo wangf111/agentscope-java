@@ -103,7 +103,7 @@ export async function getAgent(token, agentId) {
   return { catalog: catalog.agent, definition };
 }
 
-export async function createAgent(token, { name, description, system, model }) {
+export async function createAgent(token, { name, description, system, model, labels }) {
   const agentKey = `${String(name || "bot")
     .trim()
     .toLowerCase()
@@ -119,6 +119,8 @@ export async function createAgent(token, { name, description, system, model }) {
       displayName: name,
       description: description || "",
       ownerType: "user",
+      // 可选控制面 labels（如个人专属主 Bot 的私有归属标记）；未传时请求体与原先完全一致。
+      ...(labels && typeof labels === "object" ? { labels } : {}),
       binding: { kind: "managed", priority: 100 },
       definition: {
         name,
