@@ -140,6 +140,7 @@ import { BotCommOrchestrator } from "./bot-comm.mjs";
 import { DelegationRunner } from "./delegation-runner.mjs";
 import { handleBotCommMcpRequest } from "./bot-comm-mcp.mjs";
 import { createPrimaryBotService } from "./primary-bot.mjs";
+import { CREATE_BOT_PATH, createBotManagementService, handleBotManagementRequest } from "./bot-management.mjs";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(__dirname, "..");
@@ -339,6 +340,32 @@ const primaryBotService = createPrimaryBotService({
   listChatAgents,
   createAgent,
   getAgent,
+  getAdminToken: () => getAistioAdminToken(),
+});
+
+async function lookupControlSessionForBotManagement(sessionId) {
+  const base = String(process.env.JAVA_CONTROL_BASE || process.env.PLAZA_CONTROL_BASE || "http://localhost:8081").replace(/\/+$/, "");
+  const token = process.env.BUILDER_INTERNAL_TOKEN || "";
+  if (!token) return null;
+  const response = await fetch(`${base}/api/internal/sessions/${encodeURIComponent(sessionId)}/available-bots`, {
+    headers: { "X-Builder-Internal-Token": token },
+  });
+  if (!response.ok) return null;
+  const data = await response.json().catch(() => null);
+  if (!data || typeof data !== "object") return null;
+  return {
+    resolvedUserId: String(data.resolvedUserId || ""),
+    nested: data.nested === true,
+    coordinatorBotId: String(data.coordinatorBotId || ""),
+  };
+}
+
+const botManagementService = createBotManagementService({
+  store,
+  plazaDb,
+  lookupControlSession: lookupControlSessionForBotManagement,
+  createAgent,
+  getUserToken: (userId) => usersById.get(String(userId))?.token || "",
   getAdminToken: () => getAistioAdminToken(),
 });
 
@@ -899,6 +926,16 @@ async function handle(req, res) {
   }
 
   if (await desktopReleases.handlePublicRoute({ req, res, pathname, method, json, fail })) {
+    return;
+  }
+
+  if (method === "POST" && pathname === CREATE_BOT_PATH) {
+    await handleBotManagementRequest(req, res, {
+      service: botManagementService,
+      expectedToken: process.env.BUILDER_INTERNAL_TOKEN || "",
+      readJson,
+      json,
+    });
     return;
   }
 
