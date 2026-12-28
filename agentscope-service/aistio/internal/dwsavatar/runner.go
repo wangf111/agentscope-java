@@ -241,22 +241,92 @@ func extractSendMessageResult(raw string, fallbackTaskID string) SendMessageResu
 	}
 }
 
+// extractJSONObjectFromOutput tolerates leading/trailing non-JSON text in CLI stdout
+// and extracts the first valid top-level JSON object that decodes into a non-empty map.
+func extractJSONObjectFromOutput(raw string) string {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return ""
+	}
+	if strings.HasPrefix(trimmed, "{") && json.Valid([]byte(trimmed)) {
+		return trimmed
+	}
+	for start := 0; start < len(trimmed); start++ {
+		if trimmed[start] != '{' {
+			continue
+		}
+		depth := 0
+		inString := false
+		escaped := false
+		for i := start; i < len(trimmed); i++ {
+			ch := trimmed[i]
+			if inString {
+				if escaped {
+					escaped = false
+					continue
+				}
+				if ch == '\\' {
+					escaped = true
+					continue
+				}
+				if ch == '"' {
+					inString = false
+				}
+				continue
+			}
+			switch ch {
+			case '"':
+				inString = true
+			case '{':
+				depth++
+			case '}':
+				depth--
+				if depth == 0 {
+					cand := trimmed[start : i+1]
+					if json.Valid([]byte(cand)) {
+						var probe map[string]any
+						if err := json.Unmarshal([]byte(cand), &probe); err == nil && len(probe) > 0 {
+							return cand
+						}
+					}
+					break
+				}
+			}
+			if depth == 0 {
+				break
+			}
+		}
+	}
+	return ""
+}
+
 func parseContactGetSelfJSON(raw string) SelfIdentity {
+	jsonText := extractJSONObjectFromOutput(raw)
+	if jsonText == "" {
+		return SelfIdentity{}
+	}
 	var root map[string]any
-	if err := json.Unmarshal([]byte(raw), &root); err != nil || len(root) == 0 {
+	if err := json.Unmarshal([]byte(jsonText), &root); err != nil || len(root) == 0 {
 		return SelfIdentity{}
 	}
 	maps := extractNestedMaps(root)
-	// Also inspect result[0] and result[0].orgEmployeeModel (dws contact user get-self -f json shape).
+	// Inspect both result[0] (array shape) and result (object shape), including orgEmployeeModel.
 	var extra []map[string]any
+	appendEmployeeCandidates := func(m map[string]any) {
+		if len(m) == 0 {
+			return
+		}
+		if emp := asMap(m["orgEmployeeModel"]); len(emp) > 0 {
+			extra = append(extra, emp)
+		}
+		extra = append(extra, m)
+	}
 	for _, container := range maps {
 		if arr, ok := container["result"].([]any); ok && len(arr) > 0 {
-			if elem := asMap(arr[0]); len(elem) > 0 {
-				if emp := asMap(elem["orgEmployeeModel"]); len(emp) > 0 {
-					extra = append(extra, emp)
-				}
-				extra = append(extra, elem)
-			}
+			appendEmployeeCandidates(asMap(arr[0]))
+		}
+		if obj := asMap(container["result"]); len(obj) > 0 {
+			appendEmployeeCandidates(obj)
 		}
 		if emp := asMap(container["orgEmployeeModel"]); len(emp) > 0 {
 			extra = append(extra, emp)
@@ -280,6 +350,7 @@ func parseContactGetSelfJSON(raw string) SelfIdentity {
 }
 
 // AuthStatus executes `dws auth status --readonly -f json` in the user's isolated dirs.
+// Uses separate stdout/stderr buffers so stderr notices never corrupt JSON parsing.
 func (r *ExecDWSRunner) AuthStatus(ctx context.Context, dirs UserDirs) (AuthStatusResult, error) {
 	bin, err := r.resolveBinary()
 	if err != nil {
@@ -289,25 +360,30 @@ func (r *ExecDWSRunner) AuthStatus(ctx context.Context, dirs UserDirs) (AuthStat
 	defer cancel()
 	cmd := exec.CommandContext(cctx, bin, "auth", "status", "--readonly", "-f", "json")
 	cmd.Env = r.isolatedEnv(dirs)
-	out, err := cmd.CombinedOutput()
-	raw := strings.TrimSpace(string(out))
-	var parsed map[string]any
-	if jErr := json.Unmarshal([]byte(raw), &parsed); jErr == nil && len(parsed) > 0 {
-		res := AuthStatusResult{
-			CorpID:         firstNestedString(parsed, "corpId", "corp_id"),
-			UserID:         firstNestedString(parsed, "userId", "user_id"),
-			OpenDingTalkID: firstNestedString(parsed, "openDingTalkId", "openDingtalkId", "open_dingtalk_id"),
-			DisplayName:    firstNestedString(parsed, "displayName", "user_name", "userName", "name", "nick"),
-			ProfileName:    firstNestedString(parsed, "profile", "profileName", "currentProfile"),
-			RawOutput:      raw,
-		}
-		for _, m := range extractNestedMaps(parsed) {
-			if b, ok := m["authenticated"].(bool); ok {
-				res.Authenticated = b
-				break
+	var stdoutBuf, stderrBuf bytes.Buffer
+	cmd.Stdout = &stdoutBuf
+	cmd.Stderr = &stderrBuf
+	err = cmd.Run()
+	raw := strings.TrimSpace(stdoutBuf.String())
+	if jsonText := extractJSONObjectFromOutput(raw); jsonText != "" {
+		var parsed map[string]any
+		if jErr := json.Unmarshal([]byte(jsonText), &parsed); jErr == nil && len(parsed) > 0 {
+			res := AuthStatusResult{
+				CorpID:         firstNestedString(parsed, "corpId", "corp_id"),
+				UserID:         firstNestedString(parsed, "userId", "user_id"),
+				OpenDingTalkID: firstNestedString(parsed, "openDingTalkId", "openDingtalkId", "open_dingtalk_id"),
+				DisplayName:    firstNestedString(parsed, "displayName", "user_name", "userName", "name", "nick"),
+				ProfileName:    firstNestedString(parsed, "profile", "profileName", "currentProfile"),
+				RawOutput:      raw,
 			}
+			for _, m := range extractNestedMaps(parsed) {
+				if b, ok := m["authenticated"].(bool); ok {
+					res.Authenticated = b
+					break
+				}
+			}
+			return res, nil
 		}
-		return res, nil
 	}
 	if err != nil {
 		return AuthStatusResult{Authenticated: false, RawOutput: raw}, nil
@@ -316,35 +392,45 @@ func (r *ExecDWSRunner) AuthStatus(ctx context.Context, dirs UserDirs) (AuthStat
 }
 
 // GetSelf queries the authenticated user's DingTalk identity.
-// It calls AuthStatus first; if openDingTalkId or displayName is missing, it enriches from
-// read-only `dws contact user get-self -f json` with graceful degradation on failure.
+// It calls AuthStatus first; if openDingTalkId or displayName is missing (or AuthStatus failed),
+// it enriches from read-only `dws contact user get-self -f json` using separate stdout/stderr buffers.
 func (r *ExecDWSRunner) GetSelf(ctx context.Context, dirs UserDirs) (SelfIdentity, error) {
-	st, err := r.AuthStatus(ctx, dirs)
-	if err != nil {
-		return SelfIdentity{}, err
-	}
-	self := SelfIdentity{
-		CorpID:         st.CorpID,
-		UserID:         st.UserID,
-		OpenDingTalkID: st.OpenDingTalkID,
-		DisplayName:    st.DisplayName,
-	}
-	if self.OpenDingTalkID != "" && self.DisplayName != "" {
-		return self, nil
-	}
 	bin, bErr := r.resolveBinary()
 	if bErr != nil {
+		return SelfIdentity{}, bErr
+	}
+	var self SelfIdentity
+	st, stErr := r.AuthStatus(ctx, dirs)
+	if stErr == nil {
+		self = SelfIdentity{
+			CorpID:         st.CorpID,
+			UserID:         st.UserID,
+			OpenDingTalkID: st.OpenDingTalkID,
+			DisplayName:    st.DisplayName,
+		}
+	}
+	if self.OpenDingTalkID != "" && self.DisplayName != "" {
 		return self, nil
 	}
 	cctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
 	cmd := exec.CommandContext(cctx, bin, "contact", "user", "get-self", "-f", "json")
 	cmd.Env = r.isolatedEnv(dirs)
-	out, cErr := cmd.CombinedOutput()
+	var stdoutBuf, stderrBuf bytes.Buffer
+	cmd.Stdout = &stdoutBuf
+	cmd.Stderr = &stderrBuf
+	cErr := cmd.Run()
 	if cErr != nil {
+		self.Diagnostic = fmt.Sprintf("get_self_cmd_failed:%s", cErr.Error())
+		if stErr != nil {
+			return self, cErr
+		}
 		return self, nil
 	}
-	enriched := parseContactGetSelfJSON(strings.TrimSpace(string(out)))
+	enriched := parseContactGetSelfJSON(strings.TrimSpace(stdoutBuf.String()))
+	if enriched.OpenDingTalkID == "" && enriched.DisplayName == "" && enriched.UserID == "" {
+		self.Diagnostic = "get_self_parse_empty"
+	}
 	self.CorpID = firstNonEmpty(self.CorpID, enriched.CorpID)
 	self.UserID = firstNonEmpty(self.UserID, enriched.UserID)
 	self.OpenDingTalkID = firstNonEmpty(self.OpenDingTalkID, enriched.OpenDingTalkID)
