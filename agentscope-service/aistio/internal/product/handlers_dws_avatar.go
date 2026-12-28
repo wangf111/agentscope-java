@@ -20,6 +20,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"os"
 	"strconv"
 	"strings"
 	"time"
@@ -49,6 +50,7 @@ CREATE TABLE IF NOT EXISTS cp.dws_avatar_accounts (
     max_consecutive_replies INT NOT NULL DEFAULT 3,
     fallback_handoff_text   TEXT NOT NULL DEFAULT '已为您转达本人，稍后回复您',
     history_poll_enabled    BOOLEAN NOT NULL DEFAULT FALSE,
+    allow_self_chat_test    BOOLEAN NOT NULL DEFAULT FALSE,
     last_error              TEXT NOT NULL DEFAULT '',
     last_heartbeat_at       TIMESTAMPTZ,
     created_at              TIMESTAMPTZ NOT NULL DEFAULT NOW(),
@@ -88,6 +90,7 @@ CREATE TABLE IF NOT EXISTS cp.dws_avatar_drafts (
     conversation_id         TEXT NOT NULL DEFAULT '',
     inbound_message_id      TEXT NOT NULL DEFAULT '',
     sender_open_dingtalk_id TEXT NOT NULL DEFAULT '',
+    sender_user_id          TEXT NOT NULL DEFAULT '',
     sender_name             TEXT NOT NULL DEFAULT '',
     inbound_content         TEXT NOT NULL DEFAULT '',
     ai_send_flag            TEXT NOT NULL DEFAULT '',
@@ -148,6 +151,11 @@ CREATE TABLE IF NOT EXISTS cp.dws_avatar_audit_logs (
 );
 CREATE INDEX IF NOT EXISTS idx_dws_avatar_audit_logs_owner_time
     ON cp.dws_avatar_audit_logs (owner_user_id, created_at DESC);
+
+ALTER TABLE cp.dws_avatar_accounts
+    ADD COLUMN IF NOT EXISTS allow_self_chat_test BOOLEAN NOT NULL DEFAULT FALSE;
+ALTER TABLE cp.dws_avatar_drafts
+    ADD COLUMN IF NOT EXISTS sender_user_id TEXT NOT NULL DEFAULT '';
 `
 
 const (
@@ -173,6 +181,7 @@ type DWSAccountDTO struct {
 	MaxConsecutiveReplies int    `json:"maxConsecutiveReplies"`
 	FallbackHandoffText   string `json:"fallbackHandoffText"`
 	HistoryPollEnabled    bool   `json:"historyPollEnabled"`
+	AllowSelfChatTest     bool   `json:"allowSelfChatTest"`
 	LastError             string `json:"lastError"`
 	LastHeartbeatAt       string `json:"lastHeartbeatAt,omitempty"`
 	Listening             bool   `json:"listening"`
@@ -351,14 +360,14 @@ func (s *Server) loadDWSAccount(ctx context.Context, ownerUserID string) (DWSAcc
 		SELECT owner_user_id, status, emergency_stopped, corp_id, dingtalk_user_id, open_dingtalk_id,
 		       display_name, profile_name, credentials_enc, config_dir, keychain_dir,
 		       auto_mute_minutes, max_consecutive_replies, fallback_handoff_text, history_poll_enabled,
-		       last_error, last_heartbeat_at, created_at, updated_at
+		       allow_self_chat_test, last_error, last_heartbeat_at, created_at, updated_at
 		FROM cp.dws_avatar_accounts
 		WHERE owner_user_id = $1
 	`, ownerUserID).Scan(
 		&dto.OwnerUserID, &dto.Status, &dto.EmergencyStopped, &dto.CorpID, &dto.DingTalkUserID, &dto.OpenDingTalkID,
 		&dto.DisplayName, &dto.ProfileName, &credsEnc, &cfgDir, &kcDir,
 		&dto.AutoMuteMinutes, &dto.MaxConsecutiveReplies, &dto.FallbackHandoffText, &dto.HistoryPollEnabled,
-		&dto.LastError, &hb, &createdAt, &updatedAt,
+		&dto.AllowSelfChatTest, &dto.LastError, &hb, &createdAt, &updatedAt,
 	)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return DWSAccountDTO{
@@ -395,6 +404,134 @@ func (s *Server) appendDWSAudit(ctx context.Context, ownerUserID, eventType, con
 	`, uuid.NewString(), ownerUserID, eventType, conversationID, messageID, routeID, targetAgentID, decision, reason, string(raw))
 }
 
+func dirHasFiles(dir string) bool {
+	if strings.TrimSpace(dir) == "" {
+		return false
+	}
+	entries, err := os.ReadDir(dir)
+	return err == nil && len(entries) > 0
+}
+
+// maybeBackfillDWSAccountIdentity idempotently enriches open_dingtalk_id and display_name
+// for already-connected accounts that lack those fields (e.g. legacy accounts authorized
+// before GetSelf enrichment), with a 30s per-owner debounce to avoid repeated CLI calls.
+func (s *Server) maybeBackfillDWSAccountIdentity(ctx context.Context, ownerID string, acct DWSAccountDTO, credsEnc string) DWSAccountDTO {
+	if acct.Status != "connected" {
+		return acct
+	}
+	if strings.TrimSpace(acct.OpenDingTalkID) != "" && strings.TrimSpace(acct.DisplayName) != "" {
+		return acct
+	}
+	mgr := s.getDWSManager()
+	if !mgr.CheckBinary(ctx).Available {
+		return acct
+	}
+
+	s.dwsIdentityBackfillMu.Lock()
+	if s.dwsIdentityBackfillAt == nil {
+		s.dwsIdentityBackfillAt = make(map[string]time.Time)
+	}
+	if last, ok := s.dwsIdentityBackfillAt[ownerID]; ok && time.Since(last) < 30*time.Second {
+		s.dwsIdentityBackfillMu.Unlock()
+		return acct
+	}
+	s.dwsIdentityBackfillAt[ownerID] = time.Now()
+	s.dwsIdentityBackfillMu.Unlock()
+
+	dirs, err := mgr.EnsureDirs(ownerID)
+	if err != nil {
+		return acct
+	}
+	if strings.TrimSpace(credsEnc) != "" && (!dirHasFiles(dirs.ConfigDir) || !dirHasFiles(dirs.KeychainDir)) {
+		if plain, decErr := s.decryptBriefingSecret(credsEnc); decErr == nil && plain != "" {
+			_ = dwsavatar.RestoreCredentials(dirs, plain)
+		}
+	}
+
+	qctx, cancel := context.WithTimeout(ctx, 8*time.Second)
+	defer cancel()
+	self, err := mgr.Runner().GetSelf(qctx, dirs)
+	if err != nil {
+		return acct
+	}
+	newCorp := firstNonEmptyStr(acct.CorpID, self.CorpID)
+	newUser := firstNonEmptyStr(acct.DingTalkUserID, self.UserID)
+	newOpenID := firstNonEmptyStr(acct.OpenDingTalkID, self.OpenDingTalkID)
+	newName := firstNonEmptyStr(acct.DisplayName, self.DisplayName)
+	if newCorp == acct.CorpID && newUser == acct.DingTalkUserID &&
+		newOpenID == acct.OpenDingTalkID && newName == acct.DisplayName {
+		return acct
+	}
+	if _, err := s.db.Pool.Exec(ctx, `
+		UPDATE cp.dws_avatar_accounts
+		SET corp_id = CASE WHEN $2 <> '' THEN $2 ELSE corp_id END,
+		    dingtalk_user_id = CASE WHEN $3 <> '' THEN $3 ELSE dingtalk_user_id END,
+		    open_dingtalk_id = CASE WHEN $4 <> '' THEN $4 ELSE open_dingtalk_id END,
+		    display_name = CASE WHEN $5 <> '' THEN $5 ELSE display_name END,
+		    updated_at = NOW()
+		WHERE owner_user_id = $1 AND status = 'connected'
+	`, ownerID, newCorp, newUser, newOpenID, newName); err == nil {
+		acct.CorpID = newCorp
+		acct.DingTalkUserID = newUser
+		acct.OpenDingTalkID = newOpenID
+		acct.DisplayName = newName
+	}
+	return acct
+}
+
+// RestoreConnectedDWSAccounts restores listeners and backfills missing identity fields
+// for existing connected accounts on server startup.
+func (s *Server) RestoreConnectedDWSAccounts(ctx context.Context) {
+	if s == nil || s.db == nil || s.db.Pool == nil {
+		return
+	}
+	mgr := s.getDWSManager()
+	if !mgr.CheckBinary(ctx).Available {
+		return
+	}
+	rows, err := s.db.Pool.Query(ctx, `
+		SELECT owner_user_id
+		FROM cp.dws_avatar_accounts
+		WHERE status = 'connected' AND emergency_stopped = FALSE
+	`)
+	if err != nil {
+		return
+	}
+	var owners []string
+	for rows.Next() {
+		var ownerID string
+		if err := rows.Scan(&ownerID); err == nil && strings.TrimSpace(ownerID) != "" {
+			owners = append(owners, strings.TrimSpace(ownerID))
+		}
+	}
+	rows.Close()
+
+	for _, ownerID := range owners {
+		acct, credsEnc, _, _, loadErr := s.loadDWSAccount(ctx, ownerID)
+		if loadErr != nil || acct.Status != "connected" || acct.EmergencyStopped {
+			continue
+		}
+		dirs, dirErr := mgr.EnsureDirs(ownerID)
+		if dirErr != nil {
+			continue
+		}
+		if strings.TrimSpace(credsEnc) != "" && (!dirHasFiles(dirs.ConfigDir) || !dirHasFiles(dirs.KeychainDir)) {
+			if plain, decErr := s.decryptBriefingSecret(credsEnc); decErr == nil && plain != "" {
+				_ = dwsavatar.RestoreCredentials(dirs, plain)
+			}
+		}
+		acct = s.maybeBackfillDWSAccountIdentity(ctx, ownerID, acct, credsEnc)
+		if !mgr.IsListening(ownerID) {
+			oid := ownerID
+			mgr.StartListeners(oid, acct.ProfileName, dirs, func(ev dwsavatar.InboundEvent) {
+				_, _ = s.processDWSInboundEvent(context.Background(), oid, ev, time.Now().UTC())
+			}, func() {
+				_, _ = s.db.Pool.Exec(context.Background(), `UPDATE cp.dws_avatar_accounts SET last_heartbeat_at = NOW() WHERE owner_user_id = $1`, oid)
+			})
+		}
+	}
+}
+
 func (s *Server) plazaDWSGetAccount(c *gin.Context) {
 	ownerID, ok := s.resolveDWSOwnerActor(c, "")
 	if !ok {
@@ -402,11 +539,12 @@ func (s *Server) plazaDWSGetAccount(c *gin.Context) {
 	}
 	mgr := s.getDWSManager()
 	binStatus := mgr.CheckBinary(c.Request.Context())
-	acct, _, _, _, err := s.loadDWSAccount(c.Request.Context(), ownerID)
+	acct, credsEnc, _, _, err := s.loadDWSAccount(c.Request.Context(), ownerID)
 	if err != nil {
 		writeErr(c, http.StatusInternalServerError, err.Error())
 		return
 	}
+	acct = s.maybeBackfillDWSAccountIdentity(c.Request.Context(), ownerID, acct, credsEnc)
 	c.JSON(http.StatusOK, gin.H{
 		"dwsStatus":    binStatus,
 		"account":      acct,
@@ -421,6 +559,7 @@ func (s *Server) plazaDWSUpdateSettings(c *gin.Context) {
 		MaxConsecutiveReplies *int    `json:"maxConsecutiveReplies"`
 		FallbackHandoffText   *string `json:"fallbackHandoffText"`
 		HistoryPollEnabled    *bool   `json:"historyPollEnabled"`
+		AllowSelfChatTest     *bool   `json:"allowSelfChatTest"`
 		ProfileName           *string `json:"profileName"`
 	}
 	if err := c.ShouldBindJSON(&body); err != nil {
@@ -464,6 +603,10 @@ func (s *Server) plazaDWSUpdateSettings(c *gin.Context) {
 	if body.HistoryPollEnabled != nil {
 		histPoll = *body.HistoryPollEnabled
 	}
+	allowSelfChat := acct.AllowSelfChatTest
+	if body.AllowSelfChatTest != nil {
+		allowSelfChat = *body.AllowSelfChatTest
+	}
 	profileName := acct.ProfileName
 	if body.ProfileName != nil {
 		profileName = strings.TrimSpace(*body.ProfileName)
@@ -475,10 +618,11 @@ func (s *Server) plazaDWSUpdateSettings(c *gin.Context) {
 		    max_consecutive_replies = $3,
 		    fallback_handoff_text = $4,
 		    history_poll_enabled = $5,
-		    profile_name = $6,
+		    allow_self_chat_test = $6,
+		    profile_name = $7,
 		    updated_at = NOW()
 		WHERE owner_user_id = $1
-	`, ownerID, muteMin, maxReplies, fallbackText, histPoll, profileName); err != nil {
+	`, ownerID, muteMin, maxReplies, fallbackText, histPoll, allowSelfChat, profileName); err != nil {
 		writeErr(c, http.StatusInternalServerError, err.Error())
 		return
 	}
@@ -524,6 +668,14 @@ func (s *Server) plazaDWSStartLogin(c *gin.Context) {
 				WHERE owner_user_id = $1 AND status = 'authorizing'
 			`, ownerID, errMsg)
 			return
+		}
+		if strings.TrimSpace(res.OpenDingTalkID) == "" || strings.TrimSpace(res.DisplayName) == "" {
+			if self, selfErr := mgr.Runner().GetSelf(bgCtx, dirs); selfErr == nil {
+				res.CorpID = firstNonEmptyStr(res.CorpID, self.CorpID)
+				res.UserID = firstNonEmptyStr(res.UserID, self.UserID)
+				res.OpenDingTalkID = firstNonEmptyStr(res.OpenDingTalkID, self.OpenDingTalkID)
+				res.DisplayName = firstNonEmptyStr(res.DisplayName, self.DisplayName)
+			}
 		}
 		packed, packErr := dwsavatar.PackCredentials(dirs)
 		credsEnc := ""
@@ -587,11 +739,12 @@ func (s *Server) plazaDWSLoginStatus(c *gin.Context) {
 		return
 	}
 	mgr := s.getDWSManager()
-	acct, _, _, _, err := s.loadDWSAccount(c.Request.Context(), ownerID)
+	acct, credsEnc, _, _, err := s.loadDWSAccount(c.Request.Context(), ownerID)
 	if err != nil {
 		writeErr(c, http.StatusInternalServerError, err.Error())
 		return
 	}
+	acct = s.maybeBackfillDWSAccountIdentity(c.Request.Context(), ownerID, acct, credsEnc)
 	c.JSON(http.StatusOK, gin.H{
 		"account":      acct,
 		"loginSession": mgr.GetLoginSession(ownerID),
@@ -675,7 +828,8 @@ func (s *Server) plazaDWSResume(c *gin.Context) {
 		}
 	}
 	s.appendDWSAudit(c.Request.Context(), ownerID, "resume", "", "", "", "", "resumed", "manual_resume", nil)
-	updated, _, _, _, _ := s.loadDWSAccount(c.Request.Context(), ownerID)
+	updated, updatedCreds, _, _, _ := s.loadDWSAccount(c.Request.Context(), ownerID)
+	updated = s.maybeBackfillDWSAccountIdentity(c.Request.Context(), ownerID, updated, updatedCreds)
 	c.JSON(http.StatusOK, gin.H{"account": updated})
 }
 
@@ -1044,37 +1198,83 @@ func (s *Server) plazaDWSListDrafts(c *gin.Context) {
 	c.JSON(http.StatusOK, gin.H{"drafts": out})
 }
 
-func (s *Server) sendViaDWSAndRecordReceipt(ctx context.Context, ownerID, conversationID, content, idempotencyKey, replyToMsgID string) (dwsavatar.SendMessageResult, error) {
+func buildDWSSendMessageRequest(triggerSource, convID, senderOpenID, senderUserID, content, idemKey string) dwsavatar.SendMessageRequest {
+	return dwsavatar.SendMessageRequest{
+		ConversationID:       convID,
+		TargetOpenDingTalkID: senderOpenID,
+		TargetUserID:         senderUserID,
+		IsGroup:              triggerSource == dwsavatar.TriggerAtMe,
+		Content:              content,
+		IdempotencyKey:       idemKey,
+	}
+}
+
+func evaluateDWSSelfChatGuard(acct DWSAccountDTO, ev dwsavatar.InboundEvent) (isSelfSender bool, isSelfChatAllowed bool) {
+	isSelfSender = (acct.OpenDingTalkID != "" && ev.SenderOpenDingTalkID == acct.OpenDingTalkID) ||
+		(acct.DingTalkUserID != "" && ev.SenderUserID == acct.DingTalkUserID)
+	isSelfChatAllowed = isSelfSender && acct.AllowSelfChatTest && ev.TriggerSource == dwsavatar.TriggerO2OAll
+	return isSelfSender, isSelfChatAllowed
+}
+
+func queryDWSMessageIDWithRetry(ctx context.Context, runner dwsavatar.DWSRunner, dirs dwsavatar.UserDirs, openTaskID string, delays []time.Duration) (string, string) {
+	if strings.TrimSpace(openTaskID) == "" || runner == nil {
+		return "", ""
+	}
+	if len(delays) == 0 {
+		delays = []time.Duration{300 * time.Millisecond, 600 * time.Millisecond}
+	}
+	var openMsgID, openConvID string
+	for attempt := 0; attempt <= len(delays); attempt++ {
+		if attempt > 0 {
+			timer := time.NewTimer(delays[attempt-1])
+			select {
+			case <-ctx.Done():
+				timer.Stop()
+				return openMsgID, openConvID
+			case <-timer.C:
+			}
+		}
+		if qRes, qErr := runner.QuerySendStatus(ctx, dirs, openTaskID); qErr == nil {
+			if qRes.OpenMessageID != "" {
+				openMsgID = qRes.OpenMessageID
+			}
+			if qRes.OpenConversationID != "" {
+				openConvID = qRes.OpenConversationID
+			}
+			if openMsgID != "" {
+				break
+			}
+		}
+	}
+	return openMsgID, openConvID
+}
+
+func (s *Server) sendViaDWSAndRecordReceipt(ctx context.Context, ownerID string, req dwsavatar.SendMessageRequest) (dwsavatar.SendMessageResult, error) {
 	mgr := s.getDWSManager()
 	dirs, err := mgr.EnsureDirs(ownerID)
 	if err != nil {
 		return dwsavatar.SendMessageResult{}, err
 	}
-	res, err := mgr.Runner().SendMessage(ctx, dirs, dwsavatar.SendMessageRequest{
-		ConversationID:   conversationID,
-		Content:          content,
-		IdempotencyKey:   idempotencyKey,
-		ReplyToMessageID: replyToMsgID,
-	})
+	res, err := mgr.Runner().SendMessage(ctx, dirs, req)
 	if err != nil {
 		return res, err
 	}
 	if res.OpenMessageID == "" && res.OpenTaskID != "" {
-		if qRes, qErr := mgr.Runner().QuerySendStatus(ctx, dirs, res.OpenTaskID); qErr == nil {
-			if qRes.OpenMessageID != "" {
-				res.OpenMessageID = qRes.OpenMessageID
-			}
-			if qRes.OpenConversationID != "" {
-				res.OpenConversationID = qRes.OpenConversationID
-			}
+		qMsgID, qConvID := queryDWSMessageIDWithRetry(ctx, mgr.Runner(), dirs, res.OpenTaskID, s.dwsQueryRetryDelays)
+		if qMsgID != "" {
+			res.OpenMessageID = qMsgID
+		}
+		if qConvID != "" {
+			res.OpenConversationID = qConvID
 		}
 	}
 	if res.OpenMessageID != "" {
+		convForReceipt := firstNonEmptyStr(res.OpenConversationID, req.ConversationID)
 		_, _ = s.db.Pool.Exec(ctx, `
 			INSERT INTO cp.dws_sent_messages (owner_user_id, open_message_id, open_task_id, idempotency_key, conversation_id)
 			VALUES ($1,$2,$3,$4,$5)
 			ON CONFLICT (owner_user_id, open_message_id) DO NOTHING
-		`, ownerID, res.OpenMessageID, res.OpenTaskID, idempotencyKey, conversationID)
+		`, ownerID, res.OpenMessageID, res.OpenTaskID, req.IdempotencyKey, convForReceipt)
 	}
 	return res, nil
 }
@@ -1094,11 +1294,11 @@ func (s *Server) plazaDWSSendDraft(c *gin.Context) {
 		writeErr(c, code, err.Error())
 		return
 	}
-	var convID, inboundMsgID, suggested, routeID string
+	var triggerSource, convID, inboundMsgID, senderOpenID, senderUserID, suggested, routeID string
 	err := s.db.Pool.QueryRow(c.Request.Context(), `
-		SELECT conversation_id, inbound_message_id, suggested_reply, route_id
+		SELECT trigger_source, conversation_id, inbound_message_id, sender_open_dingtalk_id, sender_user_id, suggested_reply, route_id
 		FROM cp.dws_avatar_drafts WHERE id = $1 AND owner_user_id = $2
-	`, draftID, ownerID).Scan(&convID, &inboundMsgID, &suggested, &routeID)
+	`, draftID, ownerID).Scan(&triggerSource, &convID, &inboundMsgID, &senderOpenID, &senderUserID, &suggested, &routeID)
 	if err != nil {
 		writeErr(c, http.StatusInternalServerError, err.Error())
 		return
@@ -1112,7 +1312,7 @@ func (s *Server) plazaDWSSendDraft(c *gin.Context) {
 		return
 	}
 	idemKey := "dws-draft-" + draftID
-	res, sendErr := s.sendViaDWSAndRecordReceipt(c.Request.Context(), ownerID, convID, replyText, idemKey, inboundMsgID)
+	res, sendErr := s.sendViaDWSAndRecordReceipt(c.Request.Context(), ownerID, buildDWSSendMessageRequest(triggerSource, convID, senderOpenID, senderUserID, replyText, idemKey))
 	if sendErr != nil {
 		_, _ = s.db.Pool.Exec(c.Request.Context(), `
 			UPDATE cp.dws_avatar_drafts
@@ -1305,9 +1505,10 @@ func (s *Server) processDWSInboundEvent(ctx context.Context, ownerID string, ev 
 	}
 
 	// Guardrail #3a: owner manual message -> drop & mute conversation for auto_mute_minutes, reset circuit breaker.
-	isSelfSender := (acct.OpenDingTalkID != "" && ev.SenderOpenDingTalkID == acct.OpenDingTalkID) ||
-		(acct.DingTalkUserID != "" && ev.SenderUserID == acct.DingTalkUserID)
-	if isSelfSender {
+	// When AllowSelfChatTest is enabled (Scheme B, test-only), owner-sent 1:1 (o2o_all) messages are allowed
+	// to enter routing while strictly enforcing all 4 anti-loop guardrails; group (@me) owner messages still mute.
+	isSelfSender, isSelfChatAllowed := evaluateDWSSelfChatGuard(acct, ev)
+	if isSelfSender && !isSelfChatAllowed {
 		muteMins := acct.AutoMuteMinutes
 		if muteMins <= 0 {
 			muteMins = defaultDWSAutoMuteMinutes
@@ -1330,6 +1531,13 @@ func (s *Server) processDWSInboundEvent(ctx context.Context, ownerID string, ev 
 		})
 		return DWSProcessResult{Decision: "muted", Reason: "owner_manual_message"}, nil
 	}
+	if isSelfChatAllowed && strings.TrimSpace(ev.MessageAiSendFlag) != "" {
+		// Hard anti-loop guardrail for self-chat test mode: any AI-tagged message must be dropped unconditionally.
+		s.appendDWSAudit(ctx, ownerID, "inbound_drop", ev.ConversationID, ev.MessageID, "", "", "dropped", "self_chat_ai_flag_drop", map[string]any{
+			"aiSendFlag": ev.MessageAiSendFlag,
+		})
+		return DWSProcessResult{Decision: "dropped", Reason: "self_chat_ai_flag_drop"}, nil
+	}
 
 	// Guardrail #3b: check active owner-manual mute window on this conversation.
 	var mutedUntil *time.Time
@@ -1340,7 +1548,7 @@ func (s *Server) processDWSInboundEvent(ctx context.Context, ownerID string, ev 
 		FROM cp.dws_conversation_guards
 		WHERE owner_user_id = $1 AND conversation_id = $2
 	`, ownerID, ev.ConversationID).Scan(&mutedUntil, &consecutive, &circuitBroken)
-	if mutedUntil != nil && now.Before(*mutedUntil) {
+	if !isSelfChatAllowed && mutedUntil != nil && now.Before(*mutedUntil) {
 		s.appendDWSAudit(ctx, ownerID, "inbound_drop", ev.ConversationID, ev.MessageID, "", "", "dropped", "owner_muted_window", map[string]any{
 			"mutedUntil": mutedUntil.UTC().Format(time.RFC3339),
 		})
@@ -1405,11 +1613,11 @@ func (s *Server) processDWSInboundEvent(ctx context.Context, ownerID string, ev 
 		_, err := s.db.Pool.Exec(ctx, `
 			INSERT INTO cp.dws_avatar_drafts
 				(id, owner_user_id, route_id, kind, status, trigger_source, conversation_id,
-				 inbound_message_id, sender_open_dingtalk_id, sender_name, inbound_content,
+				 inbound_message_id, sender_open_dingtalk_id, sender_user_id, sender_name, inbound_content,
 				 ai_send_flag, suggested_reply)
-			VALUES ($1,$2,$3,$4,'pending',$5,$6,$7,$8,$9,$10,$11,$12)
+			VALUES ($1,$2,$3,$4,'pending',$5,$6,$7,$8,$9,$10,$11,$12,$13)
 		`, draftID, ownerID, matched.ID, kind, ev.TriggerSource, ev.ConversationID,
-			ev.MessageID, ev.SenderOpenDingTalkID, ev.SenderName, ev.Content,
+			ev.MessageID, ev.SenderOpenDingTalkID, ev.SenderUserID, ev.SenderName, ev.Content,
 			ev.MessageAiSendFlag, suggested)
 		if err != nil {
 			return DWSProcessResult{}, err
@@ -1442,7 +1650,7 @@ func (s *Server) processDWSInboundEvent(ctx context.Context, ownerID string, ev 
 			handoffText = defaultDWSFallbackHandoffText
 		}
 		idemKey := fmt.Sprintf("dws-handoff-%s-%s", ev.ConversationID, ev.MessageID)
-		sendRes, _ := s.sendViaDWSAndRecordReceipt(ctx, ownerID, ev.ConversationID, handoffText, idemKey, ev.MessageID)
+		sendRes, _ := s.sendViaDWSAndRecordReceipt(ctx, ownerID, buildDWSSendMessageRequest(ev.TriggerSource, ev.ConversationID, ev.SenderOpenDingTalkID, ev.SenderUserID, handoffText, idemKey))
 		s.appendDWSAudit(ctx, ownerID, "circuit_break", ev.ConversationID, ev.MessageID, matched.ID, matched.TargetAgentID, "circuit_broken", "max_consecutive_replies_reached", map[string]any{
 			"consecutive":   consecutive,
 			"maxReplies":    maxReplies,
@@ -1465,7 +1673,7 @@ func (s *Server) processDWSInboundEvent(ctx context.Context, ownerID string, ev 
 		reply = matched.ReplyPrefix + " " + reply
 	}
 	idemKey := fmt.Sprintf("dws-reply-%s-%s", ev.ConversationID, ev.MessageID)
-	sendRes, sendErr := s.sendViaDWSAndRecordReceipt(ctx, ownerID, ev.ConversationID, reply, idemKey, ev.MessageID)
+	sendRes, sendErr := s.sendViaDWSAndRecordReceipt(ctx, ownerID, buildDWSSendMessageRequest(ev.TriggerSource, ev.ConversationID, ev.SenderOpenDingTalkID, ev.SenderUserID, reply, idemKey))
 	if sendErr != nil {
 		s.appendDWSAudit(ctx, ownerID, "send_error", ev.ConversationID, ev.MessageID, matched.ID, matched.TargetAgentID, "failed", sendErr.Error(), nil)
 		return DWSProcessResult{Decision: "failed", Reason: sendErr.Error(), RouteID: matched.ID}, nil

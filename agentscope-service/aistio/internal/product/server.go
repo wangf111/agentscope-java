@@ -23,6 +23,8 @@ import (
 	"os"
 	"strconv"
 	"strings"
+	"sync"
+	"time"
 
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
@@ -91,6 +93,9 @@ type Server struct {
 	briefingOpenAPIBaseOverride string             // Optional endpoint override for DingTalk OpenAPI tests.
 	dwsAvatarManager            *dwsavatar.Manager // Per-user personal DingTalk DWS avatar process manager.
 	dwsBotReplyFn               DWSBotReplyFunc    // Optional Bot reply generator override for DWS tests.
+	dwsIdentityBackfillMu       sync.Mutex
+	dwsIdentityBackfillAt       map[string]time.Time
+	dwsQueryRetryDelays         []time.Duration
 	channelWork                 *ChannelWorkRuntime
 	cfg                         Config
 	db                          *DB
