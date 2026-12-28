@@ -772,9 +772,9 @@ test("http P2 cold-start: 重启后映射为空时本人按 listChats 重建并�
       ];
       for (const [label, r] of results) assert.equal(r.status, 403, who + " 冷启动 " + label + " " + target + " => " + r.status);
       const c1 = await call(adapter.port, "POST", "/sessions/" + target + "/compress", {}, token);
-      assert.ok(c1.status === 403 || c1.status === 404, who + " 冷启动 compress => " + c1.status);
+      assert.equal(c1.status, 403, who + " 冷启动 compress => " + c1.status);
       const c2 = await call(adapter.port, "POST", "/chat/", chatBody(target, "/compress"), token);
-      assert.ok(c2.status === 403 || c2.status === 404, who + " 冷启动 /chat/ /compress => " + c2.status);
+      assert.equal(c2.status, 403, who + " 冷启动 /chat/ /compress => " + c2.status);
       assert.deepEqual(dataPlane(before), [], who + " 冷启动越权不得触发数据面: " + JSON.stringify(dataPlane(before)));
     }
   }
@@ -784,7 +784,12 @@ test("http P2 cold-start: 重启后映射为空时本人按 listChats 重建并�
   let before = world.upstream.length;
   assert.equal((await call(adapter.port, "GET", "/sessions/forged-cold/messages", undefined, ta)).status, 403);
   assert.equal((await call(adapter.port, "POST", "/chat/", chatBody("forged-cold"), ta)).status, 403);
-  assert.equal((await call(adapter.port, "POST", "/sessions/forged-cold/compress", {}, ta)).status, 404);
+  assert.equal((await call(adapter.port, "POST", "/sessions/forged-cold/compress", {}, ta)).status, 403);
+  assert.equal((await call(adapter.port, "POST", "/chat/", chatBody("forged-cold", "/compress"), ta)).status, 403);
+  for (const token of [tb, tadm]) {
+    assert.equal((await call(adapter.port, "POST", "/sessions/forged-cold/compress", {}, token)).status, 403);
+    assert.equal((await call(adapter.port, "POST", "/chat/", chatBody("forged-cold", "/compress"), token)).status, 403);
+  }
   assert.deepEqual(dataPlane(before), []);
 
   // 本人 listChats 命中，但会话所属 Bot 对本人不可见 => 拒绝
@@ -793,7 +798,8 @@ test("http P2 cold-start: 重启后映射为空时本人按 listChats 重建并�
   assert.equal((await call(adapter.port, "GET", "/sessions/sess-invisible-a/messages", undefined, ta)).status, 403);
   assert.equal((await call(adapter.port, "POST", "/chat/", chatBody("rt-invisible-a"), ta)).status, 403);
   assert.equal((await call(adapter.port, "POST", "/sessions/sess-invisible-a/interrupt", {}, ta)).status, 403);
-  assert.equal((await call(adapter.port, "POST", "/sessions/sess-invisible-a/compress", {}, ta)).status, 404);
+  assert.equal((await call(adapter.port, "POST", "/sessions/sess-invisible-a/compress", {}, ta)).status, 403);
+  assert.equal((await call(adapter.port, "POST", "/chat/", chatBody("rt-invisible-a", "/compress"), ta)).status, 403);
   assert.deepEqual(dataPlane(before), [], "不可见 Bot 会话不得触发数据面");
 
   // 他人会话已在映射中：直接 403，且不调用 listChats

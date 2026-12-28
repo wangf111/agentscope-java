@@ -650,7 +650,7 @@ async function hydrateUserSessionFromControl(user, sessionId) {
 /**
  * /compress 统一授权解析：只信任服务端保存的会话映射（store.state.sessions），
  * 同时支持按本地 sessionId 与 runtimeSessionId 反查；绝不把客户端传入的 ID 原样透传给数据面。
- * 返回 { runtimeSessionId, agentId }；任何校验失败都抛出带 status 的错误（404/403），此时不会调用数据面。
+ * 返回 { runtimeSessionId, agentId }；映射未命中、归属他人或 Bot 不可见均抛出 403（缺少 session_id 为 400），此时不会调用数据面。
  */
 async function resolveAuthorizedCompressSession({ user, sessionId, requestedAgentId }) {
   const value = String(sessionId || "").trim();
@@ -667,8 +667,10 @@ async function resolveAuthorizedCompressSession({ user, sessionId, requestedAgen
     if (hydrated) hit = [hydrated.key, hydrated.record];
   }
   if (!hit) {
-    const err = new Error("会话不存在或未建立映射，无法执行上下文压缩");
-    err.status = 404;
+    // 与 assertSessionAccess 对齐：映射未命中（含冷启动按本人 token 回查仍未命中）统一 403，
+    // 不用 404/403 区分会话映射状态，避免泄露会话是否存在。
+    const err = new Error("无权操作该会话或会话不存在");
+    err.status = 403;
     throw err;
   }
   const [key, mapped] = hit;
