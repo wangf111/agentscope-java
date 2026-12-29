@@ -2673,3 +2673,187 @@ img { display: block; }
     flex-direction: column;
   }
 }
+
+
+/* M3: Secure Credential Form Card (Apple HIG Light Mode) */
+.cf-card {
+  background: #ffffff;
+  border: 1px solid #d2d2d7;
+  border-radius: 14px;
+  padding: 16px 18px;
+  margin: 10px 0;
+  box-sizing: border-box;
+  max-width: 560px;
+  width: 100%;
+  color: #1d1d1f;
+}
+.cf-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin-bottom: 8px;
+}
+.cf-title-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.cf-lock-dot {
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: #0071e3;
+  flex-shrink: 0;
+}
+.cf-status-saved .cf-lock-dot {
+  background: #2e7d32;
+}
+.cf-status-cancelled .cf-lock-dot,
+.cf-status-expired .cf-lock-dot {
+  background: #8e8e93;
+}
+.cf-title {
+  font-size: 14.5px;
+  font-weight: 600;
+  color: #1d1d1f;
+}
+.cf-badges {
+  display: flex;
+  gap: 6px;
+}
+.cf-badge {
+  font-size: 11.5px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: #f2f2f7;
+  color: #3a3a3c;
+  font-weight: 500;
+}
+.cf-badge--op {
+  background: #eef4ff;
+  color: #1a4ea8;
+}
+.cf-meta {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 12.5px;
+  color: #515154;
+  margin-bottom: 12px;
+  line-height: 1.45;
+}
+.cf-hint {
+  color: #6e6e73;
+  font-size: 12px;
+}
+.cf-error {
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: #fdecec;
+  color: #9e1c1c;
+  font-size: 12.5px;
+  margin-bottom: 10px;
+}
+.cf-form {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.cf-field {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+.cf-label {
+  font-size: 12.5px;
+  font-weight: 500;
+  color: #3a3a3c;
+}
+.cf-req {
+  color: #c5221f;
+}
+.cf-input {
+  width: 100%;
+  box-sizing: border-box;
+  padding: 8px 11px;
+  border: 1px solid #d2d2d7;
+  border-radius: 9px;
+  font-size: 13.5px;
+  background: #ffffff;
+  color: #1d1d1f;
+}
+.cf-input:focus {
+  outline: none;
+  border-color: #0071e3;
+  box-shadow: 0 0 0 3px rgba(0, 113, 227, 0.14);
+}
+.cf-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.cf-btn {
+  padding: 7px 14px;
+  border-radius: 8px;
+  font-size: 13px;
+  font-weight: 500;
+  cursor: pointer;
+  border: 1px solid transparent;
+}
+.cf-btn--primary {
+  background: #0071e3;
+  color: #ffffff;
+}
+.cf-btn--ghost {
+  background: transparent;
+  color: #3a3a3c;
+  border-color: #d2d2d7;
+}
+.cf-done {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.cf-status-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.cf-state-pill {
+  font-size: 12px;
+  font-weight: 500;
+  padding: 3px 10px;
+  border-radius: 999px;
+}
+.cf-state-pill--ok {
+  background: #edf7ed;
+  color: #1b5e20;
+}
+.cf-state-pill--muted {
+  background: #f2f2f7;
+  color: #6e6e73;
+}
+.cf-ref {
+  font-size: 12px;
+  color: #515154;
+  background: #f5f5f7;
+  padding: 2px 7px;
+  border-radius: 6px;
+}
+.cf-cont {
+  font-size: 12.5px;
+  padding: 8px 10px;
+  border-radius: 8px;
+}
+.cf-cont--ok {
+  background: #edf7ed;
+  color: #1b5e20;
+}
+.cf-cont--warn {
+  background: #fff4e5;
+  color: #9a5700;
+}

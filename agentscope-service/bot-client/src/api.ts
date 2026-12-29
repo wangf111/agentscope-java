@@ -855,3 +855,75 @@ export function deleteToolApprovalRule(ruleId: string): Promise<{ ok: boolean; r
     method: "DELETE",
   });
 }
+
+
+export interface CredentialFormFieldDef {
+  name: string;
+  label: string;
+  required: boolean;
+  input: "password" | "text";
+  maxLength?: number;
+}
+
+export interface CredentialFormAutoContinuation {
+  tested: boolean;
+  ok: boolean;
+  testStatus: string;
+  testMessage: string;
+  toolCount: number;
+}
+
+export interface CredentialFormBlock {
+  formId: string;
+  title: string;
+  targetType: string;
+  targetName: string;
+  targetId?: string;
+  scope: "personal" | "enterprise" | string;
+  operation: "create" | "replace" | string;
+  purpose?: string;
+  fields: CredentialFormFieldDef[];
+  status: "pending" | "saved" | "cancelled" | "expired" | "failed" | string;
+  credentialRef?: string;
+  expiresAt?: string;
+  autoContinuation?: CredentialFormAutoContinuation | null;
+}
+
+export function listCredentialForms(agentId?: string): Promise<{ items: CredentialFormBlock[] }> {
+  const q = agentId ? `?agentId=${encodeURIComponent(agentId)}` : "";
+  return request<{ items: CredentialFormBlock[] }>(`/bot-plaza/credential-forms${q}`);
+}
+
+export function openCredentialForm(formId: string): Promise<CredentialFormBlock & { formToken: string }> {
+  return request<CredentialFormBlock & { formToken: string }>(`/bot-plaza/credential-forms/${encodeURIComponent(formId)}/open`, {
+    method: "POST",
+    body: JSON.stringify({}),
+  });
+}
+
+export function submitCredentialForm(
+  formId: string,
+  formToken: string,
+  values: Record<string, string>,
+): Promise<{
+  ok: boolean;
+  status: string;
+  formId: string;
+  credentialRef: string;
+  targetId?: string;
+  targetName?: string;
+  autoContinuation?: CredentialFormAutoContinuation | null;
+}> {
+  return request(`/bot-plaza/credential-forms/${encodeURIComponent(formId)}/submit`, {
+    method: "POST",
+    headers: { "X-Credential-Form-Token": formToken },
+    body: JSON.stringify({ values }),
+  });
+}
+
+export function cancelCredentialForm(formId: string): Promise<{ ok: boolean; status: string; formId: string }> {
+  return request(`/bot-plaza/credential-forms/${encodeURIComponent(formId)}/cancel`, {
+    method: "POST",
+    body: JSON.stringify({}),
+  });
+}

@@ -229,6 +229,7 @@ func (s *Server) Register(r gin.IRouter) {
 	s.registerConnectorSubmissions(r)
 	s.registerChannels(r)
 	s.registerToolApproval(r)
+	s.registerCredentialForms(r)
 	s.registerAdmin(r)
 	s.registerEnvironments(r)
 	s.registerSessions(r)

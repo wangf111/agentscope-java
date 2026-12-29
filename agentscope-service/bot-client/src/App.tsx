@@ -5,6 +5,7 @@ import { BotSharedKnowledgeSection } from "./BotSharedKnowledgeSection";
 import { PublishTemplateModal } from "./PublishTemplateModal";
 import { ToolConfirmationCard, type ToolConfirmationBlock } from "./components/ToolConfirmationCard";
 import { ToolApprovalSettings } from "./components/ToolApprovalSettings";
+import { CredentialFormCard } from "./components/CredentialFormCard";
 import { ToolConfirmationPopover } from "./components/ToolConfirmationPopover";
 import {
   abortPendingConfirmations,
@@ -39,7 +40,7 @@ import {
 import { BotConnectorsSection } from "./BotConnectorsSection";
 import { BotImChannelsSection } from "./BotImChannelsSection";
 import { useEffect, useRef, useState, type FormEvent } from "react";
-import { api, clearToken, getToken, setToken } from "./api";
+import { api, clearToken, getToken, listCredentialForms, type CredentialFormBlock, setToken } from "./api";
 import bgiSsoLogo from "./assets/bgi-sso-logo.png";
 import { claimSsoTicket, sharedSsoBoot } from "./ssoBoot";
 import { startSerialPolling } from "./polling";
@@ -976,6 +977,23 @@ function BotChat({
   const [liveText, setLiveText] = useState("");
   const [liveToolSteps, setLiveToolSteps] = useState<ToolStep[]>([]);
   const [liveConfirmations, setLiveConfirmations] = useState<ToolConfirmationBlock[]>([]);
+  const [credentialForms, setCredentialForms] = useState<CredentialFormBlock[]>([]);
+  useEffect(() => {
+    let alive = true;
+    const loadForms = () => {
+      listCredentialForms(agentId)
+        .then((res) => {
+          if (alive && Array.isArray(res?.items)) setCredentialForms(res.items);
+        })
+        .catch(() => {});
+    };
+    loadForms();
+    const timer = window.setInterval(loadForms, 3000);
+    return () => {
+      alive = false;
+      window.clearInterval(timer);
+    };
+  }, [agentId]);
   const [confirmPopoverCollapsed, setConfirmPopoverCollapsed] = useState(false);
   const [plusOpen, setPlusOpen] = useState(false);
   const [renaming, setRenaming] = useState(false);
@@ -1600,6 +1618,22 @@ function BotChat({
             </div>
           );
         })() : null}
+        {credentialForms.length ? (
+          <div className="row">
+            <Avatar name={detail?.name || "B"} url={detail?.profile?.avatar_url} />
+            <div className="bot-stack">
+              {credentialForms.map((cf) => (
+                <CredentialFormCard
+                  key={cf.formId}
+                  item={cf}
+                  onUpdated={(upd) =>
+                    setCredentialForms((prev) => prev.map((x) => (x.formId === upd.formId ? upd : x)))
+                  }
+                />
+              ))}
+            </div>
+          </div>
+        ) : null}
         {compressNotices.length ? (
           <div className="compress-notice-list" aria-live="polite">
             {compressNotices.map((notice) => (
