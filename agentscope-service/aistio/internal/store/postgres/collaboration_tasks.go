@@ -442,21 +442,29 @@ func (r *collaborationRepo) ListAgentTasks(ctx context.Context, filter store.Age
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
 	out := make([]*controlmodel.AgentTask, 0)
 	for rows.Next() {
 		task, err := scanAgentTask(rows)
 		if err != nil {
+			rows.Close()
 			return nil, err
 		}
+		out = append(out, task)
+	}
+	err = rows.Err()
+	rows.Close()
+	if err != nil {
+		return nil, err
+	}
+	// 先关闭外层结果集，再从连接池取连接读取 inputs，避免并发时互相占满连接池。
+	for _, task := range out {
 		inputs, err := listTaskInputs(ctx, r.pool, task.ID)
 		if err != nil {
 			return nil, err
 		}
 		task.Inputs = inputs
-		out = append(out, task)
 	}
-	return out, rows.Err()
+	return out, nil
 }
 
 func (r *collaborationRepo) ClaimAgentTask(ctx context.Context, claim store.TaskClaim) (*controlmodel.AgentTask, error) {
