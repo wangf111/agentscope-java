@@ -108,6 +108,21 @@ var builtinToolApprovalCatalog = []ToolApprovalCatalogEntry{
 	{ToolName: "list_connector_submissions", DisplayName: "查看待审连接器申请", Category: "connector", DefaultApproval: approvalClassNeverAsk, HardBoundary: false, RequiredRole: "admin", ImpactScope: "enterprise"},
 	{ToolName: "approve_connector_submission", DisplayName: "批准连接器上架申请", Category: "connector", DefaultApproval: approvalClassAlwaysAsk, HardBoundary: false, RequiredRole: "admin", ImpactScope: "enterprise"},
 	{ToolName: "reject_connector_submission", DisplayName: "驳回连接器上架申请", Category: "connector", DefaultApproval: approvalClassAlwaysAsk, HardBoundary: false, RequiredRole: "admin", ImpactScope: "enterprise"},
+	// Category D: Models
+	{ToolName: "get_conversation_model", DisplayName: "查看当前对话模型", Category: "model", DefaultApproval: approvalClassNeverAsk, HardBoundary: false, RequiredRole: "any", ImpactScope: "personal"},
+	{ToolName: "set_conversation_model", DisplayName: "切换当前对话模型", Category: "model", DefaultApproval: approvalClassNeverAsk, HardBoundary: false, RequiredRole: "any", ImpactScope: "personal"},
+	{ToolName: "reset_conversation_model", DisplayName: "重置对话默认模型", Category: "model", DefaultApproval: approvalClassNeverAsk, HardBoundary: false, RequiredRole: "any", ImpactScope: "personal"},
+	{ToolName: "list_platform_models", DisplayName: "列出平台模型", Category: "model", DefaultApproval: approvalClassNeverAsk, HardBoundary: false, RequiredRole: "any", ImpactScope: "personal"},
+	{ToolName: "save_platform_model", DisplayName: "保存平台模型", Category: "model", DefaultApproval: approvalClassAlwaysAsk, HardBoundary: false, RequiredRole: "admin", ImpactScope: "enterprise"},
+	{ToolName: "set_platform_model_enabled", DisplayName: "启停平台模型", Category: "model", DefaultApproval: approvalClassAlwaysAsk, HardBoundary: false, RequiredRole: "admin", ImpactScope: "enterprise"},
+	{ToolName: "set_default_platform_model", DisplayName: "设为默认平台模型", Category: "model", DefaultApproval: approvalClassAlwaysAsk, HardBoundary: false, RequiredRole: "admin", ImpactScope: "enterprise"},
+	{ToolName: "delete_platform_model", DisplayName: "删除平台模型", Category: "model", DefaultApproval: approvalClassAlwaysAsk, HardBoundary: true, RequiredRole: "admin", ImpactScope: "enterprise"},
+	{ToolName: "list_personal_models", DisplayName: "列出个人模型", Category: "model", DefaultApproval: approvalClassNeverAsk, HardBoundary: false, RequiredRole: "any", ImpactScope: "personal"},
+	{ToolName: "save_personal_model", DisplayName: "保存个人模型", Category: "model", DefaultApproval: approvalClassAutoReview, HardBoundary: false, RequiredRole: "any", ImpactScope: "personal"},
+	{ToolName: "set_personal_model_enabled", DisplayName: "启停个人模型", Category: "model", DefaultApproval: approvalClassNeverAsk, HardBoundary: false, RequiredRole: "owner", ImpactScope: "personal"},
+	{ToolName: "delete_personal_model", DisplayName: "删除个人模型", Category: "model", DefaultApproval: approvalClassAlwaysAsk, HardBoundary: true, RequiredRole: "owner", ImpactScope: "personal"},
+	{ToolName: "get_bot_model_config", DisplayName: "查看 Bot 模型参数", Category: "model", DefaultApproval: approvalClassNeverAsk, HardBoundary: false, RequiredRole: "any", ImpactScope: "personal"},
+	{ToolName: "set_bot_model_config", DisplayName: "修改 Bot 模型参数", Category: "model", DefaultApproval: approvalClassAutoReview, HardBoundary: false, RequiredRole: "owner", ImpactScope: "personal"},
 }
 
 var hardBoundaryDescriptions = []string{

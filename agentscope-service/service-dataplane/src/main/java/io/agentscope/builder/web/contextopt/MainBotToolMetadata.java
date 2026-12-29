@@ -742,6 +742,147 @@ public final class MainBotToolMetadata {
                         false,
                         "admin",
                         "enterprise"));
+        // Category D: Models
+        register(
+                m,
+                new Entry(
+                        "get_conversation_model",
+                        "查看当前对话模型",
+                        "model",
+                        DefaultApproval.NEVER_ASK,
+                        false,
+                        "any",
+                        "personal"));
+        register(
+                m,
+                new Entry(
+                        "set_conversation_model",
+                        "切换当前对话模型",
+                        "model",
+                        DefaultApproval.NEVER_ASK,
+                        false,
+                        "any",
+                        "personal"));
+        register(
+                m,
+                new Entry(
+                        "reset_conversation_model",
+                        "重置对话默认模型",
+                        "model",
+                        DefaultApproval.NEVER_ASK,
+                        false,
+                        "any",
+                        "personal"));
+        register(
+                m,
+                new Entry(
+                        "list_platform_models",
+                        "列出平台模型",
+                        "model",
+                        DefaultApproval.NEVER_ASK,
+                        false,
+                        "any",
+                        "personal"));
+        register(
+                m,
+                new Entry(
+                        "save_platform_model",
+                        "保存平台模型",
+                        "model",
+                        DefaultApproval.ALWAYS_ASK,
+                        false,
+                        "admin",
+                        "enterprise"));
+        register(
+                m,
+                new Entry(
+                        "set_platform_model_enabled",
+                        "启停平台模型",
+                        "model",
+                        DefaultApproval.ALWAYS_ASK,
+                        false,
+                        "admin",
+                        "enterprise"));
+        register(
+                m,
+                new Entry(
+                        "set_default_platform_model",
+                        "设为默认平台模型",
+                        "model",
+                        DefaultApproval.ALWAYS_ASK,
+                        false,
+                        "admin",
+                        "enterprise"));
+        register(
+                m,
+                new Entry(
+                        "delete_platform_model",
+                        "删除平台模型",
+                        "model",
+                        DefaultApproval.ALWAYS_ASK,
+                        true,
+                        "admin",
+                        "enterprise"));
+        register(
+                m,
+                new Entry(
+                        "list_personal_models",
+                        "列出个人模型",
+                        "model",
+                        DefaultApproval.NEVER_ASK,
+                        false,
+                        "any",
+                        "personal"));
+        register(
+                m,
+                new Entry(
+                        "save_personal_model",
+                        "保存个人模型",
+                        "model",
+                        DefaultApproval.AUTO_REVIEW,
+                        false,
+                        "any",
+                        "personal"));
+        register(
+                m,
+                new Entry(
+                        "set_personal_model_enabled",
+                        "启停个人模型",
+                        "model",
+                        DefaultApproval.NEVER_ASK,
+                        false,
+                        "owner",
+                        "personal"));
+        register(
+                m,
+                new Entry(
+                        "delete_personal_model",
+                        "删除个人模型",
+                        "model",
+                        DefaultApproval.ALWAYS_ASK,
+                        true,
+                        "owner",
+                        "personal"));
+        register(
+                m,
+                new Entry(
+                        "get_bot_model_config",
+                        "查看 Bot 模型参数",
+                        "model",
+                        DefaultApproval.NEVER_ASK,
+                        false,
+                        "any",
+                        "personal"));
+        register(
+                m,
+                new Entry(
+                        "set_bot_model_config",
+                        "修改 Bot 模型参数",
+                        "model",
+                        DefaultApproval.AUTO_REVIEW,
+                        false,
+                        "owner",
+                        "personal"));
         REGISTRY = Collections.unmodifiableMap(m);
     }
 

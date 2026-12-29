@@ -587,6 +587,174 @@ export const TOOL_HANDLERS = {
     });
     return { ok: true, submission_id: sid, result: data };
   },
+  // === Category D: Models (14 tools) ===
+  async get_conversation_model({ bff, args, agentId, sessionId }) {
+    const targetId = await resolveBotId(bff, args.bot, agentId);
+    const data = await bff("GET", "/bot-plaza/models/conversations/" + encodeURIComponent(sessionId) + "?agentId=" + encodeURIComponent(targetId));
+    return { ok: true, session_id: sessionId, agent_id: targetId, preference: data };
+  },
+  async set_conversation_model({ bff, args, agentId, sessionId }) {
+    const targetId = await resolveBotId(bff, args.bot, agentId);
+    const q = String(args.model || "").trim();
+    if (!q) throw Object.assign(new Error("请指定要切换的模型名称或 ID"), { status: 400 });
+    const [plat, pers] = await Promise.all([
+      bff("GET", "/bot-plaza/models/platform").catch(() => ({ items: [] })),
+      bff("GET", "/bot-plaza/models/personal").catch(() => ({ items: [] })),
+    ]);
+    const matchModel = (list) =>
+      (list || []).find((m) => String(m.id) === q || String(m.name || m.displayName || "").trim() === q || String(m.modelId || m.model_id || "").trim() === q) ||
+      (list || []).find((m) => String(m.name || m.displayName || m.modelId || "").toLowerCase().includes(q.toLowerCase()));
+    let scope = String(args.scope || "").trim();
+    let hit = null;
+    if (scope === "personal") hit = matchModel(pers?.items);
+    else if (scope === "platform") hit = matchModel(plat?.items);
+    else {
+      hit = matchModel(plat?.items);
+      if (hit) scope = "platform";
+      else {
+        hit = matchModel(pers?.items);
+        if (hit) scope = "personal";
+      }
+    }
+    if (!hit) throw Object.assign(new Error("未找到可用模型：" + q), { status: 404 });
+    const payload = {
+      agentId: targetId,
+      modelSource: scope,
+      modelRefId: hit.id,
+      platformModelId: scope === "platform" ? hit.id : undefined,
+      personalModelId: scope === "personal" ? hit.id : undefined,
+    };
+    const data = await bff("PUT", "/bot-plaza/models/conversations/" + encodeURIComponent(sessionId), payload);
+    return {
+      ok: true,
+      session_id: sessionId,
+      agent_id: targetId,
+      model_id: hit.id,
+      model_name: hit.name || hit.displayName || hit.modelId || q,
+      scope,
+      result: data,
+    };
+  },
+  async reset_conversation_model({ bff, args, agentId, sessionId }) {
+    const targetId = await resolveBotId(bff, args.bot, agentId);
+    const data = await bff("DELETE", "/bot-plaza/models/conversations/" + encodeURIComponent(sessionId));
+    return { ok: true, session_id: sessionId, agent_id: targetId, result: data };
+  },
+  async list_platform_models({ bff, args }) {
+    const q = args.include_disabled ? "?includeDisabled=1" : "";
+    const data = await bff("GET", "/bot-plaza/models/platform" + q);
+    const items = (data?.items || []).map((m) => ({
+      id: m.id,
+      name: m.name || m.displayName || "",
+      model_id: m.modelId || m.model_id || "",
+      provider: m.provider || "",
+      enabled: m.enabled !== false,
+      is_default: Boolean(m.isDefault || m.is_default),
+    }));
+    return { ok: true, total: items.length, items };
+  },
+  async save_platform_model({ bff, args }) {
+    const body = {
+      name: String(args.name || "").trim(),
+      modelId: String(args.model_id || "").trim(),
+      provider: String(args.provider || "openai").trim(),
+      baseUrl: String(args.base_url || "").trim() || undefined,
+    };
+    const id = String(args.id || "").trim();
+    const data = id
+      ? await bff("PUT", "/bot-plaza/models/platform/" + encodeURIComponent(id), body)
+      : await bff("POST", "/bot-plaza/models/platform", body);
+    return { ok: true, model: data };
+  },
+  async set_platform_model_enabled({ bff, args }) {
+    const list = await bff("GET", "/bot-plaza/models/platform?includeDisabled=1");
+    const q = String(args.model || "").trim();
+    const hit = (list?.items || []).find((m) => String(m.id) === q || String(m.name || m.displayName || "").trim() === q);
+    if (!hit) throw Object.assign(new Error("未找到平台模型：" + q), { status: 404 });
+    const data = await bff("PUT", "/bot-plaza/models/platform/" + encodeURIComponent(hit.id), { ...hit, enabled: Boolean(args.enabled) });
+    return { ok: true, model_id: hit.id, enabled: Boolean(args.enabled), result: data };
+  },
+  async set_default_platform_model({ bff, args }) {
+    const list = await bff("GET", "/bot-plaza/models/platform?includeDisabled=1");
+    const q = String(args.model || "").trim();
+    const hit = (list?.items || []).find((m) => String(m.id) === q || String(m.name || m.displayName || "").trim() === q);
+    if (!hit) throw Object.assign(new Error("未找到平台模型：" + q), { status: 404 });
+    const data = await bff("PUT", "/bot-plaza/models/platform/" + encodeURIComponent(hit.id), { ...hit, isDefault: true });
+    return { ok: true, default_model_id: hit.id, result: data };
+  },
+  async delete_platform_model({ bff, args }) {
+    const list = await bff("GET", "/bot-plaza/models/platform?includeDisabled=1");
+    const q = String(args.model || "").trim();
+    const hit = (list?.items || []).find((m) => String(m.id) === q || String(m.name || m.displayName || "").trim() === q);
+    if (!hit) throw Object.assign(new Error("未找到平台模型：" + q), { status: 404 });
+    const data = await bff("DELETE", "/bot-plaza/models/platform/" + encodeURIComponent(hit.id));
+    return { ok: true, deleted_model_id: hit.id, result: data };
+  },
+  async list_personal_models({ bff }) {
+    const data = await bff("GET", "/bot-plaza/models/personal");
+    const items = (data?.items || []).map((m) => ({
+      id: m.id,
+      name: m.name || m.displayName || "",
+      model_id: m.modelId || m.model_id || "",
+      provider: m.provider || "",
+      enabled: m.enabled !== false,
+    }));
+    return { ok: true, total: items.length, items };
+  },
+  async save_personal_model({ bff, args }) {
+    const body = {
+      name: String(args.name || "").trim(),
+      modelId: String(args.model_id || "").trim(),
+      provider: String(args.provider || "openai").trim(),
+      baseUrl: String(args.base_url || "").trim() || undefined,
+    };
+    const id = String(args.id || "").trim();
+    const data = id
+      ? await bff("PUT", "/bot-plaza/models/personal/" + encodeURIComponent(id), body)
+      : await bff("POST", "/bot-plaza/models/personal", body);
+    return { ok: true, model: data };
+  },
+  async set_personal_model_enabled({ bff, args }) {
+    const list = await bff("GET", "/bot-plaza/models/personal");
+    const q = String(args.model || "").trim();
+    const hit = (list?.items || []).find((m) => String(m.id) === q || String(m.name || m.displayName || "").trim() === q);
+    if (!hit) throw Object.assign(new Error("未找到个人模型：" + q), { status: 404 });
+    const data = await bff("PUT", "/bot-plaza/models/personal/" + encodeURIComponent(hit.id), { ...hit, enabled: Boolean(args.enabled) });
+    return { ok: true, model_id: hit.id, enabled: Boolean(args.enabled), result: data };
+  },
+  async delete_personal_model({ bff, args }) {
+    const list = await bff("GET", "/bot-plaza/models/personal");
+    const q = String(args.model || "").trim();
+    const hit = (list?.items || []).find((m) => String(m.id) === q || String(m.name || m.displayName || "").trim() === q);
+    if (!hit) throw Object.assign(new Error("未找到个人模型：" + q), { status: 404 });
+    const data = await bff("DELETE", "/bot-plaza/models/personal/" + encodeURIComponent(hit.id));
+    return { ok: true, deleted_model_id: hit.id, result: data };
+  },
+  async get_bot_model_config({ bff, args, agentId }) {
+    const targetId = await resolveBotId(bff, args.bot, agentId);
+    const data = await bff("GET", "/bot-plaza/models/bots/" + encodeURIComponent(targetId));
+    return { ok: true, agent_id: targetId, config: data };
+  },
+  async set_bot_model_config({ bff, args, agentId }) {
+    const targetId = await resolveBotId(bff, args.bot, agentId);
+    const body = {};
+    if (args.temperature !== undefined) body.temperature = Number(args.temperature);
+    if (args.max_tokens !== undefined) body.maxTokens = Number(args.max_tokens);
+    if (args.history_rounds !== undefined) body.historyRounds = Number(args.history_rounds);
+    if (args.model) {
+      const plat = await bff("GET", "/bot-plaza/models/platform").catch(() => ({ items: [] }));
+      const q = String(args.model).trim();
+      const hit = (plat?.items || []).find((m) => String(m.id) === q || String(m.name || m.displayName || "").trim() === q);
+      if (hit) {
+        body.modelSource = "platform";
+        body.modelRefId = hit.id;
+        body.platformModelId = hit.id;
+      }
+    }
+    const data = await bff("PUT", "/bot-plaza/models/bots/" + encodeURIComponent(targetId), body);
+    return { ok: true, agent_id: targetId, config: data };
+  },
+
 
 };
 
