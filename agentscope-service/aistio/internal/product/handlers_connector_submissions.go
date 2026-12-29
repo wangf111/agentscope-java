@@ -17,7 +17,9 @@ package product
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"github.com/spring-ai-alibaba/aistio/internal/secretcrypto"
 	"net/http"
 	"regexp"
 	"strings"
@@ -512,12 +514,20 @@ func (s *Server) approveConnectorSubmission(c *gin.Context) {
 	now := nowMillis()
 	headersJSON, encErr := s.marshalConnectorTemplateSecrets(m.HeadersTemplate, false)
 	if encErr != nil {
-		writeErr(c, http.StatusInternalServerError, encErr.Error())
+		if errors.Is(encErr, secretcrypto.ErrVaultMasterKeyMissing) {
+			writeMissingMasterKey(c)
+		} else {
+			writeErr(c, http.StatusInternalServerError, encErr.Error())
+		}
 		return
 	}
 	queryJSON, encErr := s.marshalConnectorTemplateSecrets(m.QueryParamsTemplate, true)
 	if encErr != nil {
-		writeErr(c, http.StatusInternalServerError, encErr.Error())
+		if errors.Is(encErr, secretcrypto.ErrVaultMasterKeyMissing) {
+			writeMissingMasterKey(c)
+		} else {
+			writeErr(c, http.StatusInternalServerError, encErr.Error())
+		}
 		return
 	}
 	schemaJSON, _ := json.Marshal(m.ParamsSchema)

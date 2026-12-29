@@ -11,6 +11,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/spring-ai-alibaba/aistio/internal/secretcrypto"
 	"net/http"
 	"strings"
 	"time"
@@ -387,8 +388,8 @@ func (s *Server) internalSubmitCredentialForm(c *gin.Context) {
 	// Lock row FOR UPDATE inside the same transaction as credential write + token consumption (anti-replay!)
 	var (
 		boundUser, status, tokenHash, targetType, targetID, targetName, targetVer, scope, operation, fieldsJSON, draftJSON string
-		retryCount                                                                                                          int
-		expiresAt                                                                                                           time.Time
+		retryCount                                                                                                         int
+		expiresAt                                                                                                          time.Time
 	)
 	err = tx.QueryRow(ctx,
 		"SELECT user_id, status, token_hash, target_type, target_id, target_name, target_version, scope, operation, fields_json, draft_json, retry_count, expires_at FROM cp.credential_form_requests WHERE form_id = $1 FOR UPDATE",
@@ -538,7 +539,11 @@ func (s *Server) internalSubmitCredentialForm(c *gin.Context) {
 		}
 		secCT, encErr := s.encryptConnectorSecrets(existingSecrets)
 		if encErr != nil {
-			writeErr(c, http.StatusInternalServerError, encErr.Error())
+			if errors.Is(encErr, secretcrypto.ErrVaultMasterKeyMissing) {
+				writeMissingMasterKey(c)
+			} else {
+				writeErr(c, http.StatusInternalServerError, encErr.Error())
+			}
 			return
 		}
 		if operation == "replace" && strings.TrimSpace(resolvedTargetID) != "" {
@@ -580,7 +585,11 @@ func (s *Server) internalSubmitCredentialForm(c *gin.Context) {
 		}
 		cleanPropsJSON, secCT, encErr := s.splitEncryptChannelProperties(merged)
 		if encErr != nil {
-			writeErr(c, http.StatusInternalServerError, encErr.Error())
+			if errors.Is(encErr, secretcrypto.ErrVaultMasterKeyMissing) {
+				writeMissingMasterKey(c)
+			} else {
+				writeErr(c, http.StatusInternalServerError, encErr.Error())
+			}
 			return
 		}
 		if _, err := tx.Exec(ctx, "UPDATE cp.channels SET properties_json = $1, secrets_ciphertext = $2, updated_at = $3 WHERE channel_id = $4",
@@ -592,7 +601,11 @@ func (s *Server) internalSubmitCredentialForm(c *gin.Context) {
 	default:
 		// Store opaque encrypted record in vault or confirm encryption works for other target types
 		if _, encErr := s.encryptSecret(mustJSON(cleanVals)); encErr != nil {
-			writeErr(c, http.StatusInternalServerError, encErr.Error())
+			if errors.Is(encErr, secretcrypto.ErrVaultMasterKeyMissing) {
+				writeMissingMasterKey(c)
+			} else {
+				writeErr(c, http.StatusInternalServerError, encErr.Error())
+			}
 			return
 		}
 	}

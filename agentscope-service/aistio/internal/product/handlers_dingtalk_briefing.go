@@ -23,6 +23,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/spring-ai-alibaba/aistio/internal/secretcrypto"
 	"io"
 	"log/slog"
 	"net/http"
@@ -889,13 +890,21 @@ func (s *Server) plazaCreateDingTalkGroupTarget(c *gin.Context) {
 		}
 		urlEnc, err = s.encryptBriefingSecret(body.WebhookURL)
 		if err != nil {
-			c.JSON(http.StatusInternalServerError, gin.H{"error": "加密 Webhook URL 失败"})
+			if errors.Is(err, secretcrypto.ErrVaultMasterKeyMissing) {
+				writeMissingMasterKey(c)
+			} else {
+				c.JSON(http.StatusInternalServerError, gin.H{"error": "加密 Webhook URL 失败"})
+			}
 			return
 		}
 		if strings.TrimSpace(body.WebhookSecret) != "" {
 			secEnc, err = s.encryptBriefingSecret(body.WebhookSecret)
 			if err != nil {
-				c.JSON(http.StatusInternalServerError, gin.H{"error": "加密加签密钥失败"})
+				if errors.Is(err, secretcrypto.ErrVaultMasterKeyMissing) {
+					writeMissingMasterKey(c)
+				} else {
+					c.JSON(http.StatusInternalServerError, gin.H{"error": "加密加签密钥失败"})
+				}
 				return
 			}
 		}
@@ -1013,7 +1022,11 @@ func (s *Server) plazaUpdateDingTalkGroupTarget(c *gin.Context) {
 			}
 			enc, err := s.encryptBriefingSecret(*body.WebhookURL)
 			if err != nil {
-				c.JSON(http.StatusInternalServerError, gin.H{"error": "加密 Webhook URL 失败"})
+				if errors.Is(err, secretcrypto.ErrVaultMasterKeyMissing) {
+					writeMissingMasterKey(c)
+				} else {
+					c.JSON(http.StatusInternalServerError, gin.H{"error": "加密 Webhook URL 失败"})
+				}
 				return
 			}
 			next.WebhookURLEnc = enc
@@ -1027,7 +1040,11 @@ func (s *Server) plazaUpdateDingTalkGroupTarget(c *gin.Context) {
 		} else if body.WebhookSecret != nil && strings.TrimSpace(*body.WebhookSecret) != "" && strings.TrimSpace(*body.WebhookSecret) != secretMask {
 			enc, err := s.encryptBriefingSecret(*body.WebhookSecret)
 			if err != nil {
-				c.JSON(http.StatusInternalServerError, gin.H{"error": "加密加签密钥失败"})
+				if errors.Is(err, secretcrypto.ErrVaultMasterKeyMissing) {
+					writeMissingMasterKey(c)
+				} else {
+					c.JSON(http.StatusInternalServerError, gin.H{"error": "加密加签密钥失败"})
+				}
 				return
 			}
 			next.WebhookSecretEnc = enc

@@ -17,7 +17,9 @@ package product
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"github.com/spring-ai-alibaba/aistio/internal/secretcrypto"
 	"net/http"
 	"strings"
 	"time"
@@ -280,7 +282,11 @@ func (s *Server) addCredential(c *gin.Context) {
 	}
 	ct, err := s.encryptSecret(req.Secret)
 	if err != nil {
-		writeTextErr(c, http.StatusInternalServerError, err.Error())
+		if errors.Is(err, secretcrypto.ErrVaultMasterKeyMissing) {
+			writeMissingMasterKey(c)
+		} else {
+			writeTextErr(c, http.StatusInternalServerError, err.Error())
+		}
 		return
 	}
 	id := shortID("cred_")
@@ -327,7 +333,11 @@ func (s *Server) updateCredential(c *gin.Context) {
 	if req.Secret != nil && *req.Secret != "" {
 		ct, err := s.encryptSecret(*req.Secret)
 		if err != nil {
-			writeErr(c, http.StatusInternalServerError, err.Error())
+			if errors.Is(err, secretcrypto.ErrVaultMasterKeyMissing) {
+				writeMissingMasterKey(c)
+			} else {
+				writeErr(c, http.StatusInternalServerError, err.Error())
+			}
 			return
 		}
 		_, err = s.db.Pool.Exec(c.Request.Context(),

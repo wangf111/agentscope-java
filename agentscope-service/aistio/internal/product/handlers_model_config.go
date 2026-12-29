@@ -19,6 +19,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/spring-ai-alibaba/aistio/internal/secretcrypto"
 	"math"
 	"net/http"
 	"strings"
@@ -433,7 +434,11 @@ func (s *Server) plazaCreatePlatformModel(c *gin.Context) {
 
 	ciphertext, mask, err := s.encryptModelAPIKey(req.APIKey)
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "加密模型 API Key 失败"})
+		if errors.Is(err, secretcrypto.ErrVaultMasterKeyMissing) {
+			writeMissingMasterKey(c)
+		} else {
+			c.JSON(http.StatusInternalServerError, gin.H{"error": "加密模型 API Key 失败"})
+		}
 		return
 	}
 
@@ -600,7 +605,11 @@ func (s *Server) plazaUpdatePlatformModel(c *gin.Context) {
 	} else if strings.TrimSpace(req.APIKey) != "" {
 		ciphertext, mask, err = s.encryptModelAPIKey(req.APIKey)
 		if err != nil {
-			c.JSON(http.StatusInternalServerError, gin.H{"error": "加密模型 API Key 失败"})
+			if errors.Is(err, secretcrypto.ErrVaultMasterKeyMissing) {
+				writeMissingMasterKey(c)
+			} else {
+				c.JSON(http.StatusInternalServerError, gin.H{"error": "加密模型 API Key 失败"})
+			}
 			return
 		}
 	}
@@ -800,7 +809,11 @@ func (s *Server) plazaCreatePersonalModel(c *gin.Context) {
 	}
 	ciphertext, mask, err := s.encryptModelAPIKey(req.APIKey)
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "加密个人 API Key 失败"})
+		if errors.Is(err, secretcrypto.ErrVaultMasterKeyMissing) {
+			writeMissingMasterKey(c)
+		} else {
+			c.JSON(http.StatusInternalServerError, gin.H{"error": "加密个人 API Key 失败"})
+		}
 		return
 	}
 
@@ -922,7 +935,11 @@ func (s *Server) plazaUpdatePersonalModel(c *gin.Context) {
 	} else if strings.TrimSpace(req.APIKey) != "" {
 		ciphertext, mask, err = s.encryptModelAPIKey(req.APIKey)
 		if err != nil {
-			c.JSON(http.StatusInternalServerError, gin.H{"error": "加密个人 API Key 失败"})
+			if errors.Is(err, secretcrypto.ErrVaultMasterKeyMissing) {
+				writeMissingMasterKey(c)
+			} else {
+				c.JSON(http.StatusInternalServerError, gin.H{"error": "加密个人 API Key 失败"})
+			}
 			return
 		}
 	}

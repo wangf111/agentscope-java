@@ -20,6 +20,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"github.com/spring-ai-alibaba/aistio/internal/secretcrypto"
 	"strings"
 
 	"github.com/gin-gonic/gin"
@@ -139,7 +140,11 @@ func (s *Server) githubAppSave(c *gin.Context) {
 	}
 	ct, err := s.encryptSecret(mustJSON(req.githubAppSettings))
 	if err != nil {
-		writeErr(c, 500, "Cannot encrypt GitHub application")
+		if errors.Is(err, secretcrypto.ErrVaultMasterKeyMissing) {
+			writeMissingMasterKey(c)
+		} else {
+			writeErr(c, 500, "Cannot encrypt GitHub application")
+		}
 		return
 	}
 	tx, err := s.db.Pool.Begin(c.Request.Context())
@@ -180,7 +185,11 @@ func (s *Server) createGitHubConnection(c *gin.Context, req oauthConnectionReque
 	// Never copy administrator secrets into the editable connection definition.
 	ct, err := s.encryptSecret("{}")
 	if err != nil {
-		writeErr(c, 500, "Cannot create GitHub connection")
+		if errors.Is(err, secretcrypto.ErrVaultMasterKeyMissing) {
+			writeMissingMasterKey(c)
+		} else {
+			writeErr(c, 500, "Cannot create GitHub connection")
+		}
 		return
 	}
 	id := "oa_" + oauthRandom()

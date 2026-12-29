@@ -19,6 +19,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/spring-ai-alibaba/aistio/internal/secretcrypto"
 	"net/http"
 	"strconv"
 	"strings"
@@ -61,19 +62,19 @@ func (s *Server) registerChannels(r gin.IRouter) {
 }
 
 type channelRow struct {
-	ChannelID      string
-	OwnerID        string
-	Type           string
-	DmScope        *string
-	DefaultAgentID *string
-	Disabled       bool
+	ChannelID         string
+	OwnerID           string
+	Type              string
+	DmScope           *string
+	DefaultAgentID    *string
+	Disabled          bool
 	PropertiesJSON    *string
 	SecretsCiphertext []byte
 	BindingsJSON      *string
-	RuntimeStarted bool
-	RuntimeError   *string
-	CreatedAt      int64
-	UpdatedAt      int64
+	RuntimeStarted    bool
+	RuntimeError      *string
+	CreatedAt         int64
+	UpdatedAt         int64
 }
 
 const channelSelect = `SELECT channel_id, owner_id, type, dm_scope, default_agent_id, disabled,
@@ -731,7 +732,11 @@ func (s *Server) createChannel(c *gin.Context) {
 	now := nowMillis()
 	props, secretsCT, encErr := s.splitEncryptChannelProperties(incomingProps)
 	if encErr != nil {
-		writeTextErr(c, http.StatusInternalServerError, encErr.Error())
+		if errors.Is(encErr, secretcrypto.ErrVaultMasterKeyMissing) {
+			writeMissingMasterKey(c)
+		} else {
+			writeTextErr(c, http.StatusInternalServerError, encErr.Error())
+		}
 		return
 	}
 	bindings := "[]"
@@ -844,7 +849,11 @@ func (s *Server) updateChannel(c *gin.Context) {
 		var encErr error
 		props, secretsCT, encErr = s.splitEncryptChannelProperties(mergedProps)
 		if encErr != nil {
-			writeErr(c, http.StatusInternalServerError, encErr.Error())
+			if errors.Is(encErr, secretcrypto.ErrVaultMasterKeyMissing) {
+				writeMissingMasterKey(c)
+			} else {
+				writeErr(c, http.StatusInternalServerError, encErr.Error())
+			}
 			return
 		}
 	}

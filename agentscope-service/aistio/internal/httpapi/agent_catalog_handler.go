@@ -25,6 +25,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/spring-ai-alibaba/aistio/internal/secretcrypto"
 	"net/http"
 	"sort"
 	"strconv"
@@ -688,6 +689,8 @@ func (s *Server) patchManagedAgentDefinition(c *gin.Context) {
 			errors.Is(err, product.ErrEnvironmentNotAvailable) ||
 			errors.Is(err, product.ErrNoRunnableEnvironment) {
 			c.JSON(http.StatusBadRequest, ErrorResponse{Error: err.Error()})
+		} else if errors.Is(err, secretcrypto.ErrVaultMasterKeyMissing) {
+			product.WriteMissingMasterKey(c)
 		} else {
 			c.JSON(http.StatusInternalServerError, ErrorResponse{Error: err.Error()})
 		}

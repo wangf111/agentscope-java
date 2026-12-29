@@ -20,7 +20,9 @@ import (
 	"crypto/subtle"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"github.com/spring-ai-alibaba/aistio/internal/secretcrypto"
 	"net/http"
 	"net/url"
 	"regexp"
@@ -1100,12 +1102,20 @@ func (s *Server) createConnectorTemplate(c *gin.Context) {
 	now := nowMillis()
 	headersJSON, encErr := s.marshalConnectorTemplateSecrets(req.HeadersTemplate, false)
 	if encErr != nil {
-		writeErr(c, http.StatusInternalServerError, encErr.Error())
+		if errors.Is(encErr, secretcrypto.ErrVaultMasterKeyMissing) {
+			writeMissingMasterKey(c)
+		} else {
+			writeErr(c, http.StatusInternalServerError, encErr.Error())
+		}
 		return
 	}
 	queryJSON, encErr := s.marshalConnectorTemplateSecrets(req.QueryParamsTemplate, true)
 	if encErr != nil {
-		writeErr(c, http.StatusInternalServerError, encErr.Error())
+		if errors.Is(encErr, secretcrypto.ErrVaultMasterKeyMissing) {
+			writeMissingMasterKey(c)
+		} else {
+			writeErr(c, http.StatusInternalServerError, encErr.Error())
+		}
 		return
 	}
 	schemaJSON, _ := json.Marshal(req.ParamsSchema)
@@ -1211,12 +1221,20 @@ func (s *Server) updateConnectorTemplate(c *gin.Context) {
 	now := nowMillis()
 	headersJSON, encErr := s.marshalConnectorTemplateSecrets(req.HeadersTemplate, false)
 	if encErr != nil {
-		writeErr(c, http.StatusInternalServerError, encErr.Error())
+		if errors.Is(encErr, secretcrypto.ErrVaultMasterKeyMissing) {
+			writeMissingMasterKey(c)
+		} else {
+			writeErr(c, http.StatusInternalServerError, encErr.Error())
+		}
 		return
 	}
 	queryJSON, encErr := s.marshalConnectorTemplateSecrets(req.QueryParamsTemplate, true)
 	if encErr != nil {
-		writeErr(c, http.StatusInternalServerError, encErr.Error())
+		if errors.Is(encErr, secretcrypto.ErrVaultMasterKeyMissing) {
+			writeMissingMasterKey(c)
+		} else {
+			writeErr(c, http.StatusInternalServerError, encErr.Error())
+		}
 		return
 	}
 	schemaJSON, _ := json.Marshal(req.ParamsSchema)
@@ -1640,7 +1658,11 @@ func (s *Server) createBotConnector(c *gin.Context) {
 	}
 	ciphertext, err := s.encryptConnectorSecrets(secrets)
 	if err != nil {
-		writeErr(c, http.StatusInternalServerError, "failed to encrypt connector secrets")
+		if errors.Is(err, secretcrypto.ErrVaultMasterKeyMissing) {
+			writeMissingMasterKey(c)
+		} else {
+			writeErr(c, http.StatusInternalServerError, "failed to encrypt connector secrets")
+		}
 		return
 	}
 	paramsJSON, _ := json.Marshal(params)
@@ -1702,7 +1724,11 @@ func (s *Server) updateBotConnector(c *gin.Context) {
 	}
 	existingSecrets, err := s.decryptConnectorSecrets(existing.SecretsCiphertext)
 	if err != nil {
-		writeErr(c, http.StatusInternalServerError, "failed to decrypt existing connector secrets")
+		if !s.getKeyRing().HasPrimaryKey() {
+			writeMissingMasterKey(c)
+		} else {
+			writeErr(c, http.StatusInternalServerError, "failed to decrypt existing connector secrets")
+		}
 		return
 	}
 	serverName := existing.ServerName
@@ -1731,7 +1757,11 @@ func (s *Server) updateBotConnector(c *gin.Context) {
 	}
 	ciphertext, err := s.encryptConnectorSecrets(secrets)
 	if err != nil {
-		writeErr(c, http.StatusInternalServerError, "failed to encrypt connector secrets")
+		if errors.Is(err, secretcrypto.ErrVaultMasterKeyMissing) {
+			writeMissingMasterKey(c)
+		} else {
+			writeErr(c, http.StatusInternalServerError, "failed to encrypt connector secrets")
+		}
 		return
 	}
 	paramsJSON, _ := json.Marshal(params)

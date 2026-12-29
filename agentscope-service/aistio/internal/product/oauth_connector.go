@@ -23,7 +23,9 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"github.com/spring-ai-alibaba/aistio/internal/secretcrypto"
 	"io"
 	"net/http"
 	"net/url"
@@ -266,7 +268,11 @@ func (s *Server) createOAuthConnection(c *gin.Context) {
 	}
 	ciphertext, err := s.encryptSecret(mustJSON(req.oauthSettings))
 	if err != nil {
-		writeErr(c, 500, "Cannot encrypt OAuth configuration")
+		if errors.Is(err, secretcrypto.ErrVaultMasterKeyMissing) {
+			writeMissingMasterKey(c)
+		} else {
+			writeErr(c, 500, "Cannot encrypt OAuth configuration")
+		}
 		return
 	}
 	now := nowMillis()
@@ -327,7 +333,11 @@ func (s *Server) updateOAuthConnection(c *gin.Context) {
 	}
 	ct, err := s.encryptSecret(mustJSON(req.oauthSettings))
 	if err != nil {
-		writeErr(c, 500, "Cannot encrypt OAuth configuration")
+		if errors.Is(err, secretcrypto.ErrVaultMasterKeyMissing) {
+			writeMissingMasterKey(c)
+		} else {
+			writeErr(c, 500, "Cannot encrypt OAuth configuration")
+		}
 		return
 	}
 	// Configuration changes invalidate pending authorization flows. Existing credentials remain
@@ -417,7 +427,11 @@ func (s *Server) startOAuth(c *gin.Context) {
 	}
 	ct, err := s.encryptSecret(mustJSON(oauthFlowRequest{cfg, redirect, verifier}))
 	if err != nil {
-		writeErr(c, 500, "Cannot start OAuth")
+		if errors.Is(err, secretcrypto.ErrVaultMasterKeyMissing) {
+			writeMissingMasterKey(c)
+		} else {
+			writeErr(c, 500, "Cannot start OAuth")
+		}
 		return
 	}
 	now := nowMillis()

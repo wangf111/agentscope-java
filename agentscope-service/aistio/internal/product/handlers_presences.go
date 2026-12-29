@@ -15,6 +15,8 @@
 package product
 
 import (
+	"errors"
+	"github.com/spring-ai-alibaba/aistio/internal/secretcrypto"
 	"net/http"
 	"strings"
 
@@ -136,7 +138,11 @@ func (s *Server) createAgentPresence(c *gin.Context) {
 	now := nowMillis()
 	props, secretsCT, encErr := s.splitEncryptChannelProperties(req.Credentials)
 	if encErr != nil {
-		writeTextErr(c, http.StatusInternalServerError, encErr.Error())
+		if errors.Is(encErr, secretcrypto.ErrVaultMasterKeyMissing) {
+			writeMissingMasterKey(c)
+		} else {
+			writeTextErr(c, http.StatusInternalServerError, encErr.Error())
+		}
 		return
 	}
 	_, err := s.db.Pool.Exec(c.Request.Context(),
@@ -211,7 +217,11 @@ func (s *Server) updateAgentPresence(c *gin.Context) {
 	mergedClean := mergeChannelPropertiesMap(existingProps, incoming)
 	props, secretsCT, encErr := s.splitEncryptChannelProperties(mergedClean)
 	if encErr != nil {
-		writeErr(c, http.StatusInternalServerError, encErr.Error())
+		if errors.Is(encErr, secretcrypto.ErrVaultMasterKeyMissing) {
+			writeMissingMasterKey(c)
+		} else {
+			writeErr(c, http.StatusInternalServerError, encErr.Error())
+		}
 		return
 	}
 	now := nowMillis()
