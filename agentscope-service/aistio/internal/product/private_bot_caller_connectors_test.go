@@ -17,16 +17,11 @@ import (
 func TestPrivateBotCallerConnectors_AllPathsAndFailClosed(t *testing.T) {
 	s := delegationTestServer(t)
 	ctx := t.Context()
+	s.cfg.JWTSecret = "test-jwt-secret-private-bot-caller-32chars"
+	s.vaultKey = vaultKey("", s.cfg.JWTSecret)
 	ensureDelegationRuntimeTables(t, s)
-	if err := s.MigrateGlobalConnectors(ctx); err != nil {
-		t.Fatalf("migrate global connectors: %v", err)
-	}
-	if err := s.MigrateDWSAvatar(ctx); err != nil {
-		t.Fatalf("migrate dws avatar: %v", err)
-	}
-	if err := s.MigrateEnterpriseAdmin(ctx); err != nil {
-		t.Fatalf("migrate enterprise admin: %v", err)
-	}
+	// delegationTestServer already ran migrate, which creates the connector,
+	// DWS avatar and enterprise tables used below.
 
 	// Ensure automation tables exist in rt schema for scheduled task caller tests.
 	_, _ = s.db.Pool.Exec(ctx, `CREATE SCHEMA IF NOT EXISTS rt`)
@@ -317,11 +312,20 @@ func TestPrivateBotCallerConnectors_AllPathsAndFailClosed(t *testing.T) {
 
 	// 8. DingTalk caller resolution (bound via channel_identities, enterprise_user_profiles, dws_avatar_accounts; unbound -> "").
 	chID := "ch_pbc_" + suffix
-	_, _ = s.db.Pool.Exec(ctx, `INSERT INTO cp.channel_identities (channel_id, account_id, sender_id, user_id) VALUES ($1, 'default', 'dt_creator_ci', $2) ON CONFLICT DO NOTHING`, chID, creatorID)
-	_, _ = s.db.Pool.Exec(ctx, `INSERT INTO cp.enterprise_user_profiles (user_id, employee_no, display_name, department, dingtalk_staff_id, updated_at) VALUES ($1, 'E1', 'Other', 'Dept', 'dt_other_ep', $2) ON CONFLICT (user_id) DO UPDATE SET dingtalk_staff_id='dt_other_ep'`, otherID, now)
-	_, _ = s.db.Pool.Exec(ctx, `INSERT INTO cp.dws_avatar_accounts (owner_user_id, status, dingtalk_user_id, open_dingtalk_id) VALUES ($1, 'connected', 'dt_creator_dws', 'open_creator_dws') ON CONFLICT (owner_user_id) DO UPDATE SET status='connected', dingtalk_user_id='dt_creator_dws'`, creatorID)
+	if _, err := s.db.Pool.Exec(ctx, `INSERT INTO cp.channels (channel_id, owner_id, type, created_at, updated_at) VALUES ($1, $2, 'dingtalk', $3, $3)`, chID, nsOwner, now); err != nil {
+		t.Fatalf("seed channel: %v", err)
+	}
+	if _, err := s.db.Pool.Exec(ctx, `INSERT INTO cp.channel_identities (channel_id, account_id, sender_id, user_id) VALUES ($1, 'default', 'dt_creator_ci', $2) ON CONFLICT DO NOTHING`, chID, creatorID); err != nil {
+		t.Fatalf("seed fixture: %v", err)
+	}
+	if _, err := s.db.Pool.Exec(ctx, `INSERT INTO cp.enterprise_user_profiles (user_id, employee_no, display_name, department, dingtalk_staff_id, updated_at) VALUES ($1, 'E1', 'Other', 'Dept', 'dt_other_ep', NOW()) ON CONFLICT (user_id) DO UPDATE SET dingtalk_staff_id='dt_other_ep'`, otherID); err != nil {
+		t.Fatalf("seed fixture: %v", err)
+	}
+	if _, err := s.db.Pool.Exec(ctx, `INSERT INTO cp.dws_avatar_accounts (owner_user_id, status, dingtalk_user_id, open_dingtalk_id) VALUES ($1, 'connected', 'dt_creator_dws', 'open_creator_dws') ON CONFLICT (owner_user_id) DO UPDATE SET status='connected', dingtalk_user_id='dt_creator_dws'`, creatorID); err != nil {
+		t.Fatalf("seed fixture: %v", err)
+	}
 	t.Cleanup(func() {
-		_, _ = s.db.Pool.Exec(ctx, `DELETE FROM cp.channel_identities WHERE channel_id = $1`, chID)
+		_, _ = s.db.Pool.Exec(ctx, `DELETE FROM cp.channels WHERE channel_id = $1`, chID)
 		_, _ = s.db.Pool.Exec(ctx, `DELETE FROM cp.enterprise_user_profiles WHERE user_id = $1`, otherID)
 		_, _ = s.db.Pool.Exec(ctx, `DELETE FROM cp.dws_avatar_accounts WHERE owner_user_id = $1`, creatorID)
 	})
@@ -373,15 +377,68 @@ func TestPrivateBotCallerConnectors_AllPathsAndFailClosed(t *testing.T) {
 		t.Fatalf("legacy automation with empty creator expected empty, got %q", got)
 	}
 
+	// 11. Real delegation entry point from a public Bot.
+	t.Run("delegation entry from public bot", func(t *testing.T) {
+		if _, err := s.db.Pool.Exec(ctx, "ALTER TABLE rt.chat_conversations ADD COLUMN IF NOT EXISTS creator_ref TEXT"); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() {
+			_, _ = s.db.Pool.Exec(ctx, "DELETE FROM cp.plaza_dispatch_queue WHERE user_id IN ($1,$2,$3)", creatorID, otherID, adminID)
+			_, _ = s.db.Pool.Exec(ctx, "DELETE FROM cp.bot_delegations WHERE coordinator_bot_id=$1", pubBotID)
+		})
+		for i, user := range []string{creatorID, otherID, adminID} {
+			origin := "sess_pbc_origin_" + suffix + "_" + itoa(i)
+			seedDelegationSession(t, s, origin, nsOwner, pubBotID, "")
+			if _, err := s.db.Pool.Exec(ctx, "INSERT INTO rt.chat_conversations (id, runtime_session_id, title, creator_ref) VALUES (gen_random_uuid(),$1,'public chat',$2)", origin, user); err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() {
+				_, _ = s.db.Pool.Exec(ctx, "DELETE FROM rt.chat_conversations WHERE runtime_session_id=$1", origin)
+			})
+			list := delegationDo(t, s, http.MethodGet, "/api/internal/sessions/"+origin+"/available-bots", nil)
+			if list.Code != http.StatusOK {
+				t.Fatalf("available bots status=%d", list.Code)
+			}
+			if listed := strings.Contains(list.Body.String(), privBotID); listed != (user == creatorID) {
+				t.Fatalf("private bot listing mismatch for caller case %d: listed=%v", i, listed)
+			}
+			w := delegationDo(t, s, http.MethodPost, "/api/internal/sessions/"+origin+"/delegations", map[string]any{
+				"targetBotId": privBotID,
+				"task":        "summarize documents",
+			})
+			var count int
+			if err := s.db.Pool.QueryRow(ctx, "SELECT count(*) FROM cp.bot_delegations WHERE origin_session_id=$1", origin).Scan(&count); err != nil {
+				t.Fatal(err)
+			}
+			if user != creatorID {
+				if w.Code != http.StatusForbidden || !strings.Contains(w.Body.String(), "bot_not_visible") || count != 0 {
+					t.Fatalf("non-creator delegation must be rejected before creating a delegation: status=%d body=%s count=%d", w.Code, w.Body.String(), count)
+				}
+				continue
+			}
+			if w.Code != http.StatusOK || count != 1 {
+				t.Fatalf("creator delegation: status=%d body=%s count=%d", w.Code, w.Body.String(), count)
+			}
+			var recorded string
+			if err := s.db.Pool.QueryRow(ctx, "SELECT user_id FROM cp.bot_delegations WHERE origin_session_id=$1", origin).Scan(&recorded); err != nil || recorded != creatorID {
+				t.Fatalf("delegation caller mismatch: err=%v", err)
+			}
+		}
+	})
+
 	// 10. delegate_to_bot: trace back to originating human caller, never intermediate bot owner.
 	delCreator := "del_c_" + suffix
 	delOther := "del_o_" + suffix
 	scopeCreator := "sess_scope_c_" + suffix
 	scopeOther := "sess_scope_o_" + suffix
-	_, _ = s.db.Pool.Exec(ctx, `INSERT INTO cp.bot_delegations (id, chain_id, user_id, coordinator_bot_id, origin_session_id) VALUES
-		($1, 'ch1', $3, $5, 'orig1'), ($2, 'ch2', $4, $5, 'orig2')`, delCreator, delOther, creatorID, otherID, pubBotID)
-	_, _ = s.db.Pool.Exec(ctx, `INSERT INTO cp.bot_delegation_steps (id, delegation_id, seq, target_bot_id, scope_session_id) VALUES
-		($1, $3, 1, $5, $6), ($2, $4, 1, $5, $7)`, "st_c_"+suffix, "st_o_"+suffix, delCreator, delOther, privBotID, scopeCreator, scopeOther)
+	if _, err := s.db.Pool.Exec(ctx, `INSERT INTO cp.bot_delegations (id, chain_id, user_id, coordinator_bot_id, origin_session_id) VALUES
+		($1, 'ch1', $3, $5, 'orig1'), ($2, 'ch2', $4, $5, 'orig2')`, delCreator, delOther, creatorID, otherID, pubBotID); err != nil {
+		t.Fatalf("seed delegation fixture: %v", err)
+	}
+	if _, err := s.db.Pool.Exec(ctx, `INSERT INTO cp.bot_delegation_steps (id, delegation_id, seq, target_bot_id, scope_session_id) VALUES
+		($1, $3, 1, $5, $6), ($2, $4, 1, $5, $7)`, "st_c_"+suffix, "st_o_"+suffix, delCreator, delOther, privBotID, scopeCreator, scopeOther); err != nil {
+		t.Fatalf("seed delegation fixture: %v", err)
+	}
 	t.Cleanup(func() {
 		_, _ = s.db.Pool.Exec(ctx, `DELETE FROM cp.bot_delegations WHERE id IN ($1,$2)`, delCreator, delOther)
 	})
@@ -390,5 +447,17 @@ func TestPrivateBotCallerConnectors_AllPathsAndFailClosed(t *testing.T) {
 	}
 	if got := s.resolveSessionCallerUserID(ctx, sessionRow{SessionID: scopeOther, OwnerID: nsOwner}); got != otherID {
 		t.Fatalf("delegation from other expected %s, got %q", otherID, got)
+	}
+	// Defensive runtime check: even if a child delegation existed for another user,
+	// the creator's personal connectors must not be injected.
+	for _, tc := range []struct {
+		session string
+		inject  bool
+	}{{scopeCreator, true}, {scopeOther, false}} {
+		caller := s.resolveSessionCallerUserID(ctx, sessionRow{SessionID: tc.session, OwnerID: nsOwner})
+		code, injected, servers, _ := getRuntime(s.cfg.InternalToken, privBotID, caller)
+		if code != http.StatusOK || injected != tc.inject || hasServer(servers, "creator-kb") != tc.inject || !hasServer(servers, "org-search") {
+			t.Fatalf("delegated child runtime: status=%d injected=%v servers=%v want injected=%v", code, injected, servers, tc.inject)
+		}
 	}
 }

@@ -314,5 +314,5 @@ export function connectorCardHint(input: {
   if (personalPrimary) {
     return "可使用企业连接器和你的个人连接器。";
   }
-  return "可使用企业连接器和创建人的个人连接器。";
+  return "可使用企业连接器和创建人本人的个人连接器。";
 }

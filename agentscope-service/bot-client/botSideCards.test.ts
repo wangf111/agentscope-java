@@ -214,7 +214,7 @@ test("connector hint for private Bot mentions enterprise and creator personal co
       primaryBotId: "main-bot",
       detail: { agent_id: "private-bot", profile: { is_personal_primary: false } },
     }),
-    "可使用企业连接器和创建人的个人连接器。",
+    "可使用企业连接器和创建人本人的个人连接器。",
   );
   // Ignore stale details from the previously opened personal main Bot.
   assert.equal(
@@ -224,7 +224,7 @@ test("connector hint for private Bot mentions enterprise and creator personal co
       primaryBotId: "main-bot",
       detail: { agent_id: "main-bot", profile: { is_personal_primary: true } },
     }),
-    "可使用企业连接器和创建人的个人连接器。",
+    "可使用企业连接器和创建人本人的个人连接器。",
   );
 });
 
