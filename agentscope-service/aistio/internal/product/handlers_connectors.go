@@ -1037,7 +1037,14 @@ func (s *Server) loadConnectorTemplate(ctx context.Context, templateID string) (
 		 FROM cp.connector_templates WHERE template_id=$1`,
 		templateID,
 	)
-	return scanConnectorTemplate(row)
+	t, err := scanConnectorTemplate(row)
+	if err != nil {
+		return t, err
+	}
+	if err := s.decryptConnectorTemplate(&t); err != nil {
+		return connectorTemplateRow{}, err
+	}
+	return t, nil
 }
 
 func (s *Server) listConnectorTemplates(c *gin.Context) {
@@ -1064,6 +1071,10 @@ func (s *Server) listConnectorTemplates(c *gin.Context) {
 			writeErr(c, http.StatusInternalServerError, err.Error())
 			return
 		}
+		if err := s.decryptConnectorTemplate(&t); err != nil {
+			writeErr(c, http.StatusInternalServerError, err.Error())
+			return
+		}
 		list = append(list, t.toJSON())
 	}
 	c.JSON(http.StatusOK, gin.H{"items": list})
@@ -1087,8 +1098,16 @@ func (s *Server) createConnectorTemplate(c *gin.Context) {
 		published = *req.Published
 	}
 	now := nowMillis()
-	headersJSON, _ := json.Marshal(req.HeadersTemplate)
-	queryJSON, _ := json.Marshal(req.QueryParamsTemplate)
+	headersJSON, encErr := s.marshalConnectorTemplateSecrets(req.HeadersTemplate, false)
+	if encErr != nil {
+		writeErr(c, http.StatusInternalServerError, encErr.Error())
+		return
+	}
+	queryJSON, encErr := s.marshalConnectorTemplateSecrets(req.QueryParamsTemplate, true)
+	if encErr != nil {
+		writeErr(c, http.StatusInternalServerError, encErr.Error())
+		return
+	}
 	schemaJSON, _ := json.Marshal(req.ParamsSchema)
 	allowedScopes := req.AllowedScopes
 	if allowedScopes == nil {
@@ -1190,8 +1209,16 @@ func (s *Server) updateConnectorTemplate(c *gin.Context) {
 		published = *req.Published
 	}
 	now := nowMillis()
-	headersJSON, _ := json.Marshal(req.HeadersTemplate)
-	queryJSON, _ := json.Marshal(req.QueryParamsTemplate)
+	headersJSON, encErr := s.marshalConnectorTemplateSecrets(req.HeadersTemplate, false)
+	if encErr != nil {
+		writeErr(c, http.StatusInternalServerError, encErr.Error())
+		return
+	}
+	queryJSON, encErr := s.marshalConnectorTemplateSecrets(req.QueryParamsTemplate, true)
+	if encErr != nil {
+		writeErr(c, http.StatusInternalServerError, encErr.Error())
+		return
+	}
 	schemaJSON, _ := json.Marshal(req.ParamsSchema)
 	allowedScopes := existing.AllowedScopes
 	if req.AllowedScopes != nil {
@@ -1315,6 +1342,9 @@ func (s *Server) loadBotConnectorBindings(ctx context.Context, ownerID, agentID 
 		if b.Template.ParamsSchema == nil {
 			b.Template.ParamsSchema = []ConnectorParamSchema{}
 		}
+		if err := s.decryptConnectorTemplate(&b.Template); err != nil {
+			return nil, err
+		}
 		out = append(out, b)
 	}
 	return out, nil
@@ -1363,6 +1393,9 @@ func (s *Server) loadBotConnectorBinding(ctx context.Context, ownerID, agentID, 
 	}
 	if b.Template.ParamsSchema == nil {
 		b.Template.ParamsSchema = []ConnectorParamSchema{}
+	}
+	if err := s.decryptConnectorTemplate(&b.Template); err != nil {
+		return botConnectorBindingRow{}, err
 	}
 	return b, nil
 }

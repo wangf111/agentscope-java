@@ -427,5 +427,7 @@ func ReencryptAllSecrets(ctx context.Context, db *DB, kr *secretcrypto.KeyRing, 
 		}
 	}
 
+	rep.add(reencryptConnectorTemplates(ctx, db, kr, dryRun))
+
 	return rep, nil
 }

@@ -510,8 +510,16 @@ func (s *Server) approveConnectorSubmission(c *gin.Context) {
 	}
 
 	now := nowMillis()
-	headersJSON, _ := json.Marshal(m.HeadersTemplate)
-	queryJSON, _ := json.Marshal(m.QueryParamsTemplate)
+	headersJSON, encErr := s.marshalConnectorTemplateSecrets(m.HeadersTemplate, false)
+	if encErr != nil {
+		writeErr(c, http.StatusInternalServerError, encErr.Error())
+		return
+	}
+	queryJSON, encErr := s.marshalConnectorTemplateSecrets(m.QueryParamsTemplate, true)
+	if encErr != nil {
+		writeErr(c, http.StatusInternalServerError, encErr.Error())
+		return
+	}
 	schemaJSON, _ := json.Marshal(m.ParamsSchema)
 
 	var exists bool

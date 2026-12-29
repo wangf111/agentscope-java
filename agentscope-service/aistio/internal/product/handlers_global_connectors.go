@@ -218,11 +218,18 @@ JOIN cp.connector_templates t ON t.template_id = g.template_id
 `
 
 func (s *Server) loadGlobalConnector(ctx context.Context, connectorID string) (globalConnectorRow, error) {
-	return scanGlobalConnectorRow(s.db.Pool.QueryRow(
+	row, err := scanGlobalConnectorRow(s.db.Pool.QueryRow(
 		ctx,
 		globalConnectorSelectPrefix+` WHERE g.connector_id=$1`,
 		connectorID,
 	).Scan)
+	if err != nil {
+		return row, err
+	}
+	if err := s.decryptConnectorTemplate(&row.Template); err != nil {
+		return globalConnectorRow{}, err
+	}
+	return row, nil
 }
 
 func (s *Server) loadVisibleGlobalConnectors(ctx context.Context, actorID, scopeFilter string, onlyEnabled bool) ([]globalConnectorRow, error) {
@@ -251,6 +258,9 @@ func (s *Server) loadVisibleGlobalConnectors(ctx context.Context, actorID, scope
 	for rows.Next() {
 		item, err := scanGlobalConnectorRow(rows.Scan)
 		if err != nil {
+			return nil, err
+		}
+		if err := s.decryptConnectorTemplate(&item.Template); err != nil {
 			return nil, err
 		}
 		out = append(out, item)
