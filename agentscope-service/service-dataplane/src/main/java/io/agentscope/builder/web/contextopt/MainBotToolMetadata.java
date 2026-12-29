@@ -1095,6 +1095,157 @@ public final class MainBotToolMetadata {
                         true,
                         "any",
                         "external"));
+        // Category C (Part 2): DWS Avatar (15 tools)
+        register(
+                m,
+                new Entry(
+                        "get_dws_avatar_status",
+                        "查看 DWS 分身状态",
+                        "channel",
+                        DefaultApproval.NEVER_ASK,
+                        false,
+                        "any",
+                        "personal"));
+        register(
+                m,
+                new Entry(
+                        "start_dws_avatar_login",
+                        "发起 DWS 分身授权",
+                        "channel",
+                        DefaultApproval.ALWAYS_ASK,
+                        true,
+                        "any",
+                        "personal"));
+        register(
+                m,
+                new Entry(
+                        "get_dws_avatar_login_status",
+                        "查询 DWS 授权状态",
+                        "channel",
+                        DefaultApproval.NEVER_ASK,
+                        false,
+                        "any",
+                        "personal"));
+        register(
+                m,
+                new Entry(
+                        "update_dws_avatar_settings",
+                        "修改 DWS 分身配置",
+                        "channel",
+                        DefaultApproval.AUTO_REVIEW,
+                        false,
+                        "owner",
+                        "personal"));
+        register(
+                m,
+                new Entry(
+                        "emergency_stop_dws_avatar",
+                        "DWS 分身一键急停",
+                        "channel",
+                        DefaultApproval.NEVER_ASK,
+                        false,
+                        "owner",
+                        "personal"));
+        register(
+                m,
+                new Entry(
+                        "resume_dws_avatar",
+                        "恢复 DWS 分身运行",
+                        "channel",
+                        DefaultApproval.ALWAYS_ASK,
+                        false,
+                        "owner",
+                        "personal"));
+        register(
+                m,
+                new Entry(
+                        "unbind_dws_avatar",
+                        "解绑 DWS 分身账号",
+                        "channel",
+                        DefaultApproval.ALWAYS_ASK,
+                        true,
+                        "owner",
+                        "personal"));
+        register(
+                m,
+                new Entry(
+                        "list_dws_avatar_routes",
+                        "查看 DWS 路由规则",
+                        "channel",
+                        DefaultApproval.NEVER_ASK,
+                        false,
+                        "any",
+                        "personal"));
+        register(
+                m,
+                new Entry(
+                        "save_dws_avatar_route",
+                        "保存 DWS 路由规则",
+                        "channel",
+                        DefaultApproval.ALWAYS_ASK,
+                        true,
+                        "owner",
+                        "external"));
+        register(
+                m,
+                new Entry(
+                        "set_dws_avatar_route_enabled",
+                        "启停 DWS 路由规则",
+                        "channel",
+                        DefaultApproval.AUTO_REVIEW,
+                        false,
+                        "owner",
+                        "personal"));
+        register(
+                m,
+                new Entry(
+                        "delete_dws_avatar_route",
+                        "删除 DWS 路由规则",
+                        "channel",
+                        DefaultApproval.ALWAYS_ASK,
+                        true,
+                        "owner",
+                        "personal"));
+        register(
+                m,
+                new Entry(
+                        "list_dws_avatar_drafts",
+                        "查看 DWS 回复草稿",
+                        "channel",
+                        DefaultApproval.NEVER_ASK,
+                        false,
+                        "any",
+                        "personal"));
+        register(
+                m,
+                new Entry(
+                        "send_dws_avatar_draft",
+                        "发送 DWS 钉钉草稿",
+                        "channel",
+                        DefaultApproval.ALWAYS_ASK,
+                        true,
+                        "owner",
+                        "external"));
+        register(
+                m,
+                new Entry(
+                        "dismiss_dws_avatar_draft",
+                        "忽略 DWS 回复草稿",
+                        "channel",
+                        DefaultApproval.NEVER_ASK,
+                        false,
+                        "owner",
+                        "personal"));
+        register(
+                m,
+                new Entry(
+                        "list_dws_avatar_audit_logs",
+                        "查看 DWS 审计日志",
+                        "channel",
+                        DefaultApproval.NEVER_ASK,
+                        false,
+                        "any",
+                        "personal"));
         REGISTRY = Collections.unmodifiableMap(m);
     }
 

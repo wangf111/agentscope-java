@@ -146,6 +146,22 @@ var builtinToolApprovalCatalog = []ToolApprovalCatalogEntry{
 	{ToolName: "set_dingtalk_group_target_status", DisplayName: "启停钉钉群推送目标", Category: "channel", DefaultApproval: approvalClassAutoReview, HardBoundary: false, RequiredRole: "owner", ImpactScope: "personal"},
 	{ToolName: "delete_dingtalk_group_target", DisplayName: "删除钉钉群推送目标", Category: "channel", DefaultApproval: approvalClassAlwaysAsk, HardBoundary: true, RequiredRole: "owner", ImpactScope: "personal"},
 	{ToolName: "test_dingtalk_group_target", DisplayName: "发送钉钉群测试消息", Category: "channel", DefaultApproval: approvalClassAlwaysAsk, HardBoundary: true, RequiredRole: "any", ImpactScope: "external"},
+	// Category C (Part 2): DWS Avatar (15 tools)
+	{ToolName: "get_dws_avatar_status", DisplayName: "查看 DWS 分身状态", Category: "channel", DefaultApproval: approvalClassNeverAsk, HardBoundary: false, RequiredRole: "any", ImpactScope: "personal"},
+	{ToolName: "start_dws_avatar_login", DisplayName: "发起 DWS 分身授权", Category: "channel", DefaultApproval: approvalClassAlwaysAsk, HardBoundary: true, RequiredRole: "any", ImpactScope: "personal"},
+	{ToolName: "get_dws_avatar_login_status", DisplayName: "查询 DWS 授权状态", Category: "channel", DefaultApproval: approvalClassNeverAsk, HardBoundary: false, RequiredRole: "any", ImpactScope: "personal"},
+	{ToolName: "update_dws_avatar_settings", DisplayName: "修改 DWS 分身配置", Category: "channel", DefaultApproval: approvalClassAutoReview, HardBoundary: false, RequiredRole: "owner", ImpactScope: "personal"},
+	{ToolName: "emergency_stop_dws_avatar", DisplayName: "DWS 分身一键急停", Category: "channel", DefaultApproval: approvalClassNeverAsk, HardBoundary: false, RequiredRole: "owner", ImpactScope: "personal"},
+	{ToolName: "resume_dws_avatar", DisplayName: "恢复 DWS 分身运行", Category: "channel", DefaultApproval: approvalClassAlwaysAsk, HardBoundary: false, RequiredRole: "owner", ImpactScope: "personal"},
+	{ToolName: "unbind_dws_avatar", DisplayName: "解绑 DWS 分身账号", Category: "channel", DefaultApproval: approvalClassAlwaysAsk, HardBoundary: true, RequiredRole: "owner", ImpactScope: "personal"},
+	{ToolName: "list_dws_avatar_routes", DisplayName: "查看 DWS 路由规则", Category: "channel", DefaultApproval: approvalClassNeverAsk, HardBoundary: false, RequiredRole: "any", ImpactScope: "personal"},
+	{ToolName: "save_dws_avatar_route", DisplayName: "保存 DWS 路由规则", Category: "channel", DefaultApproval: approvalClassAlwaysAsk, HardBoundary: true, RequiredRole: "owner", ImpactScope: "external"},
+	{ToolName: "set_dws_avatar_route_enabled", DisplayName: "启停 DWS 路由规则", Category: "channel", DefaultApproval: approvalClassAutoReview, HardBoundary: false, RequiredRole: "owner", ImpactScope: "personal"},
+	{ToolName: "delete_dws_avatar_route", DisplayName: "删除 DWS 路由规则", Category: "channel", DefaultApproval: approvalClassAlwaysAsk, HardBoundary: true, RequiredRole: "owner", ImpactScope: "personal"},
+	{ToolName: "list_dws_avatar_drafts", DisplayName: "查看 DWS 回复草稿", Category: "channel", DefaultApproval: approvalClassNeverAsk, HardBoundary: false, RequiredRole: "any", ImpactScope: "personal"},
+	{ToolName: "send_dws_avatar_draft", DisplayName: "发送 DWS 钉钉草稿", Category: "channel", DefaultApproval: approvalClassAlwaysAsk, HardBoundary: true, RequiredRole: "owner", ImpactScope: "external"},
+	{ToolName: "dismiss_dws_avatar_draft", DisplayName: "忽略 DWS 回复草稿", Category: "channel", DefaultApproval: approvalClassNeverAsk, HardBoundary: false, RequiredRole: "owner", ImpactScope: "personal"},
+	{ToolName: "list_dws_avatar_audit_logs", DisplayName: "查看 DWS 审计日志", Category: "channel", DefaultApproval: approvalClassNeverAsk, HardBoundary: false, RequiredRole: "any", ImpactScope: "personal"},
 }
 
 var hardBoundaryDescriptions = []string{

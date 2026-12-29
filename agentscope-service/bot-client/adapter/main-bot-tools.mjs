@@ -1048,6 +1048,89 @@ export const TOOL_HANDLERS = {
     const data = await bff("POST", "/api/dingtalk-group-targets/" + encodeURIComponent((hit.connectorId || hit.channel_id || hit.id)) + "/test", args.message ? { message: String(args.message) } : {});
     return { ok: true, target_id: (hit.connectorId || hit.channel_id || hit.id), result: data };
   },
+  // === Category C (Part 2): DWS Avatar (15 tools) ===
+  async get_dws_avatar_status({ bff }) {
+    const data = await bff("GET", "/bot-plaza/dws-avatar/account");
+    const acc = data?.account || data || {};
+    return { ok: true, status: acc.status || "unbound", emergency_stopped: Boolean(acc.emergencyStopped || acc.emergency_stopped), default_mode: acc.defaultMode || acc.default_mode || "" };
+  },
+  async start_dws_avatar_login({ bff }) {
+    const data = await bff("POST", "/bot-plaza/dws-avatar/login/start", {});
+    return { ok: true, login_id: data?.loginId || data?.id || "", status: data?.status || "pending", message: data?.message || "已发起 DWS 授权，请按提示完成扫码确认" };
+  },
+  async get_dws_avatar_login_status({ bff }) {
+    const data = await bff("GET", "/bot-plaza/dws-avatar/login/status");
+    return { ok: true, status: data?.status || "idle", message: data?.message || "" };
+  },
+  async update_dws_avatar_settings({ bff, args, agentId }) {
+    const body = {};
+    if (args.default_mode) body.defaultMode = String(args.default_mode).trim();
+    if (args.enabled !== undefined) body.enabled = Boolean(args.enabled);
+    if (args.bot) body.defaultAgentId = await resolveBotId(bff, args.bot, agentId);
+    const data = await bff("PUT", "/bot-plaza/dws-avatar/account/settings", body);
+    return { ok: true, updated: body, status: data?.status || "updated" };
+  },
+  async emergency_stop_dws_avatar({ bff }) {
+    const data = await bff("POST", "/bot-plaza/dws-avatar/emergency-stop", {});
+    return { ok: true, emergency_stopped: true, status: data?.status || "stopped" };
+  },
+  async resume_dws_avatar({ bff }) {
+    const data = await bff("POST", "/bot-plaza/dws-avatar/resume", {});
+    return { ok: true, emergency_stopped: false, status: data?.status || "active" };
+  },
+  async unbind_dws_avatar({ bff }) {
+    await bff("DELETE", "/bot-plaza/dws-avatar/account");
+    return { ok: true, unbound: true };
+  },
+  async list_dws_avatar_routes({ bff }) {
+    const data = await bff("GET", "/bot-plaza/dws-avatar/routes");
+    const items = (data?.items || data?.routes || []).map((r) => ({ id: r.id || r.routeId, name: r.name || "", mode: r.mode || "", enabled: r.enabled !== false }));
+    return { ok: true, total: items.length, items };
+  },
+  async save_dws_avatar_route({ bff, args, agentId }) {
+    const body = { name: String(args.name || "").trim(), mode: String(args.mode || "draft").trim(), chatType: String(args.chat_type || "all").trim() };
+    if (args.bot) body.agentId = await resolveBotId(bff, args.bot, agentId);
+    const rid = String(args.route_id || "").trim();
+    const data = rid
+      ? await bff("PUT", "/bot-plaza/dws-avatar/routes/" + encodeURIComponent(rid), body)
+      : await bff("POST", "/bot-plaza/dws-avatar/routes", body);
+    return { ok: true, route_id: data?.id || data?.routeId || rid, name: body.name, mode: body.mode };
+  },
+  async set_dws_avatar_route_enabled({ bff, args }) {
+    const rid = String(args.route_id || "").trim();
+    const enabled = Boolean(args.enabled);
+    await bff("PATCH", "/bot-plaza/dws-avatar/routes/" + encodeURIComponent(rid), { enabled });
+    return { ok: true, route_id: rid, enabled };
+  },
+  async delete_dws_avatar_route({ bff, args }) {
+    const rid = String(args.route_id || "").trim();
+    await bff("DELETE", "/bot-plaza/dws-avatar/routes/" + encodeURIComponent(rid));
+    return { ok: true, deleted_route_id: rid };
+  },
+  async list_dws_avatar_drafts({ bff, args }) {
+    const st = String(args.status || "pending").trim();
+    const data = await bff("GET", "/bot-plaza/dws-avatar/drafts?status=" + encodeURIComponent(st));
+    const items = (data?.items || data?.drafts || []).map((d) => ({ id: d.id || d.draftId, target: d.targetName || d.chatTitle || "", preview: String(d.content || "").slice(0, 80), status: d.status || st }));
+    return { ok: true, total: items.length, items };
+  },
+  async send_dws_avatar_draft({ bff, args }) {
+    const did = String(args.draft_id || "").trim();
+    const body = args.content ? { content: String(args.content) } : {};
+    await bff("POST", "/bot-plaza/dws-avatar/drafts/" + encodeURIComponent(did) + "/send", body);
+    return { ok: true, draft_id: did, sent: true };
+  },
+  async dismiss_dws_avatar_draft({ bff, args }) {
+    const did = String(args.draft_id || "").trim();
+    await bff("POST", "/bot-plaza/dws-avatar/drafts/" + encodeURIComponent(did) + "/dismiss", {});
+    return { ok: true, draft_id: did, dismissed: true };
+  },
+  async list_dws_avatar_audit_logs({ bff, args }) {
+    const lim = Math.min(20, Math.max(1, Number(args.limit || 20)));
+    const data = await bff("GET", "/bot-plaza/dws-avatar/audit-logs?limit=" + lim);
+    const items = (data?.items || data?.logs || []).map((l) => ({ id: l.id, action: l.action || l.eventType || "", status: l.status || "", at: l.createdAt || l.created_at || "" }));
+    return { ok: true, total: items.length, items };
+  },
+
 
 
 
