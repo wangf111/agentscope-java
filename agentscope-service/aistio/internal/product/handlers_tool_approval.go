@@ -123,6 +123,17 @@ var builtinToolApprovalCatalog = []ToolApprovalCatalogEntry{
 	{ToolName: "delete_personal_model", DisplayName: "删除个人模型", Category: "model", DefaultApproval: approvalClassAlwaysAsk, HardBoundary: true, RequiredRole: "owner", ImpactScope: "personal"},
 	{ToolName: "get_bot_model_config", DisplayName: "查看 Bot 模型参数", Category: "model", DefaultApproval: approvalClassNeverAsk, HardBoundary: false, RequiredRole: "any", ImpactScope: "personal"},
 	{ToolName: "set_bot_model_config", DisplayName: "修改 Bot 模型参数", Category: "model", DefaultApproval: approvalClassAutoReview, HardBoundary: false, RequiredRole: "owner", ImpactScope: "personal"},
+	// Category E: Schedules
+	{ToolName: "list_schedules", DisplayName: "查看定时任务列表", Category: "schedule", DefaultApproval: approvalClassNeverAsk, HardBoundary: false, RequiredRole: "any", ImpactScope: "personal"},
+	{ToolName: "create_schedule", DisplayName: "创建定时任务", Category: "schedule", DefaultApproval: approvalClassAutoReview, HardBoundary: false, RequiredRole: "any", ImpactScope: "personal"},
+	{ToolName: "update_schedule", DisplayName: "修改定时任务", Category: "schedule", DefaultApproval: approvalClassAutoReview, HardBoundary: false, RequiredRole: "owner", ImpactScope: "personal"},
+	{ToolName: "set_schedule_enabled", DisplayName: "启停定时任务", Category: "schedule", DefaultApproval: approvalClassAutoReview, HardBoundary: false, RequiredRole: "owner", ImpactScope: "personal"},
+	{ToolName: "trigger_schedule", DisplayName: "手动触发定时任务", Category: "schedule", DefaultApproval: approvalClassAutoReview, HardBoundary: false, RequiredRole: "owner", ImpactScope: "personal"},
+	{ToolName: "list_schedule_runs", DisplayName: "查看定时任务运行记录", Category: "schedule", DefaultApproval: approvalClassNeverAsk, HardBoundary: false, RequiredRole: "any", ImpactScope: "personal"},
+	{ToolName: "delete_schedule", DisplayName: "删除定时任务", Category: "schedule", DefaultApproval: approvalClassAlwaysAsk, HardBoundary: true, RequiredRole: "owner", ImpactScope: "personal"},
+	{ToolName: "set_schedule_delivery_targets", DisplayName: "配置定时任务推群目标", Category: "schedule", DefaultApproval: approvalClassAlwaysAsk, HardBoundary: true, RequiredRole: "owner", ImpactScope: "external"},
+	{ToolName: "deliver_schedule_briefing", DisplayName: "手动推送定时任务简报", Category: "schedule", DefaultApproval: approvalClassAlwaysAsk, HardBoundary: true, RequiredRole: "owner", ImpactScope: "external"},
+	{ToolName: "list_schedule_delivery_logs", DisplayName: "查看定时任务投递日志", Category: "schedule", DefaultApproval: approvalClassNeverAsk, HardBoundary: false, RequiredRole: "any", ImpactScope: "personal"},
 }
 
 var hardBoundaryDescriptions = []string{

@@ -128,6 +128,21 @@ async function resolveItemId(bff, itemType, itemId, currentAgentId) {
   return String(itemId || "").trim();
 }
 
+async function resolveScheduleId(bff, nameOrId) {
+  const q = String(nameOrId || "").trim();
+  if (!q) throw Object.assign(new Error("缺少定时任务名称或 ID"), { status: 400 });
+  const data = await bff("GET", "/schedule/");
+  const list = data?.schedules || data?.items || [];
+  const exactId = list.find((s) => String(s.id) === q);
+  if (exactId) return exactId.id;
+  const byName = list.filter((s) => String(s.name || "").trim() === q);
+  if (byName.length === 1) return byName[0].id;
+  if (byName.length > 1) {
+    throw Object.assign(new Error("存在多个同名定时任务「" + q + "」，请指定 ID：" + byName.map((s) => s.id).join("、")), { status: 409 });
+  }
+  throw Object.assign(new Error("未找到定时任务：" + q), { status: 404 });
+}
+
 export const TOOL_HANDLERS = {
   // === Category A: Bot & Session Organization (26 tools; + create_bot = 27) ===
   async rename_bot({ bff, args, agentId }) {
@@ -754,6 +769,104 @@ export const TOOL_HANDLERS = {
     const data = await bff("PUT", "/bot-plaza/models/bots/" + encodeURIComponent(targetId), body);
     return { ok: true, agent_id: targetId, config: data };
   },
+  // === Category E: Schedules (10 tools) ===
+  async list_schedules({ bff, args, agentId, userId }) {
+    const q = args.bot ? "?agent_id=" + encodeURIComponent(await resolveBotId(bff, args.bot, agentId)) : "";
+    const data = await bff("GET", "/schedule/" + q);
+    const raw = data?.schedules || data?.items || [];
+    // 工具层按创建人隔离（若记录带有 createdBy/ownerId 则仅保留本人或可见记录）
+    const items = raw
+      .filter((s) => !s.createdBy || String(s.createdBy) === String(userId))
+      .map((s) => ({
+        id: s.id,
+        name: s.name || "",
+        agent_id: s.agentId || s.agent_id || "",
+        cron: s.cron_expression || s.schedule || "",
+        timezone: s.timezone || "Asia/Shanghai",
+        enabled: s.enabled !== false && s.status !== "paused",
+      }));
+    return { ok: true, total: items.length, items };
+  },
+  async create_schedule({ bff, args, agentId }) {
+    const targetId = await resolveBotId(bff, args.bot, agentId);
+    const name = String(args.name || "").trim();
+    const cron = String(args.cron_expression || "").trim();
+    const prompt = String(args.prompt || "").trim();
+    if (!name || !cron || !prompt) {
+      throw Object.assign(new Error("name、cron_expression、prompt 均不能为空"), { status: 400 });
+    }
+    const data = await bff("POST", "/schedule/", {
+      agent_id: targetId,
+      name,
+      cron_expression: cron,
+      schedule: cron,
+      prompt,
+      timezone: String(args.timezone || "Asia/Shanghai").trim(),
+      enabled: args.enabled !== false,
+    });
+    return { ok: true, agent_id: targetId, schedule: data?.schedule || data };
+  },
+  async update_schedule({ bff, args }) {
+    const sid = await resolveScheduleId(bff, args.schedule);
+    const body = {};
+    if (args.name) body.name = String(args.name).trim();
+    if (args.cron_expression) {
+      body.cron_expression = String(args.cron_expression).trim();
+      body.schedule = body.cron_expression;
+    }
+    if (args.prompt) body.prompt = String(args.prompt).trim();
+    if (args.timezone) body.timezone = String(args.timezone).trim();
+    const data = await bff("PATCH", "/schedule/" + encodeURIComponent(sid), body);
+    return { ok: true, schedule_id: sid, result: data };
+  },
+  async set_schedule_enabled({ bff, args }) {
+    const sid = await resolveScheduleId(bff, args.schedule);
+    const enabled = Boolean(args.enabled);
+    const data = await bff("PATCH", "/schedule/" + encodeURIComponent(sid), { enabled, status: enabled ? "active" : "paused" });
+    return { ok: true, schedule_id: sid, enabled, result: data };
+  },
+  async trigger_schedule({ bff, args }) {
+    const sid = await resolveScheduleId(bff, args.schedule);
+    const data = await bff("POST", "/schedule/" + encodeURIComponent(sid) + "/trigger", {});
+    return { ok: true, schedule_id: sid, result: data };
+  },
+  async list_schedule_runs({ bff, args }) {
+    const sid = await resolveScheduleId(bff, args.schedule);
+    const data = await bff("GET", "/schedule/" + encodeURIComponent(sid) + "/runs");
+    return { ok: true, schedule_id: sid, runs: data?.runs || data?.items || [] };
+  },
+  async delete_schedule({ bff, args }) {
+    const sid = await resolveScheduleId(bff, args.schedule);
+    const data = await bff("DELETE", "/schedule/" + encodeURIComponent(sid));
+    return { ok: true, deleted_schedule_id: sid, result: data };
+  },
+  async set_schedule_delivery_targets({ bff, args }) {
+    const sid = await resolveScheduleId(bff, args.schedule);
+    const names = splitCsv(args.targets);
+    const targetIds = [];
+    if (names.length > 0) {
+      const all = await bff("GET", "/api/dingtalk-group-targets");
+      const list = all?.items || all?.targets || [];
+      for (const n of names) {
+        const hit = list.find((t) => String(t.id) === n || String(t.name || "").trim() === n);
+        if (!hit) throw Object.assign(new Error("未找到钉钉推群目标：" + n), { status: 404 });
+        targetIds.push(hit.id);
+      }
+    }
+    const data = await bff("PUT", "/schedule/" + encodeURIComponent(sid) + "/delivery-targets", { targetIds });
+    return { ok: true, schedule_id: sid, target_ids: targetIds, result: data };
+  },
+  async deliver_schedule_briefing({ bff, args }) {
+    const sid = await resolveScheduleId(bff, args.schedule);
+    const data = await bff("POST", "/schedule/" + encodeURIComponent(sid) + "/deliver-briefing", {});
+    return { ok: true, schedule_id: sid, result: data };
+  },
+  async list_schedule_delivery_logs({ bff, args }) {
+    const sid = await resolveScheduleId(bff, args.schedule);
+    const data = await bff("GET", "/schedule/" + encodeURIComponent(sid) + "/delivery-logs");
+    return { ok: true, schedule_id: sid, logs: data?.logs || data?.items || [] };
+  },
+
 
 
 };

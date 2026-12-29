@@ -883,6 +883,107 @@ public final class MainBotToolMetadata {
                         false,
                         "owner",
                         "personal"));
+        // Category E: Schedules
+        register(
+                m,
+                new Entry(
+                        "list_schedules",
+                        "查看定时任务列表",
+                        "schedule",
+                        DefaultApproval.NEVER_ASK,
+                        false,
+                        "any",
+                        "personal"));
+        register(
+                m,
+                new Entry(
+                        "create_schedule",
+                        "创建定时任务",
+                        "schedule",
+                        DefaultApproval.AUTO_REVIEW,
+                        false,
+                        "any",
+                        "personal"));
+        register(
+                m,
+                new Entry(
+                        "update_schedule",
+                        "修改定时任务",
+                        "schedule",
+                        DefaultApproval.AUTO_REVIEW,
+                        false,
+                        "owner",
+                        "personal"));
+        register(
+                m,
+                new Entry(
+                        "set_schedule_enabled",
+                        "启停定时任务",
+                        "schedule",
+                        DefaultApproval.AUTO_REVIEW,
+                        false,
+                        "owner",
+                        "personal"));
+        register(
+                m,
+                new Entry(
+                        "trigger_schedule",
+                        "手动触发定时任务",
+                        "schedule",
+                        DefaultApproval.AUTO_REVIEW,
+                        false,
+                        "owner",
+                        "personal"));
+        register(
+                m,
+                new Entry(
+                        "list_schedule_runs",
+                        "查看定时任务运行记录",
+                        "schedule",
+                        DefaultApproval.NEVER_ASK,
+                        false,
+                        "any",
+                        "personal"));
+        register(
+                m,
+                new Entry(
+                        "delete_schedule",
+                        "删除定时任务",
+                        "schedule",
+                        DefaultApproval.ALWAYS_ASK,
+                        true,
+                        "owner",
+                        "personal"));
+        register(
+                m,
+                new Entry(
+                        "set_schedule_delivery_targets",
+                        "配置定时任务推群目标",
+                        "schedule",
+                        DefaultApproval.ALWAYS_ASK,
+                        true,
+                        "owner",
+                        "external"));
+        register(
+                m,
+                new Entry(
+                        "deliver_schedule_briefing",
+                        "手动推送定时任务简报",
+                        "schedule",
+                        DefaultApproval.ALWAYS_ASK,
+                        true,
+                        "owner",
+                        "external"));
+        register(
+                m,
+                new Entry(
+                        "list_schedule_delivery_logs",
+                        "查看定时任务投递日志",
+                        "schedule",
+                        DefaultApproval.NEVER_ASK,
+                        false,
+                        "any",
+                        "personal"));
         REGISTRY = Collections.unmodifiableMap(m);
     }
 
