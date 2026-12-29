@@ -1003,7 +1003,7 @@ async function handle(req, res) {
     return;
   }
   if (pathname === MAIN_BOT_TOOL_EXECUTE_PATH && method === "POST") {
-    const selfPort = Number(process.env.ADAPTER_PORT || process.env.PORT || 52775);
+    const selfPort = Number(process.env.BOT_ADAPTER_PORT || process.env.ADAPTER_PORT || process.env.PORT || 52775);
     await handleInternalMainBotToolExecute({
       req,
       res,
