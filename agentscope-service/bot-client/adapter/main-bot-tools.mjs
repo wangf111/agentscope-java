@@ -480,17 +480,17 @@ export const TOOL_HANDLERS = {
     }
     const data = await bff("PUT", "/bot-plaza/bots/" + encodeURIComponent(targetId) + "/connector-policy", {
       mode: "allowlist",
-      allowedGlobalConnectorIds: allowedIds,
+      allowedConnectorIds: allowedIds,
     });
-    return { ok: true, agent_id: targetId, mode: "allowlist", allowed_ids: allowedIds, policy: data };
+    return { ok: true, agent_id: targetId, mode: data?.mode || "allowlist", allowed_ids: data?.allowedConnectorIds || allowedIds };
   },
   async reset_bot_connector_policy({ bff, args, agentId }) {
     const targetId = await resolveBotId(bff, args.bot, agentId);
     const data = await bff("PUT", "/bot-plaza/bots/" + encodeURIComponent(targetId) + "/connector-policy", {
       mode: "inherit_all",
-      allowedGlobalConnectorIds: [],
+      allowedConnectorIds: [],
     });
-    return { ok: true, agent_id: targetId, mode: "inherit_all", policy: data };
+    return { ok: true, agent_id: targetId, mode: data?.mode || "inherit_all", allowed_ids: [] };
   },
   async list_bot_connectors({ bff, args, agentId }) {
     const targetId = await resolveBotId(bff, args.bot, agentId);
