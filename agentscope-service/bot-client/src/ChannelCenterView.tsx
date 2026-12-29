@@ -125,7 +125,10 @@ export function ChannelCenterView({
   initialTab?: "channels" | "targets" | "personal";
   onBack?: () => void;
 }) {
-  const [tab, setTab] = useState<"channels" | "targets" | "personal">(initialTab);
+  const isEnterpriseAdmin = getEnterpriseRoles(home?.user).includes("admin");
+  const resolvedInitialTab: "channels" | "targets" | "personal" =
+    !isEnterpriseAdmin && initialTab === "channels" ? "personal" : initialTab;
+  const [tab, setTab] = useState<"channels" | "targets" | "personal">(resolvedInitialTab);
   const [channels, setChannels] = useState<any[]>([]);
   const [targets, setTargets] = useState<any[]>([]);
   const [loading, setLoading] = useState(false);
@@ -168,8 +171,8 @@ export function ChannelCenterView({
   }
 
   useEffect(() => {
-    setTab(initialTab);
-  }, [initialTab]);
+    setTab(!isEnterpriseAdmin && initialTab === "channels" ? "personal" : initialTab);
+  }, [initialTab, isEnterpriseAdmin]);
 
   useEffect(() => {
     void refreshAll();
@@ -346,7 +349,7 @@ export function ChannelCenterView({
                 返回工作台
               </button>
             ) : null}
-            {tab === "channels" ? (
+            {tab === "channels" && isEnterpriseAdmin ? (
               <button
                 type="button"
                 className="cc-btn-primary"
@@ -414,7 +417,7 @@ export function ChannelCenterView({
           <DwsPersonalAvatarPanel home={home} />
         ) : tab === "channels" ? (
           <>
-            {(showCreateChannel || editingChannelId) ? (
+            {isEnterpriseAdmin && (showCreateChannel || editingChannelId) ? (
               <section className="cc-card" aria-label="编辑企业钉钉通道">
                 <div className="cc-card-head">
                   <h2 className="cc-card-title">
@@ -661,6 +664,7 @@ export function ChannelCenterView({
                           <span className="cc-badge">专项群路由 {routes.length} 条</span>
                         </div>
                       </div>
+                      {isEnterpriseAdmin ? (
                       <div className="cc-actions">
                         <button type="button" className="soft-btn" onClick={() => startEditChannel(ch)}>
                           编辑与群路由
@@ -703,6 +707,7 @@ export function ChannelCenterView({
                           </button>
                         )}
                       </div>
+                      ) : null}
                     </div>
 
                     {routes.length > 0 ? (

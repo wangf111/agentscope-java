@@ -21,10 +21,12 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"time"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 
 	controlmodel "github.com/spring-ai-alibaba/aistio/internal/controlplane/model"
 	"github.com/spring-ai-alibaba/aistio/internal/store"
@@ -85,6 +87,18 @@ func scanAutomationRun(row scannable) (*controlmodel.AutomationRun, error) {
 	return item, nil
 }
 
+
+func mapAutomationWriteErr(err error) error {
+	if err == nil {
+		return nil
+	}
+	var pgErr *pgconn.PgError
+	if errors.As(err, &pgErr) && pgErr.Code == "23505" {
+		return fmt.Errorf("定时任务名称已存在，请更换名称: %w", store.ErrConflict)
+	}
+	return err
+}
+
 func (r *collaborationRepo) CreateAutomation(ctx context.Context, in *controlmodel.Automation) (*controlmodel.Automation, error) {
 	if in.ID == uuid.Nil {
 		in.ID = uuid.New()
@@ -92,7 +106,8 @@ func (r *collaborationRepo) CreateAutomation(ctx context.Context, in *controlmod
 	if in.ActionConfig == nil {
 		in.ActionConfig = []byte(`{}`)
 	}
-	return scanAutomation(r.pool.QueryRow(ctx, `INSERT INTO automations(id,tenant,namespace,name,description,enabled,trigger_type,trigger_config,action_type,action_config,webhook_secret_hash,next_run_at,created_by_type,created_by_ref,execution,triggers) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16) RETURNING `+automationColumns, in.ID, in.Tenant, in.Namespace, in.Name, nullStr(in.Description), in.Enabled, in.TriggerType, nullJSON(in.TriggerConfig), in.ActionType, nullJSON(in.ActionConfig), nullStr(in.WebhookSecretHash), in.NextRunAt, in.CreatedBy.Type, nullStr(in.CreatedBy.Ref), automationJSON(in.Execution), automationJSON(in.Triggers)))
+	item, err := scanAutomation(r.pool.QueryRow(ctx, `INSERT INTO automations(id,tenant,namespace,name,description,enabled,trigger_type,trigger_config,action_type,action_config,webhook_secret_hash,next_run_at,created_by_type,created_by_ref,execution,triggers) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16) RETURNING `+automationColumns, in.ID, in.Tenant, in.Namespace, in.Name, nullStr(in.Description), in.Enabled, in.TriggerType, nullJSON(in.TriggerConfig), in.ActionType, nullJSON(in.ActionConfig), nullStr(in.WebhookSecretHash), in.NextRunAt, in.CreatedBy.Type, nullStr(in.CreatedBy.Ref), automationJSON(in.Execution), automationJSON(in.Triggers)))
+	return item, mapAutomationWriteErr(err)
 }
 
 func (r *collaborationRepo) GetAutomation(ctx context.Context, id uuid.UUID) (*controlmodel.Automation, error) {
@@ -142,7 +157,7 @@ func (r *collaborationRepo) UpdateAutomation(ctx context.Context, in *controlmod
 		return nil, store.ErrConflict
 	}
 	if err != nil {
-		return nil, err
+		return nil, mapAutomationWriteErr(err)
 	}
 	if err = tx.Commit(ctx); err != nil {
 		return nil, err

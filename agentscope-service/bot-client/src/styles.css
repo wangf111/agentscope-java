@@ -2167,3 +2167,66 @@ img { display: block; }
 .row.bubble-suppressed:not(:has(.bot-stack > *)) {
   display: none;
 }
+
+/* P0-01: Turn failure error card inside assistant bubble */
+.turn-error-card {
+  margin-top: 8px;
+  padding: 12px 14px;
+  border-radius: 12px;
+  background: #fff5f5;
+  border: 1px solid #fecaca;
+  color: #991b1b;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.turn-error-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.turn-error-badge {
+  display: inline-flex;
+  align-items: center;
+  font-size: 12px;
+  font-weight: 600;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: #fee2e2;
+  color: #b91c1c;
+}
+.turn-error-msg {
+  font-size: 13px;
+  line-height: 1.5;
+  color: #7f1d1d;
+}
+.turn-error-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 2px;
+}
+.turn-error-retry {
+  appearance: none;
+  border: 1px solid #fca5a5;
+  background: #ffffff;
+  color: #b91c1c;
+  font-size: 12px;
+  font-weight: 600;
+  padding: 5px 12px;
+  border-radius: 8px;
+  cursor: pointer;
+}
+.turn-error-retry:hover {
+  background: #fef2f2;
+}
+.private-bot-hint {
+  font-size: 12px;
+  line-height: 1.5;
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: #f0f7ff;
+  border: 1px solid #cde3ff;
+  color: #1d4ed8;
+  margin-bottom: 10px;
+}

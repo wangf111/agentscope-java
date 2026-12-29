@@ -118,6 +118,7 @@ import { sanitizeConnectorTemplateResponse, sanitizeConnectorSubmissionResponse 
 import {
   canManageBots,
   canReviewPortal,
+  hasEnterpriseRole,
   isLocalRegisterAllowed,
   matchesAdminBootstrap,
   normalizeEnterpriseRoles,
@@ -1420,13 +1421,31 @@ async function handle(req, res) {
         }
       }
 
+      const canManagePublic = hasEnterpriseRole(actor, "bot_admin", "admin");
+      const labels = canManagePublic
+        ? undefined
+        : { "plaza.visibility": "private", "plaza.owner_id": String(actor.id) };
       const created = await createAgent(actor.token, {
         name,
         description: summary,
         system: systemPrompt,
         model,
+        ...(labels ? { labels } : {}),
       });
-      store.upsertProfile(created.id, actor.id, { summary, avatar_url: "" });
+      if (!canManagePublic) {
+        store.upsertProfile(created.id, actor.id, { summary, avatar_url: "", visibility: "private" }, { system: true });
+        store.state.profiles[created.id].owner_id = String(actor.id);
+        store.state.profiles[created.id].visibility = "private";
+        store.save();
+        if (plazaDb && typeof plazaDb.putKV === "function") {
+          await plazaDb.putKV("private_bot_meta", String(created.id), {
+            visibility: "private",
+            owner_id: String(actor.id),
+          }).catch(() => undefined);
+        }
+      } else {
+        store.upsertProfile(created.id, actor.id, { summary, avatar_url: "" });
+      }
       if (commRules) {
         try {
           const curPref = await getUserBotPref(actor.id, created.id);
@@ -1606,7 +1625,7 @@ async function handle(req, res) {
   }
 
   if (method === "POST" && pathname === "/bot-plaza/bots") {
-    requireEnterpriseRole(user, "bot_admin", "admin");
+    const canManagePublic = hasEnterpriseRole(user, "bot_admin", "admin");
     const body = await readJson(req);
     const template = store.state.templates.find((item) => item.id === body.template_id);
     if (!template) return fail(res, 404, "模板不存在");
@@ -1618,15 +1637,41 @@ async function handle(req, res) {
     } catch {
       model = undefined;
     }
+    const labels = canManagePublic
+      ? undefined
+      : { "plaza.visibility": "private", "plaza.owner_id": String(user.id) };
     const created = await createAgent(user.token, {
       name,
       description: template.summary,
       system: template.system_prompt,
       model,
+      ...(labels ? { labels } : {}),
     });
-    store.upsertProfile(created.id, user.id, { summary: template.summary, avatar_url: template.avatar_url || "" });
+    if (!canManagePublic) {
+      store.upsertProfile(created.id, user.id, {
+        summary: template.summary,
+        avatar_url: template.avatar_url || "",
+        visibility: "private",
+      }, { system: true });
+      store.state.profiles[created.id].owner_id = String(user.id);
+      store.state.profiles[created.id].visibility = "private";
+      store.save();
+      if (plazaDb && typeof plazaDb.putKV === "function") {
+        await plazaDb.putKV("private_bot_meta", String(created.id), {
+          visibility: "private",
+          owner_id: String(user.id),
+        }).catch(() => undefined);
+      }
+    } else {
+      store.upsertProfile(created.id, user.id, { summary: template.summary, avatar_url: template.avatar_url || "" });
+    }
     const session = await ensureChat(user, created.id, name);
-    json(res, 200, { agent_id: created.id, session_id: session.sessionId, name });
+    json(res, 200, {
+      agent_id: created.id,
+      session_id: session.sessionId,
+      name,
+      visibility: canManagePublic ? "public" : "private",
+    });
     return;
   }
 
@@ -2542,21 +2587,33 @@ async function handle(req, res) {
     } catch (error) {
       return fail(res, error.status || 400, error.message || "cron 表达式无效");
     }
-    const created = await createAutomation(
-      user.token,
-      buildCronAutomationBody({
-        tenant: TENANT,
-        namespace: NAMESPACE,
-        name: body.name || "例行任务",
-        description: body.description || "",
-        agentId: body.agent_id,
-        cronExpression,
-        timezone,
-        enabled: body.enabled !== false,
-      }),
-    );
-    const automation = created.automation || created;
-    json(res, 200, mapSchedule(automation));
+    try {
+      const created = await createAutomation(
+        user.token,
+        buildCronAutomationBody({
+          tenant: TENANT,
+          namespace: NAMESPACE,
+          name: body.name || "例行任务",
+          description: body.description || "",
+          agentId: body.agent_id,
+          cronExpression,
+          timezone,
+          enabled: body.enabled !== false,
+        }),
+      );
+      const automation = created.automation || created;
+      json(res, 200, mapSchedule(automation));
+    } catch (error) {
+      const msg = String(error?.message || "");
+      const status = Number(error?.status || 0);
+      if (status === 409 || /23505|duplicate key|idx_automations_name|已存在/i.test(msg)) {
+        return fail(res, 409, "定时任务名称已存在，请更换名称");
+      }
+      if (status >= 400 && status < 500 && !/SQLSTATE|relation|syntax error|pq:/i.test(msg)) {
+        return fail(res, status, msg || "定时任务参数无效");
+      }
+      return fail(res, 500, "创建定时任务失败，请稍后重试");
+    }
     return;
   }
   if (method === "POST" && pathname === "/schedule/preview") {

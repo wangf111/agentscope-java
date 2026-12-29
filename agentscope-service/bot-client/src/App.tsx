@@ -93,6 +93,44 @@ function thinkingOf(content: unknown): string {
     .join("\n\n");
 }
 
+interface TurnErrorBlock {
+  type: "error";
+  category?: string;
+  code?: string;
+  message: string;
+  retryable?: boolean;
+}
+
+function errorBlocksOf(content: unknown): TurnErrorBlock[] {
+  if (!Array.isArray(content)) return [];
+  return content
+    .filter((block): block is TurnErrorBlock => Boolean(block && typeof block === "object" && (block as any).type === "error" && (block as any).message))
+    .map((block) => ({
+      type: "error",
+      category: block.category,
+      code: block.code,
+      message: String(block.message),
+      retryable: block.retryable !== false,
+    }));
+}
+
+function errorCategoryLabel(category?: string): string {
+  switch (category) {
+    case "auth":
+      return "模型鉴权异常";
+    case "rate_limit":
+      return "请求限流";
+    case "timeout":
+      return "响应超时";
+    case "network":
+      return "网络异常";
+    case "mcp":
+      return "连接器异常";
+    default:
+      return "回复失败";
+  }
+}
+
 function BotBubble({
   content,
   liveThinking,
@@ -100,6 +138,7 @@ function BotBubble({
   liveToolSteps,
   hideToolSteps,
   running,
+  onRetry,
 }: {
   content?: unknown;
   liveThinking?: string;
@@ -107,10 +146,12 @@ function BotBubble({
   liveToolSteps?: ToolStep[];
   hideToolSteps?: boolean;
   running?: boolean;
+  onRetry?: () => void;
 }) {
   const thinking = liveThinking ?? thinkingOf(content);
   const toolSteps = liveToolSteps ?? (hideToolSteps ? [] : toolStepsFromContent(content));
   const text = liveText ?? textOf(content);
+  const turnErrors = running ? [] : errorBlocksOf(content);
   const [open, setOpen] = useState(Boolean(running));
 
   useEffect(() => {
@@ -139,6 +180,21 @@ function BotBubble({
       ) : null}
       {toolSteps.length ? <ToolStepsCard steps={toolSteps} /> : null}
       {text ? <div className="bubble-text"><InlineMarkdown text={text} /></div> : null}
+      {turnErrors.map((err, idx) => (
+        <div key={`turn-err-${idx}`} className="turn-error-card" role="alert">
+          <div className="turn-error-head">
+            <span className="turn-error-badge">{errorCategoryLabel(err.category)}</span>
+          </div>
+          <div className="turn-error-msg">{err.message}</div>
+          {err.retryable && onRetry ? (
+            <div className="turn-error-actions">
+              <button type="button" className="turn-error-retry" onClick={onRetry}>
+                重试
+              </button>
+            </div>
+          ) : null}
+        </div>
+      ))}
     </div>
   );
 }
@@ -1074,6 +1130,16 @@ function BotChat({
               setLiveConfirmations([]);
               setBusy(false);
               turnBaselineIdsRef.current = null;
+            } else if (type === "TURN_ERROR") {
+              setInterrupting(false);
+              setSending(false);
+              await load(false).catch(() => undefined);
+              setLiveThinking("");
+              setLiveText("");
+              setLiveToolSteps([]);
+              setLiveConfirmations([]);
+              setBusy(false);
+              turnBaselineIdsRef.current = null;
             } else if (type === "REPLY_END") {
               setInterrupting(false);
               // 先把最终历史消息加载并替换进列表，再清空 live 内容并结束运行态，收尾瞬间不会同时出现两个「思考过程」。
@@ -1119,6 +1185,38 @@ function BotChat({
       stick.stickNow();
     } catch {
       pushCompressNotice(formatCompressFeedback({ status: "error" }));
+    } finally {
+      setSending(false);
+    }
+  }
+
+  async function retryLastTurn() {
+    if (runningRef.current || sending || !detail?.session_id) return;
+    let lastUserText = "";
+    for (let i = messages.length - 1; i >= 0; i -= 1) {
+      const m = messages[i];
+      if (m.role === "user" || m.name === "user") {
+        lastUserText = stripInjectedMemoryContext(textOf(m.content)).trim();
+        if (lastUserText) break;
+      }
+    }
+    if (!lastUserText) return;
+    setSending(true);
+    turnBaselineIdsRef.current = new Set(messages.map((msg) => String(msg?.id ?? "")));
+    setBusy(true);
+    setLiveThinking("");
+    setLiveText("");
+    setLiveToolSteps([]);
+    setLiveConfirmations([]);
+    try {
+      const chatRes = await api.chat(agentId, detail.session_id, lastUserText);
+      if (chatRes?.quotaWarning) setQuotaWarning(chatRes.quotaWarning);
+      stick.stickNow();
+      await load(true);
+      stick.stickNow();
+    } catch (err) {
+      setBusy(false);
+      onError(err instanceof Error ? err.message : "重试失败，请稍后重试");
     } finally {
       setSending(false);
     }
@@ -1288,6 +1386,7 @@ function BotChat({
                     <BotBubble
                       content={msg.content}
                       hideToolSteps={running && liveToolSteps.length > 0 && index === messages.length - 1}
+                      onRetry={index === messages.length - 1 ? () => void retryLastTurn() : undefined}
                     />
                   )}
                   {confirmations.map((conf) => (
@@ -1511,7 +1610,7 @@ function BotChat({
             else void send();
           }}
         />
-        <ChatModelSwitcher agentId={agentId} sessionId={detail?.session_id || ""} />
+        <ChatModelSwitcher agentId={agentId} sessionId={detail?.runtime_session_id || detail?.session_id || ""} />
         {uploads.length ? (
           <div className="upload-chips">
             {uploads.map((item) => (
@@ -1982,10 +2081,27 @@ function Detail({
     setScheduleLogs(nextLogs);
   }
 
+  function nextDefaultScheduleName(existing: any[], base = "例行任务"): string {
+    const used = new Set((existing || []).map((item) => String(item?.name || "").trim()));
+    if (!used.has(base)) return base;
+    for (let i = 2; i < 1000; i += 1) {
+      const candidate = `${base} ${i}`;
+      if (!used.has(candidate)) return candidate;
+    }
+    return `${base} ${Date.now().toString().slice(-4)}`;
+  }
+
   async function loadSchedules(agentId?: string) {
     const data = await api.schedules(agentId || (view.kind === "bot" ? view.agentId : ""));
     const list = data.schedules || data.items || [];
     setSchedules(list);
+    setScheduleName((prev) => {
+      const trimmed = prev.trim();
+      if (!trimmed || /^例行任务(\s+\d+)?$/.test(trimmed)) {
+        return nextDefaultScheduleName(list);
+      }
+      return prev;
+    });
     void loadScheduleDeliveryMeta(list);
   }
 

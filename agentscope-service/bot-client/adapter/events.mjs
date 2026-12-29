@@ -245,10 +245,55 @@ export function isInternalTurn(text) {
   return value.includes("你正在工作群「") || value.includes("请互相介绍并同步当前任务。") || value.includes("[DELEGATION_WAKE]");
 }
 
+
+const TERMINAL_ERROR_TYPES = new Set(["session.error", "session.status_error", "session.status_terminated"]);
+
+function classifyChineseError(rawText = "", categoryHint = "") {
+  const cat = String(categoryHint || "").trim().toLowerCase();
+  const low = String(rawText || "").toLowerCase();
+  if (cat === "auth" || /401|invalidapikey|invalid_api_key|unauthorized|authentication|incorrect api key/.test(low)) {
+    return { category: "auth", message: "模型鉴权失败（401），请检查模型 API Key 配置或切换其他可用模型后重试。" };
+  }
+  if (cat === "rate_limit" || /429|too many requests|rate[_\s]?limit|throttl|quota/.test(low)) {
+    return { category: "rate_limit", message: "模型请求频率或配额已达上限（429），请稍后重试或切换其他模型。" };
+  }
+  if (cat === "timeout" || /timeout|timed out|504|gateway timeout/.test(low)) {
+    return { category: "timeout", message: "模型响应超时，请稍后重试。" };
+  }
+  if (cat === "network" || /connectexception|unknownhost|connection refused|connection reset|econnrefused|502|503|bad gateway|service unavailable/.test(low)) {
+    return { category: "network", message: "无法连接到模型服务（网络异常），请检查模型地址配置或稍后重试。" };
+  }
+  return { category: cat || "other", message: "模型调用失败，请稍后重试或切换其他模型。" };
+}
+
+export function extractSessionError(event) {
+  if (!event || !TERMINAL_ERROR_TYPES.has(event.eventType)) return null;
+  const meta = eventMeta(event);
+  const errObj =
+    (meta.error && typeof meta.error === "object" ? meta.error : null) ||
+    (event.error && typeof event.error === "object" ? event.error : null) ||
+    {};
+  const code = String(errObj.code || meta.code || event.code || "turn_failed").trim();
+  const categoryHint = String(errObj.error_category || errObj.category || meta.error_category || "").trim();
+  const userMsg = String(errObj.user_message || meta.user_message || "").trim();
+  const rawMsg = String(errObj.message || meta.message || event.content || "").trim();
+  const fallback = classifyChineseError(rawMsg || code, categoryHint);
+  const hasChinese = /[\u4e00-\u9fff]/.test(userMsg || rawMsg);
+  const message = userMsg || (hasChinese ? redactPlainText(rawMsg) : fallback.message);
+  const retryable = errObj.retryable !== false && meta.retryable !== false;
+  return {
+    type: "error",
+    category: categoryHint || fallback.category,
+    code,
+    message,
+    retryable,
+  };
+}
+
 export function isRunning(events) {
   for (let i = events.length - 1; i >= 0; i -= 1) {
     const type = events[i]?.eventType;
-    if (type === "session.status_idle" || type === "session.status_error" || type === "session.interrupted") {
+    if (type === "session.status_idle" || TERMINAL_ERROR_TYPES.has(type) || type === "session.interrupted") {
       return false;
     }
     if (
@@ -272,6 +317,7 @@ export function eventsToMessages(events, { includeInternal = false } = {}) {
   let pendingAssistant = null;
   let tools = [];
   let confirmations = [];
+  let turnErrors = [];
   let skipInternal = false;
   let closed = false;
 
@@ -287,6 +333,7 @@ export function eventsToMessages(events, { includeInternal = false } = {}) {
     }
     for (const conf of confirmations) content.push(conf);
     for (const tool of tools) content.push(tool);
+    for (const te of turnErrors) content.push(te);
     if (fallbackText && !content.some((block) => block.type === "text" && block.text)) {
       content.push({ type: "text", text: fallbackText });
     }
@@ -301,7 +348,7 @@ export function eventsToMessages(events, { includeInternal = false } = {}) {
   };
 
   const flushAssistant = (fallbackText = "") => {
-    if (!pendingAssistant && (thinking || tools.length || confirmations.length || fallbackText)) {
+    if (!pendingAssistant && (thinking || tools.length || confirmations.length || turnErrors.length || fallbackText)) {
       pendingAssistant = {
         id: `assistant-${messages.length + 1}`,
         role: "assistant",
@@ -320,6 +367,7 @@ export function eventsToMessages(events, { includeInternal = false } = {}) {
     thinking = "";
     tools = [];
     confirmations = [];
+    turnErrors = [];
   };
 
   for (const event of events || []) {
@@ -433,9 +481,20 @@ export function eventsToMessages(events, { includeInternal = false } = {}) {
       thinking = "";
       continue;
     }
-    if (type === "session.status_idle" || type === "session.status_error") {
-      settleRunningTools(type === "session.status_error" ? "error" : "done");
+    if (type === "session.status_idle") {
+      settleRunningTools("done");
       flushAssistant();
+      continue;
+    }
+    if (TERMINAL_ERROR_TYPES.has(type)) {
+      settleRunningTools("error");
+      const errBlock = extractSessionError(event);
+      if (errBlock) {
+        const dup = turnErrors.some((e) => e.message === errBlock.message && e.category === errBlock.category);
+        if (!dup) turnErrors.push(errBlock);
+      }
+      flushAssistant();
+      continue;
     }
     if (type === "session.interrupted") {
       settleRunningTools("error");
@@ -557,7 +616,7 @@ export function createStreamTranslator() {
         if (delta) out.push({ type: "TEXT_BLOCK_DELTA", delta });
         return out;
       }
-      if (type === "session.status_idle" || type === "session.status_error" || type === "session.interrupted") {
+      if (type === "session.status_idle" || TERMINAL_ERROR_TYPES.has(type) || type === "session.interrupted") {
         if (started && type !== "session.status_idle") {
           // 中断/出错结束时，把仍在执行中的工具步骤以 error 收尾，前端不再停留在「执行中」。
           for (const step of activeTools) {
@@ -575,7 +634,13 @@ export function createStreamTranslator() {
             });
           }
         }
-        if (started) out.push({ type: "REPLY_END" });
+        if (TERMINAL_ERROR_TYPES.has(type)) {
+          const errBlock = extractSessionError(event);
+          if (errBlock) out.push({ ...errBlock, type: "TURN_ERROR" });
+          out.push({ type: "REPLY_END" });
+        } else if (started) {
+          out.push({ type: "REPLY_END" });
+        }
         started = false;
         thinking = "";
         text = "";

@@ -623,7 +623,29 @@ func (s *Server) validateUnboundChannelPolicy(ctx context.Context, owner string,
 	return 0, ""
 }
 
+
+func (s *Server) requireEnterpriseChannelAdmin(c *gin.Context) bool {
+	uid := strings.TrimSpace(currentUserID(c))
+	if uid == "" {
+		writeErr(c, http.StatusForbidden, "仅企业管理员可管理企业级通道")
+		return false
+	}
+	ok, err := s.isEnterpriseAdmin(c.Request.Context(), uid)
+	if err != nil {
+		writeErr(c, http.StatusInternalServerError, err.Error())
+		return false
+	}
+	if !ok {
+		writeErr(c, http.StatusForbidden, "仅企业管理员可管理企业级通道")
+		return false
+	}
+	return true
+}
+
 func (s *Server) createChannel(c *gin.Context) {
+	if !s.requireEnterpriseChannelAdmin(c) {
+		return
+	}
 	var req channelUpsertReq
 	if err := c.ShouldBindJSON(&req); err != nil {
 		writeErr(c, http.StatusBadRequest, "invalid body")
@@ -716,6 +738,9 @@ func nullStrPtrVal(p *string) any {
 }
 
 func (s *Server) updateChannel(c *gin.Context) {
+	if !s.requireEnterpriseChannelAdmin(c) {
+		return
+	}
 	channelID := c.Param("channelId")
 	ch, err := s.loadChannel(c.Request.Context(), channelID)
 	if err != nil || ch.OwnerID != currentResourceOwner(c) {
@@ -815,6 +840,9 @@ func (s *Server) updateChannel(c *gin.Context) {
 }
 
 func (s *Server) deleteChannel(c *gin.Context) {
+	if !s.requireEnterpriseChannelAdmin(c) {
+		return
+	}
 	owner := currentResourceOwner(c)
 	channelID := c.Param("channelId")
 	tag, err := s.db.Pool.Exec(c.Request.Context(),
@@ -842,6 +870,9 @@ func (s *Server) disableChannel(c *gin.Context) {
 }
 
 func (s *Server) setChannelDisabled(c *gin.Context, disabled bool) {
+	if !s.requireEnterpriseChannelAdmin(c) {
+		return
+	}
 	owner := currentResourceOwner(c)
 	now := nowMillis()
 	var disableSQL string
@@ -869,6 +900,9 @@ func (s *Server) setChannelDisabled(c *gin.Context, disabled bool) {
 }
 
 func (s *Server) setChannelDefault(c *gin.Context) {
+	if !s.requireEnterpriseChannelAdmin(c) {
+		return
+	}
 	owner := currentResourceOwner(c)
 	agentID := c.Param("id")
 	channelID := c.Param("channelId")

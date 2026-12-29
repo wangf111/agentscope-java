@@ -535,13 +535,13 @@ export function Sidebar({
               setGroupOpen(true);
             },
           },
-          ...(allowManageBots ? [{ label: "创建新 Bot", onClick: openCreate }] : []),
+          { label: "创建新 Bot", onClick: openCreate },
         ])
       }
     >
       <div className="side-top">
         <button className="icon-btn" onClick={() => setSearching(true)} title="搜索">⌕</button>
-        {allowManageBots ? <button className="icon-btn" onClick={openCreate} title="创建新 Bot">＋</button> : null}
+        <button className="icon-btn" onClick={openCreate} title="创建新 Bot" aria-label="创建新 Bot">＋</button>
       </div>
       {createOpen ? (
         <div className="sheet-mask" onClick={() => setCreateOpen(false)}>
@@ -550,6 +550,9 @@ export function Sidebar({
               <strong>创建新 Bot</strong>
               <button className="ghost" onClick={() => setCreateOpen(false)}>×</button>
             </div>
+            {!allowManageBots ? (
+              <div className="private-bot-hint">个人私有 Bot：仅本人可见与使用，不会进入企业公共广场。</div>
+            ) : null}
             {createError ? <div className="error">{createError}</div> : null}
             <div className="create-preview" style={{ background: avatarColor }}>{(botName || "B").slice(0, 1)}</div>
             <label className="muted">名称</label>

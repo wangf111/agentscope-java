@@ -17,6 +17,7 @@ package httpapi
 import (
 	"encoding/json"
 	"errors"
+	"log"
 	"net/http"
 	"regexp"
 	"strconv"
@@ -868,6 +869,7 @@ func (s *Server) writeControlPlaneError(c *gin.Context, err error) {
 	case errors.Is(err, store.ErrForbidden):
 		c.JSON(http.StatusForbidden, ErrorResponse{Error: err.Error()})
 	default:
-		c.JSON(http.StatusInternalServerError, ErrorResponse{Error: err.Error()})
+		log.Printf("[httpapi] internal error path=%s: %v", c.Request.URL.Path, err)
+		c.JSON(http.StatusInternalServerError, ErrorResponse{Error: "服务内部异常，请稍后重试"})
 	}
 }
