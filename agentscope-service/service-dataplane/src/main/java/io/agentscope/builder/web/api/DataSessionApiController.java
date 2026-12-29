@@ -105,6 +105,12 @@ public class DataSessionApiController {
             @RequestBody PostEventsRequest body,
             Authentication auth) {
         String userId = (String) auth.getPrincipal();
+        boolean internal =
+                auth.getAuthorities().stream()
+                        .anyMatch(
+                                a ->
+                                        InternalTokenAuthFilter.ROLE_INTERNAL.equals(
+                                                a.getAuthority()));
         return Mono.fromCallable(
                         () -> {
                             sessionService.get(userId, id);
@@ -114,7 +120,7 @@ public class DataSessionApiController {
                             }
                             List<SessionEventDto> recorded = new java.util.ArrayList<>();
                             for (InboundEvent event : body.events()) {
-                                recorded.add(handleInboundEvent(userId, id, event));
+                                recorded.add(handleInboundEvent(userId, id, event, internal));
                             }
                             return recorded;
                         })
@@ -258,7 +264,7 @@ public class DataSessionApiController {
     }
 
     private SessionEventDto handleInboundEvent(
-            String userId, String sessionId, InboundEvent event) {
+            String userId, String sessionId, InboundEvent event, boolean trustedInternal) {
         String type = event.type();
         if (type == null || type.isBlank()) {
             throw ApiException.invalidRequest(
@@ -276,6 +282,7 @@ public class DataSessionApiController {
                         userId,
                         sessionId,
                         payload,
+                        trustedInternal,
                         () -> admitted.set(eventLog.append(sessionId, type, payload)));
                 SessionEventDto recorded = admitted.get();
                 yield recorded != null ? recorded : eventLog.append(sessionId, type, payload);

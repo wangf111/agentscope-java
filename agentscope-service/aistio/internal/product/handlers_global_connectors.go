@@ -931,11 +931,14 @@ func (s *Server) loadBotConnectorPolicy(ctx context.Context, ownerID, agentID st
 	return policy, nil
 }
 
-func (s *Server) loadCandidateGlobalConnectorsForBot(ctx context.Context, ownerID string) ([]globalConnectorRow, error) {
-	if isPublicBotOwner(ownerID) {
-		return s.loadVisibleGlobalConnectors(ctx, "", globalConnectorScopeOrg, true)
+func (s *Server) loadCandidateGlobalConnectorsForBot(ctx context.Context, ownerID, agentID, callerUserID string) ([]globalConnectorRow, bool, error) {
+	personalOwner, isPublic := s.resolveBotPersonalConnectorOwner(ctx, ownerID, agentID, callerUserID)
+	if personalOwner != "" {
+		rows, err := s.loadVisibleGlobalConnectors(ctx, personalOwner, "all", true)
+		return rows, isPublic, err
 	}
-	return s.loadVisibleGlobalConnectors(ctx, ownerID, "all", true)
+	rows, err := s.loadVisibleGlobalConnectors(ctx, "", globalConnectorScopeOrg, true)
+	return rows, isPublic, err
 }
 
 func filterGlobalConnectorsByPolicy(candidates []globalConnectorRow, policy botConnectorPolicyRow) []globalConnectorRow {
@@ -967,7 +970,8 @@ func (s *Server) buildBotConnectorPolicyView(ctx context.Context, c *gin.Context
 	if err != nil {
 		return nil, err
 	}
-	candidates, err := s.loadCandidateGlobalConnectorsForBot(ctx, ownerID)
+	callerUserID := s.resolveGlobalConnectorActorID(c)
+	candidates, isPublic, err := s.loadCandidateGlobalConnectorsForBot(ctx, ownerID, agentID, callerUserID)
 	if err != nil {
 		return nil, err
 	}
@@ -985,7 +989,7 @@ func (s *Server) buildBotConnectorPolicyView(ctx context.Context, c *gin.Context
 	return gin.H{
 		"ownerId":                   ownerID,
 		"agentId":                   agentID,
-		"isPublicBot":               isPublicBotOwner(ownerID),
+		"isPublicBot":               isPublic,
 		"mode":                      policy.Mode,
 		"allowedConnectorIds":       policy.AllowedConnectorIDs,
 		"canManage":                 canManage,
@@ -1084,20 +1088,20 @@ type mergedRuntimeConnectorEntry struct {
 // resolveRuntimeConnectors merges global connectors (filtered by bot policy) and historical
 // bot_connector_bindings with strict deterministic precedence for duplicate server_name:
 //   bot historical binding (3) > personal global connector (2) > org global connector (1).
-func (s *Server) resolveRuntimeConnectors(ctx context.Context, ownerID, agentID string) ([]runtimeConnectorServer, string, error) {
+func (s *Server) resolveRuntimeConnectors(ctx context.Context, ownerID, agentID, callerUserID string) ([]runtimeConnectorServer, string, bool, error) {
 	policy, err := s.loadBotConnectorPolicy(ctx, ownerID, agentID)
 	if err != nil {
-		return nil, "", err
+		return nil, "", false, err
 	}
-	candidates, err := s.loadCandidateGlobalConnectorsForBot(ctx, ownerID)
+	candidates, _, err := s.loadCandidateGlobalConnectorsForBot(ctx, ownerID, agentID, callerUserID)
 	if err != nil {
-		return nil, "", err
+		return nil, "", false, err
 	}
 	effectiveGlobals := filterGlobalConnectorsByPolicy(candidates, policy)
 
 	bindings, err := s.loadBotConnectorBindings(ctx, ownerID, agentID, true)
 	if err != nil {
-		return nil, "", err
+		return nil, "", false, err
 	}
 
 	merged := make(map[string]mergedRuntimeConnectorEntry)
@@ -1201,5 +1205,12 @@ func (s *Server) resolveRuntimeConnectors(ctx context.Context, ownerID, agentID 
 			)
 		}
 	}
-	return servers, hex.EncodeToString(h.Sum(nil)), nil
+	personalInjected := false
+	for _, name := range names {
+		if merged[name].sourceKind == "global_personal" {
+			personalInjected = true
+			break
+		}
+	}
+	return servers, hex.EncodeToString(h.Sum(nil)), personalInjected, nil
 }

@@ -17,6 +17,7 @@ package product
 import (
 	"context"
 	"crypto/sha256"
+	"crypto/subtle"
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
@@ -1366,9 +1367,88 @@ func (s *Server) loadBotConnectorBinding(ctx context.Context, ownerID, agentID, 
 	return b, nil
 }
 
+const headerCallerUser = "X-Aistio-Caller-User"
+
 func isPublicBotOwner(owner string) bool {
 	owner = strings.TrimSpace(owner)
 	return strings.HasPrefix(owner, "namespace:") || owner == "global" || owner == "shared"
+}
+
+func isValidHumanCaller(caller string) bool {
+	caller = strings.TrimSpace(caller)
+	if caller == "" {
+		return false
+	}
+	if strings.HasPrefix(caller, "namespace:") || strings.HasPrefix(caller, "unbound-dingtalk:") || caller == "global" || caller == "shared" {
+		return false
+	}
+	return true
+}
+
+// resolveBotPersonalConnectorOwner is the single source of truth for whether a Bot
+// may inherit personal global connectors for a given callerUserID.
+// Fail-closed: only returns a non-empty personalOwner when eligibility is verified.
+func (s *Server) resolveBotPersonalConnectorOwner(ctx context.Context, ownerID, agentID, callerUserID string) (personalOwner string, isPublicBot bool) {
+	ownerID = strings.TrimSpace(ownerID)
+	agentID = strings.TrimSpace(agentID)
+	caller := strings.TrimSpace(callerUserID)
+
+	if !isPublicBotOwner(ownerID) {
+		// Direct user-owned Bot: preserve legacy behavior when caller is empty or matches ownerID.
+		if caller == "" || caller == ownerID {
+			return ownerID, false
+		}
+		return "", false
+	}
+
+	if s == nil || s.db == nil || s.db.Pool == nil || agentID == "" {
+		return "", true
+	}
+	if !s.pgTableExists(ctx, "rt.agents") || !s.pgColumnExists(ctx, "rt", "agents", "labels") {
+		return "", true
+	}
+
+	// Always read live labels from rt.agents (no cache) so visibility changes take effect immediately.
+	var labelsRaw []byte
+	err := s.db.Pool.QueryRow(ctx,
+		`SELECT COALESCE(labels, '{}'::jsonb) FROM rt.agents WHERE id::text = $1 LIMIT 1`,
+		agentID,
+	).Scan(&labelsRaw)
+	if err != nil || len(labelsRaw) == 0 {
+		return "", true
+	}
+	var labels map[string]any
+	if err := json.Unmarshal(labelsRaw, &labels); err != nil {
+		return "", true
+	}
+	vis, _ := labels["plaza.visibility"].(string)
+	if !strings.EqualFold(strings.TrimSpace(vis), "private") {
+		return "", true
+	}
+	labelOwner, _ := labels["plaza.owner_id"].(string)
+	labelOwner = strings.TrimSpace(labelOwner)
+	if !isValidHumanCaller(labelOwner) {
+		return "", true
+	}
+
+	// Cross-check with cp.agent_creator_meta.created_by; mismatch or missing -> fail-closed.
+	var metaCreator string
+	if err := s.db.Pool.QueryRow(ctx,
+		`SELECT created_by FROM cp.agent_creator_meta WHERE owner_id=$1 AND agent_id=$2 LIMIT 1`,
+		ownerID, agentID,
+	).Scan(&metaCreator); err != nil {
+		return "", true
+	}
+	metaCreator = strings.TrimSpace(metaCreator)
+	if metaCreator == "" || metaCreator != labelOwner {
+		return "", true
+	}
+
+	// Private Bot with verified creator: only inject personal connectors for the creator themselves.
+	if isValidHumanCaller(caller) && caller == labelOwner {
+		return labelOwner, false
+	}
+	return "", false
 }
 
 func (s *Server) recordAgentCreator(ctx context.Context, ownerID, agentID, createdBy string, createdAt int64) {
@@ -1693,6 +1773,12 @@ func computeRuntimeConnectorsRevision(bindings []botConnectorBindingRow) string 
 }
 
 func (s *Server) internalAgentConnectorsRuntime(c *gin.Context) {
+	// Explicit internal token verification (defense-in-depth alongside internalMiddleware).
+	providedTok := strings.TrimSpace(c.GetHeader("X-Builder-Internal-Token"))
+	if s.cfg.InternalToken == "" || subtle.ConstantTimeCompare([]byte(providedTok), []byte(s.cfg.InternalToken)) != 1 {
+		writeErr(c, http.StatusUnauthorized, "invalid internal token")
+		return
+	}
 	agentID := strings.TrimSpace(c.Param("agentId"))
 	if agentID == "" {
 		agentID = strings.TrimSpace(c.Query("agentId"))
@@ -1711,15 +1797,20 @@ func (s *Server) internalAgentConnectorsRuntime(c *gin.Context) {
 		writeErr(c, http.StatusBadRequest, "agent id and ownerId are required")
 		return
 	}
-	servers, revision, err := s.resolveRuntimeConnectors(c.Request.Context(), ownerID, agentID)
+	callerUserID := strings.TrimSpace(c.GetHeader(headerCallerUser))
+	if !isValidHumanCaller(callerUserID) {
+		callerUserID = ""
+	}
+	servers, revision, personalInjected, err := s.resolveRuntimeConnectors(c.Request.Context(), ownerID, agentID, callerUserID)
 	if err != nil {
 		writeErr(c, http.StatusInternalServerError, err.Error())
 		return
 	}
 	c.JSON(http.StatusOK, gin.H{
-		"ownerId":  ownerID,
-		"agentId":  agentID,
-		"revision": revision,
-		"servers":  servers,
+		"ownerId":          ownerID,
+		"agentId":          agentID,
+		"revision":         revision,
+		"personalInjected": personalInjected,
+		"servers":          servers,
 	})
 }

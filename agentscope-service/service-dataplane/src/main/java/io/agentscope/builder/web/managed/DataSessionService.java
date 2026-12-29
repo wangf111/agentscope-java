@@ -180,12 +180,50 @@ public class DataSessionService {
             String sessionId,
             Map<String, Object> messagePayload,
             Runnable onAdmitted) {
+        runTurn(ownerId, sessionId, messagePayload, false, onAdmitted);
+    }
+
+    public void runTurn(
+            String ownerId,
+            String sessionId,
+            Map<String, Object> messagePayload,
+            boolean trustedInternalCaller,
+            Runnable onAdmitted) {
         ManagedSessionDto session = get(ownerId, sessionId);
         String userMessage = extractUserMessage(messagePayload);
         Map<String, Object> speaker = extractSpeaker(messagePayload);
+        String turnCallerUserId = resolveTurnCallerUserId(ownerId, speaker, trustedInternalCaller);
         // Turn lease is acquired inside runTurnAsync on this thread; CONFLICT throws before
         // status flips to running.
-        turnRunner.runTurnAsync(session, userMessage, speaker, onAdmitted);
+        turnRunner.runTurnAsync(session, userMessage, speaker, turnCallerUserId, onAdmitted);
+    }
+
+    public static String resolveTurnCallerUserId(
+            String ownerId, Map<String, Object> speaker, boolean trustedInternalCaller) {
+        if (trustedInternalCaller) {
+            if (speaker != null && !speaker.isEmpty()) {
+                for (String key : List.of("userId", "user_id")) {
+                    Object v = speaker.get(key);
+                    if (v != null) {
+                        String s = String.valueOf(v).trim();
+                        if (!s.isEmpty() && !s.startsWith("namespace:")) {
+                            return s;
+                        }
+                    }
+                }
+                // Channel turn with an unbound speaker -> fail-closed (do not inherit session
+                // fallback).
+                return "";
+            }
+            return null;
+        }
+        // External JWT caller: ignore any client-supplied speaker.userId; use authenticated
+        // principal
+        // when it is a direct user ID, otherwise let control-plane session resolution supply it.
+        if (ownerId != null && !ownerId.isBlank() && !ownerId.startsWith("namespace:")) {
+            return ownerId.trim();
+        }
+        return null;
     }
 
     /** Resolves the full control-plane session payload (snapshot, mounts, environment). */

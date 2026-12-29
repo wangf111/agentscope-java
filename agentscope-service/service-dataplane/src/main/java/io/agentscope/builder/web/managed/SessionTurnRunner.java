@@ -21,6 +21,7 @@ import io.agentscope.builder.web.api.error.ApiErrorDetail;
 import io.agentscope.builder.web.api.error.ApiErrorType;
 import io.agentscope.builder.web.api.error.ApiException;
 import io.agentscope.builder.web.catalog.HarnessAgentBuildService;
+import io.agentscope.builder.web.catalog.RuntimeConnectorSupport;
 import io.agentscope.builder.web.coord.CoordinationStore;
 import io.agentscope.builder.web.coord.TurnLeaseService;
 import io.agentscope.builder.web.managed.service.DeletedSessionRegistry;
@@ -132,6 +133,13 @@ public class SessionTurnRunner {
     }
 
     @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private RuntimeConnectorSupport runtimeConnectorSupport;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setRuntimeConnectorSupport(RuntimeConnectorSupport runtimeConnectorSupport) {
+        this.runtimeConnectorSupport = runtimeConnectorSupport;
+    }
+
     public void setModelConfigResolver(ModelConfigResolver modelConfigResolver) {
         this.modelConfigResolver = modelConfigResolver;
     }
@@ -160,9 +168,18 @@ public class SessionTurnRunner {
             String userMessage,
             Map<String, Object> speaker,
             Runnable onAdmitted) {
+        runTurnAsync(session, userMessage, speaker, null, onAdmitted);
+    }
+
+    public void runTurnAsync(
+            ManagedSessionDto session,
+            String userMessage,
+            Map<String, Object> speaker,
+            String turnCallerUserId,
+            Runnable onAdmitted) {
         String modelInput = formatUserInputWithSpeaker(userMessage, speaker);
         Msg userMsg = Msg.builder().role(MsgRole.USER).textContent(modelInput).build();
-        runTurnAsync(session, List.of(userMsg), onAdmitted);
+        runTurnAsync(session, List.of(userMsg), turnCallerUserId, onAdmitted);
     }
 
     static String formatUserInputWithSpeaker(String userMessage, Map<String, Object> speaker) {
@@ -231,6 +248,14 @@ public class SessionTurnRunner {
     }
 
     private void runTurnAsync(ManagedSessionDto session, List<Msg> inputMsgs, Runnable onAdmitted) {
+        runTurnAsync(session, inputMsgs, null, onAdmitted);
+    }
+
+    private void runTurnAsync(
+            ManagedSessionDto session,
+            List<Msg> inputMsgs,
+            String turnCallerUserId,
+            Runnable onAdmitted) {
         // A wakeup can race teardown: the control plane may have deleted the session
         // between the wake being queued and this turn starting.
         if (deletedSessions.isDeleted(session.id())) {
@@ -349,7 +374,13 @@ public class SessionTurnRunner {
                                                         10,
                                                         TimeUnit.SECONDS);
                                 try {
-                                    runTurn(session, inputMsgs, lease, interrupted, admittedScope);
+                                    runTurn(
+                                            session,
+                                            inputMsgs,
+                                            lease,
+                                            interrupted,
+                                            admittedScope,
+                                            turnCallerUserId);
                                 } catch (CorePermissionConfirmationException ex) {
                                     log.warn(
                                             "Managed session reached an unresumable Core permission"
@@ -580,7 +611,8 @@ public class SessionTurnRunner {
             List<Msg> inputMsgs,
             TurnLeaseService.TurnLease lease,
             AtomicBoolean interrupted,
-            ManagedExecutionScope executionScope) {
+            ManagedExecutionScope executionScope,
+            String turnCallerUserId) {
         if (interrupted.get()) {
             return;
         }
@@ -598,13 +630,48 @@ public class SessionTurnRunner {
                         session.vaultIds(),
                         session.resources());
 
-        HarnessAgent agent = agentBuildService.getOrBuildAgent(session, spec);
-        if (agent == null) {
-            throw new IllegalStateException("Agent not available: " + session.agentId());
+        if (runtimeConnectorSupport != null) {
+            runtimeConnectorSupport.bindTurnCaller(session.id(), turnCallerUserId);
         }
-        if (interrupted.get()) {
-            return;
+        HarnessAgentBuildService.BuiltAgent built = null;
+        try {
+            built = agentBuildService.getOrBuildAgentForTurn(session, spec, turnCallerUserId);
+            if (built == null) {
+                built =
+                        new HarnessAgentBuildService.BuiltAgent(
+                                agentBuildService.getOrBuildAgent(session, spec), false);
+            }
+            HarnessAgent agent = built.agent();
+            if (agent == null) {
+                throw new IllegalStateException("Agent not available: " + session.agentId());
+            }
+            if (interrupted.get()) {
+                return;
+            }
+            executePreparedTurn(
+                    session, inputMsgs, lease, interrupted, executionScope, environment, agent);
+        } finally {
+            if (runtimeConnectorSupport != null) {
+                runtimeConnectorSupport.clearTurnCaller(session.id());
+            }
+            if (built != null && built.ephemeral() && built.agent() != null) {
+                try {
+                    built.agent().close();
+                } catch (RuntimeException e) {
+                    log.warn("Ephemeral agent cleanup failed ({})", e.getClass().getSimpleName());
+                }
+            }
         }
+    }
+
+    private void executePreparedTurn(
+            ManagedSessionDto session,
+            List<Msg> inputMsgs,
+            TurnLeaseService.TurnLease lease,
+            AtomicBoolean interrupted,
+            ManagedExecutionScope executionScope,
+            EnvironmentDto environment,
+            HarnessAgent agent) {
 
         RuntimeContext.Builder rcBuilder =
                 RuntimeContext.builder()

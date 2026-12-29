@@ -342,7 +342,8 @@ func (s *Server) receiveChannelInbound(c *gin.Context) {
 				c.JSON(200, gin.H{"reply": qRes.Message})
 				return
 			}
-			speaker := s.lookupChannelSpeaker(ctx, "", in)
+			callerUID := s.resolveDingTalkCallerUserID(ctx, ch.ChannelID, in.SenderStaffID, in.SenderID)
+			speaker := s.lookupChannelSpeaker(ctx, callerUID, in)
 			c.JSON(200, gin.H{
 				"chat":        true,
 				"ownerId":     agent.OwnerID,
@@ -381,7 +382,8 @@ func (s *Server) receiveChannelInbound(c *gin.Context) {
 			c.JSON(200, gin.H{"reply": qRes.Message})
 			return
 		}
-		speaker := s.lookupChannelSpeaker(ctx, "", in)
+		callerUID := s.resolveDingTalkCallerUserID(ctx, ch.ChannelID, in.SenderStaffID, in.SenderID)
+		speaker := s.lookupChannelSpeaker(ctx, callerUID, in)
 		c.JSON(200, gin.H{
 			"chat":        true,
 			"ownerId":     agent.OwnerID,
@@ -791,6 +793,60 @@ func (s *Server) resolveAccessibleAgent(ctx context.Context, preferredOwner, act
 		return agentRow{}, errAgentAccessDenied
 	}
 	return agentRow{}, pgx.ErrNoRows
+}
+
+// resolveDingTalkCallerUserID maps a DingTalk sender to an existing system user_id using
+// existing binding tables (cp.channel_identities, cp.enterprise_user_profiles, cp.dws_avatar_accounts).
+// Returns "" (fail-closed) when unbound.
+func (s *Server) resolveDingTalkCallerUserID(ctx context.Context, channelID, senderStaffID, senderID string) string {
+	if s == nil || s.db == nil || s.db.Pool == nil {
+		return ""
+	}
+	keys := make([]string, 0, 2)
+	for _, raw := range []string{senderStaffID, senderID} {
+		v := strings.TrimSpace(raw)
+		if v != "" && !slices.Contains(keys, v) {
+			keys = append(keys, v)
+		}
+	}
+	if len(keys) == 0 {
+		return ""
+	}
+	chID := strings.TrimSpace(channelID)
+	if chID != "" && s.pgTableExists(ctx, "cp.channel_identities") {
+		for _, k := range keys {
+			var uid string
+			if err := s.db.Pool.QueryRow(ctx,
+				`SELECT user_id FROM cp.channel_identities WHERE channel_id = $1 AND sender_id = $2 LIMIT 1`,
+				chID, k,
+			).Scan(&uid); err == nil && isValidHumanCaller(uid) {
+				return strings.TrimSpace(uid)
+			}
+		}
+	}
+	if s.pgTableExists(ctx, "cp.enterprise_user_profiles") {
+		for _, k := range keys {
+			var uid string
+			if err := s.db.Pool.QueryRow(ctx,
+				`SELECT user_id FROM cp.enterprise_user_profiles WHERE dingtalk_staff_id = $1 LIMIT 1`,
+				k,
+			).Scan(&uid); err == nil && isValidHumanCaller(uid) {
+				return strings.TrimSpace(uid)
+			}
+		}
+	}
+	if s.pgTableExists(ctx, "cp.dws_avatar_accounts") {
+		for _, k := range keys {
+			var uid string
+			if err := s.db.Pool.QueryRow(ctx,
+				`SELECT owner_user_id FROM cp.dws_avatar_accounts WHERE status <> 'unbound' AND (dingtalk_user_id = $1 OR open_dingtalk_id = $1) LIMIT 1`,
+				k,
+			).Scan(&uid); err == nil && isValidHumanCaller(uid) {
+				return strings.TrimSpace(uid)
+			}
+		}
+	}
+	return ""
 }
 
 func (s *Server) lookupChannelSpeaker(ctx context.Context, userID string, in ChannelInbound) ChannelSpeaker {

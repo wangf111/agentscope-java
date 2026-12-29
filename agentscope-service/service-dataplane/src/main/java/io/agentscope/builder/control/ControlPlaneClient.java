@@ -685,19 +685,31 @@ public class ControlPlaneClient {
      * data plane can invalidate cached {@code HarnessAgent} instances on every toggle or edit.
      */
     @JsonIgnoreProperties(ignoreUnknown = true)
+    public static final String CALLER_USER_HEADER = "X-Aistio-Caller-User";
+
     public record AgentConnectorsRuntimeResult(
             String ownerId,
             String agentId,
             String revision,
             List<McpServerSpec> servers,
-            Map<String, String> permissionPolicies) {
+            Map<String, String> permissionPolicies,
+            boolean personalInjected) {
         public AgentConnectorsRuntimeResult(
                 String ownerId, String agentId, String revision, List<McpServerSpec> servers) {
-            this(ownerId, agentId, revision, servers, Map.of());
+            this(ownerId, agentId, revision, servers, Map.of(), false);
+        }
+
+        public AgentConnectorsRuntimeResult(
+                String ownerId,
+                String agentId,
+                String revision,
+                List<McpServerSpec> servers,
+                Map<String, String> permissionPolicies) {
+            this(ownerId, agentId, revision, servers, permissionPolicies, false);
         }
 
         public static AgentConnectorsRuntimeResult empty() {
-            return new AgentConnectorsRuntimeResult("", "", "empty", List.of(), Map.of());
+            return new AgentConnectorsRuntimeResult("", "", "empty", List.of(), Map.of(), false);
         }
 
         public List<McpServerSpec> safeServers() {
@@ -719,6 +731,15 @@ public class ControlPlaneClient {
      */
     public AgentConnectorsRuntimeResult fetchAgentConnectorsRuntime(
             String ownerId, String agentId) {
+        return fetchAgentConnectorsRuntime(ownerId, agentId, null);
+    }
+
+    /**
+     * Fetches enabled connector-marketplace MCP servers for an agent, scoped to an optional real
+     * caller user ID (only honored by the control plane alongside a valid internal token).
+     */
+    public AgentConnectorsRuntimeResult fetchAgentConnectorsRuntime(
+            String ownerId, String agentId, String callerUserId) {
         if (ownerId == null || ownerId.isBlank() || agentId == null || agentId.isBlank()) {
             return AgentConnectorsRuntimeResult.empty();
         }
@@ -732,7 +753,13 @@ public class ControlPlaneClient {
                                                     .path(
                                                             "/api/internal/agents/{ownerId}/{agentId}/connectors/runtime")
                                                     .build(ownerId, agentId))
-                            .headers(internalHeaders(ownerId))
+                            .headers(
+                                    headers -> {
+                                        internalHeaders(ownerId).accept(headers);
+                                        if (callerUserId != null && !callerUserId.isBlank()) {
+                                            headers.set(CALLER_USER_HEADER, callerUserId.trim());
+                                        }
+                                    })
                             .retrieve()
                             .bodyToMono(String.class)
                             .block();
@@ -761,12 +788,15 @@ public class ControlPlaneClient {
                     }
                 }
             }
+            boolean personalInjected =
+                    root != null && root.path("personalInjected").asBoolean(false);
             return new AgentConnectorsRuntimeResult(
                     result.ownerId(),
                     result.agentId(),
                     result.revision(),
                     result.safeServers(),
-                    policies.isEmpty() ? Map.of() : Map.copyOf(policies));
+                    policies.isEmpty() ? Map.of() : Map.copyOf(policies),
+                    personalInjected);
         } catch (WebClientResponseException.NotFound ex) {
             return AgentConnectorsRuntimeResult.empty();
         } catch (Exception ex) {

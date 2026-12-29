@@ -362,7 +362,7 @@ func (s *Server) internalAvailableBots(c *gin.Context) {
 		writeErr(c, http.StatusNotFound, "session not found")
 		return
 	}
-	userID := s.resolveSessionHumanUserID(c.Request.Context(), sess)
+	userID := s.resolveSessionCallerUserID(c.Request.Context(), sess)
 	if userID == "" {
 		c.JSON(http.StatusOK, gin.H{"sessionId": sessionID, "resolvedUserId": "", "coordinatorBotId": sess.AgentID, "bots": []availableBot{}})
 		return
@@ -420,7 +420,7 @@ func (s *Server) internalCreateDelegation(c *gin.Context) {
 		c.JSON(http.StatusForbidden, gin.H{"error": "禁止在派活子会话中再次派活", "code": "nested_delegation_forbidden"})
 		return
 	}
-	userID := s.resolveSessionHumanUserID(ctx, sess)
+	userID := s.resolveSessionCallerUserID(ctx, sess)
 	if userID == "" {
 		c.JSON(http.StatusForbidden, gin.H{"error": "无法解析会话所属用户", "code": "user_unresolved"})
 		return
