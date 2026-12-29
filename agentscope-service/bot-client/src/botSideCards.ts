@@ -286,3 +286,33 @@ export function buildImChannelRows(input: {
   }
   return rows;
 }
+
+export type ConnectorHintDetail = {
+  agent_id?: string;
+  profile?: { is_personal_primary?: unknown } | null;
+} | null;
+
+/** 连接器卡片灰字：公共与私有沿用控制面 policy.isPublicBot 的判定。 */
+export function connectorCardHint(input: {
+  policy?: { isPublicBot?: boolean } | null;
+  agentId: string;
+  primaryBotId?: string;
+  detail?: ConnectorHintDetail;
+}): string {
+  const { policy, agentId, primaryBotId, detail } = input;
+  if (!policy) {
+    return "";
+  }
+  if (policy.isPublicBot) {
+    return "只使用企业公共连接器。";
+  }
+  const profileFlag = detail?.agent_id === agentId ? detail.profile?.is_personal_primary : false;
+  const personalPrimary =
+    (Boolean(agentId) && primaryBotId === agentId) ||
+    profileFlag === true ||
+    profileFlag === "true";
+  if (personalPrimary) {
+    return "可使用企业连接器和你的个人连接器。";
+  }
+  return "可使用企业连接器和创建人的个人连接器。";
+}

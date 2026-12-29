@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import {
   buildConnectorRows,
   buildImChannelRows,
+  connectorCardHint,
   connectorCardView,
   connectorChoices,
   effectiveConnectorCount,
@@ -186,4 +187,64 @@ test("all disabled shows the zero state while disabled legacy rows stay visible"
 
   const empty = connectorCardView(buildConnectorRows({ effectiveGlobalConnectors: [], bindings: [], mcpServers: [] }));
   assert.deepEqual(empty, { titleCount: 0, showZeroState: true, showList: false });
+});
+
+test("connector hint for public Bot uses only enterprise public connectors", () => {
+  assert.equal(
+    connectorCardHint({ policy: { isPublicBot: true }, agentId: "public-bot", primaryBotId: "main-bot" }),
+    "只使用企业公共连接器。",
+  );
+  // The policy remains authoritative even if the Bot is marked as a primary Bot.
+  assert.equal(
+    connectorCardHint({
+      policy: { isPublicBot: true },
+      agentId: "public-bot",
+      primaryBotId: "public-bot",
+      detail: { agent_id: "public-bot", profile: { is_personal_primary: true } },
+    }),
+    "只使用企业公共连接器。",
+  );
+});
+
+test("connector hint for private Bot mentions enterprise and creator personal connectors", () => {
+  assert.equal(
+    connectorCardHint({
+      policy: { isPublicBot: false },
+      agentId: "private-bot",
+      primaryBotId: "main-bot",
+      detail: { agent_id: "private-bot", profile: { is_personal_primary: false } },
+    }),
+    "可使用企业连接器和创建人的个人连接器。",
+  );
+  // Ignore stale details from the previously opened personal main Bot.
+  assert.equal(
+    connectorCardHint({
+      policy: { isPublicBot: false },
+      agentId: "private-bot",
+      primaryBotId: "main-bot",
+      detail: { agent_id: "main-bot", profile: { is_personal_primary: true } },
+    }),
+    "可使用企业连接器和创建人的个人连接器。",
+  );
+});
+
+test("connector hint for personal main Bot mentions the user's personal connectors", () => {
+  assert.equal(
+    connectorCardHint({ policy: { isPublicBot: false }, agentId: "main-bot", primaryBotId: "main-bot" }),
+    "可使用企业连接器和你的个人连接器。",
+  );
+  for (const flag of [true, "true"]) {
+    assert.equal(
+      connectorCardHint({
+        policy: { isPublicBot: false },
+        agentId: "main-bot",
+        detail: { agent_id: "main-bot", profile: { is_personal_primary: flag } },
+      }),
+      "可使用企业连接器和你的个人连接器。",
+    );
+  }
+});
+
+test("connector hint is empty when policy is unavailable", () => {
+  assert.equal(connectorCardHint({ policy: null, agentId: "private-bot" }), "");
 });

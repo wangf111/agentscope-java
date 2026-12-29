@@ -2627,6 +2627,8 @@ function Detail({
               {view.kind === "bot" ? (
                 <BotConnectorsSection
                   agentId={view.agentId}
+                  primaryBotId={home?.primary_bot_id || ""}
+                  detail={detail}
                   mcpServers={mcpServers}
                   setMcpServers={setMcpServers}
                   mcpName={mcpName}

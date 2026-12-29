@@ -2,6 +2,8 @@ import { useEffect, useRef, useState } from "react";
 import { api } from "./api";
 import {
   buildConnectorRows,
+  connectorCardHint,
+  type ConnectorHintDetail,
   connectorCardView,
   connectorChoices,
   legacyConnectorCount,
@@ -11,6 +13,8 @@ import {
 
 export function BotConnectorsSection({
   agentId,
+  primaryBotId,
+  detail,
   mcpServers,
   setMcpServers,
   mcpName,
@@ -22,6 +26,8 @@ export function BotConnectorsSection({
   onOpenConnectorCenter,
 }: {
   agentId: string;
+  primaryBotId?: string;
+  detail?: ConnectorHintDetail;
   mcpServers: any[];
   setMcpServers: (next: any[]) => void;
   mcpName: string;
@@ -115,7 +121,6 @@ export function BotConnectorsSection({
     : [];
   const policyMode: "inherit_all" | "allowlist" =
     policy?.mode === "allowlist" ? "allowlist" : "inherit_all";
-  const isPublicBot = Boolean(policy?.isPublicBot);
 
   async function savePolicy(mode: "inherit_all" | "allowlist", allowedIds: string[]) {
     if (!canManage) return;
@@ -351,11 +356,7 @@ export function BotConnectorsSection({
     );
   }
 
-  const note = isPublicBot
-    ? "公共空间 Bot 只使用企业公共连接器，个人连接器在个人 Bot 中生效。"
-    : policyMode === "allowlist"
-      ? "当前只使用指定的连接器，可在「管理」中调整。"
-      : "当前继承全部已启用的全局与个人连接器。";
+  const note = connectorCardHint({ policy, agentId, primaryBotId, detail });
 
   function renderLegacyActions(row: ConnectorRow) {
     if (!canManage || !row.legacy) return null;
@@ -591,7 +592,7 @@ export function BotConnectorsSection({
         </>
       )}
 
-      {!policyLoading && cardView.titleCount > 0 ? <div className="bsc-note">{note}</div> : null}
+      {!policyLoading && cardView.titleCount > 0 && note ? <div className="bsc-note">{note}</div> : null}
 
       {legacyTotal > 0 && canManage ? (
         <div className="bsc-legacy-add">
