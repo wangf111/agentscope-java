@@ -10,6 +10,7 @@ export type SidebarAppId =
   | "shared-kb"
   | "model-config"
   | "usage"
+  | "tool-approval"
   | "quota-audit"
   | "admin-roles"
   | "desktop-releases";
@@ -33,6 +34,7 @@ const MODULES: Array<{ id: SidebarAppId; label: string; group: SidebarApp["group
   // Model configuration and usage include each user's own models and usage.
   { id: "model-config", label: "模型配置", group: "common" },
   { id: "usage", label: "用量统计", group: "common" },
+  { id: "tool-approval", label: "权限与审批", group: "common" },
   { id: "quota-audit", label: "配额与审计", group: "admin" },
   { id: "desktop-releases", label: "客户端发版", group: "admin" },
   { id: "admin-roles", label: "成员与角色管理", group: "admin" },
@@ -85,6 +87,8 @@ function ModuleIcon({ id }: { id: SidebarAppId }) {
       return <LineIcon><path d="M4 7h10M18 7h2M4 17h2M10 17h10" /><circle cx="16" cy="7" r="2" /><circle cx="8" cy="17" r="2" /></LineIcon>;
     case "usage":
       return <LineIcon><path d="M4 20h16M7 16v-4M12 16V6M17 16V9" /></LineIcon>;
+    case "tool-approval":
+      return <LineIcon><path d="M12 3 20 6v5c0 5-3.4 8.3-8 10-4.6-1.7-8-5-8-10V6l8-3Z" /><path d="M9 12h6M12 9v6" /></LineIcon>;
     case "quota-audit":
       return <LineIcon><path d="M12 3 20 6v5c0 5-3.4 8.3-8 10-4.6-1.7-8-5-8-10V6l8-3Z" /><path d="m9 12 2 2 4-4" /></LineIcon>;
     case "admin-roles":

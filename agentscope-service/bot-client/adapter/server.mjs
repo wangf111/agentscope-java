@@ -143,6 +143,7 @@ import { DelegationRunner } from "./delegation-runner.mjs";
 import { handleBotCommMcpRequest } from "./bot-comm-mcp.mjs";
 import { createPrimaryBotService } from "./primary-bot.mjs";
 import { CREATE_BOT_PATH, createBotManagementService, handleBotManagementRequest } from "./bot-management.mjs";
+import { TOOL_APPROVAL_EVALUATE_PATH, handleInternalToolApprovalEvaluate, handleToolApprovalBrowserRoute } from "./tool-approval.mjs";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(__dirname, "..");
@@ -1288,6 +1289,10 @@ async function handle(req, res) {
   if (await handleBotPortalRoute({ req, res, url, pathname, method, user, plazaDb, json, fail, readJson, requireRole, assertVisibleBot })) {
     return;
   }
+  if (await handleToolApprovalBrowserRoute({ req, res, pathname, method, user, readBody, json })) {
+    return;
+  }
+
   if (await handleBotMemoryRoute({ req, res, url, pathname, method, user, plazaDb, json, fail, readJson, assertVisibleBot })) {
     return;
   }

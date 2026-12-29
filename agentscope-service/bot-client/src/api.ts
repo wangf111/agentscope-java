@@ -774,3 +774,84 @@ export const api = {
   unbindBotSharedKb: (agentId: string, kbId: string) =>
     request<any>(`/bot-plaza/bots/${encodeURIComponent(agentId)}/shared-kb/${encodeURIComponent(kbId)}`, { method: "DELETE" }),
 };
+
+
+export type ToolApprovalMode = "auto_review" | "run_all";
+
+export interface ToolApprovalRule {
+  ruleId: string;
+  scope: "enterprise" | "personal";
+  ownerUserId?: string;
+  effect: "ask" | "never";
+  rawText: string;
+  parsedTools: string[];
+  parsedConditions: Record<string, string>;
+  parseStatus: "active" | "invalid";
+  parseError?: string;
+}
+
+export interface ToolApprovalCatalogEntry {
+  toolName: string;
+  displayName: string;
+  category: string;
+  defaultApproval: "never_ask" | "always_ask" | "auto_review";
+  hardBoundary: boolean;
+  requiredRole: string;
+  impactScope: string;
+}
+
+export interface ToolApprovalSettingsData {
+  mode: ToolApprovalMode;
+  isAdmin: boolean;
+  enterpriseRules: ToolApprovalRule[];
+  personalAskRules: ToolApprovalRule[];
+  personalNeverRules: ToolApprovalRule[];
+  hardBoundaries: string[];
+  toolCatalog: ToolApprovalCatalogEntry[];
+}
+
+export function getToolApprovalSettings(): Promise<ToolApprovalSettingsData> {
+  return request<ToolApprovalSettingsData>("/bot-plaza/tool-approval/settings");
+}
+
+export function updateToolApprovalMode(mode: ToolApprovalMode): Promise<{ ok: boolean; mode: ToolApprovalMode }> {
+  return request<{ ok: boolean; mode: ToolApprovalMode }>("/bot-plaza/tool-approval/mode", {
+    method: "PUT",
+    body: JSON.stringify({ mode }),
+  });
+}
+
+export function createToolApprovalRule(body: {
+  scope: "personal" | "enterprise";
+  effect: "ask" | "never";
+  rawText: string;
+  parsedTools?: string[];
+  parsedConditions?: Record<string, string>;
+}): Promise<ToolApprovalRule> {
+  return request<ToolApprovalRule>("/bot-plaza/tool-approval/rules", {
+    method: "POST",
+    body: JSON.stringify(body),
+  });
+}
+
+export function updateToolApprovalRule(
+  ruleId: string,
+  body: {
+    scope: "personal" | "enterprise";
+    effect: "ask" | "never";
+    rawText: string;
+    parsedTools?: string[];
+    parsedConditions?: Record<string, string>;
+  },
+): Promise<ToolApprovalRule> {
+  return request<ToolApprovalRule>(`/bot-plaza/tool-approval/rules/${encodeURIComponent(ruleId)}`, {
+    method: "PUT",
+    body: JSON.stringify(body),
+  });
+}
+
+export function deleteToolApprovalRule(ruleId: string): Promise<{ ok: boolean; ruleId: string }> {
+  return request<{ ok: boolean; ruleId: string }>(`/bot-plaza/tool-approval/rules/${encodeURIComponent(ruleId)}`, {
+    method: "DELETE",
+  });
+}

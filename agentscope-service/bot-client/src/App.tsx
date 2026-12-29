@@ -4,6 +4,7 @@ import { SharedKnowledgeView } from "./SharedKnowledgeView";
 import { BotSharedKnowledgeSection } from "./BotSharedKnowledgeSection";
 import { PublishTemplateModal } from "./PublishTemplateModal";
 import { ToolConfirmationCard, type ToolConfirmationBlock } from "./components/ToolConfirmationCard";
+import { ToolApprovalSettings } from "./components/ToolApprovalSettings";
 import { ToolConfirmationPopover } from "./components/ToolConfirmationPopover";
 import {
   abortPendingConfirmations,
@@ -407,6 +408,10 @@ export default function App() {
           setView({ kind: "model-config" });
           setNavOpen(false);
         }}
+        onToolApproval={() => {
+          setView({ kind: "tool-approval" });
+          setNavOpen(false);
+        }}
         onQuotaAudit={() => {
           setView({ kind: "quota-audit" });
           setNavOpen(false);
@@ -499,6 +504,12 @@ export default function App() {
             user={home?.user}
             bots={home?.bots || []}
             onBack={() => setView({ kind: "plaza" })}
+          />
+        ) : null}
+        {view.kind === "tool-approval" ? (
+          <ToolApprovalSettings
+            onBack={() => setView({ kind: "plaza" })}
+            onOpenAudit={canManageRoles(home?.user) ? () => setView({ kind: "quota-audit" }) : undefined}
           />
         ) : null}
         {view.kind === "quota-audit" ? (

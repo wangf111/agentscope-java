@@ -20,6 +20,8 @@ import io.agentscope.builder.control.SessionResolveResult;
 import io.agentscope.builder.web.catalog.RuntimeConnectorSupport;
 import io.agentscope.builder.web.catalog.spec.AgentSpecCodec;
 import io.agentscope.builder.web.catalog.spec.AgentSpecTypes;
+import io.agentscope.builder.web.contextopt.MainBotToolMetadata;
+import io.agentscope.builder.web.contextopt.ToolApprovalClient;
 import io.agentscope.builder.web.managed.AgentVersionSnapshot;
 import io.agentscope.builder.web.managed.DataSessionService;
 import io.agentscope.builder.web.managed.ManagedTurnContext;
@@ -80,20 +82,30 @@ public class ToolConfirmationMiddleware implements MiddlewareBase {
     private final ToolConfirmationCoordinator coordinator;
     private final DataSessionService sessionService;
     private final RuntimeConnectorSupport runtimeConnectorSupport;
+    private final ToolApprovalClient toolApprovalClient;
 
     public ToolConfirmationMiddleware(
             ToolConfirmationCoordinator coordinator, @Lazy DataSessionService sessionService) {
         this(coordinator, sessionService, null);
     }
 
+    public ToolConfirmationMiddleware(
+            ToolConfirmationCoordinator coordinator,
+            @Lazy DataSessionService sessionService,
+            RuntimeConnectorSupport runtimeConnectorSupport) {
+        this(coordinator, sessionService, runtimeConnectorSupport, null);
+    }
+
     @Autowired
     public ToolConfirmationMiddleware(
             ToolConfirmationCoordinator coordinator,
             @Lazy DataSessionService sessionService,
-            @Autowired(required = false) RuntimeConnectorSupport runtimeConnectorSupport) {
+            @Autowired(required = false) RuntimeConnectorSupport runtimeConnectorSupport,
+            @Autowired(required = false) ToolApprovalClient toolApprovalClient) {
         this.coordinator = coordinator;
         this.sessionService = sessionService;
         this.runtimeConnectorSupport = runtimeConnectorSupport;
+        this.toolApprovalClient = toolApprovalClient;
     }
 
     @Override
@@ -153,10 +165,44 @@ public class ToolConfirmationMiddleware implements MiddlewareBase {
                 continue;
             }
             boolean isDynamicQuestion = AskUserQuestionTool.isAskUserQuestion(toolUse.getName());
-            if (isDynamicQuestion || POLICY_ALWAYS_ASK.equals(policy)) {
-                Map<String, Object> toolInput = new LinkedHashMap<>();
-                if (toolUse.getInput() != null) {
-                    toolInput.putAll(toolUse.getInput());
+            MainBotToolMetadata.Entry mainBotMeta =
+                    MainBotToolMetadata.lookup(toolUse.getName()).orElse(null);
+            ToolApprovalClient.Decision approvalDecision = null;
+            if (mainBotMeta != null && toolApprovalClient != null) {
+                approvalDecision =
+                        toolApprovalClient.evaluate(sessionId, mainBotMeta, toolUse.getInput());
+                if (approvalDecision.isDeny()) {
+                    String denyMsg =
+                            approvalDecision.reason() != null
+                                            && !approvalDecision.reason().isBlank()
+                                    ? approvalDecision.reason()
+                                    : POLICY_DENY_MESSAGE;
+                    shortCircuited.add(
+                            new ShortCircuitedCall(toolUse, denyMsg, ToolResultState.DENIED));
+                    continue;
+                }
+            }
+            boolean requiresApproval =
+                    isDynamicQuestion
+                            || POLICY_ALWAYS_ASK.equals(policy)
+                            || (approvalDecision != null && approvalDecision.isAsk())
+                            || (mainBotMeta != null
+                                    && toolApprovalClient == null
+                                    && mainBotMeta.hardBoundary());
+            if (requiresApproval) {
+                Map<String, Object> toolInput =
+                        mainBotMeta != null
+                                ? MainBotToolMetadata.sanitizeInput(toolUse.getInput())
+                                : new LinkedHashMap<>(
+                                        toolUse.getInput() == null ? Map.of() : toolUse.getInput());
+                if (approvalDecision != null) {
+                    Map<String, Object> metaMap = new LinkedHashMap<>();
+                    metaMap.put("displayName", approvalDecision.displayName());
+                    metaMap.put("impactScope", approvalDecision.impactScope());
+                    metaMap.put("source", approvalDecision.source());
+                    metaMap.put("reason", approvalDecision.reason());
+                    metaMap.put("hardBoundary", approvalDecision.hardBoundary());
+                    toolInput.put("_approvalMeta", metaMap);
                 }
                 ToolConfirmationCoordinator.ConfirmationDecision decision =
                         coordinator.awaitDecision(

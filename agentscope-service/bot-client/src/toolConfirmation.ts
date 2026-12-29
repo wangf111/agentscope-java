@@ -63,7 +63,7 @@ export const DEFAULT_ABORTED_CONFIRMATION_MESSAGE = "会话已终止，该工具
 export const DEFAULT_REJECT_CONFIRMATION_MESSAGE = "用户终止了该工具调用";
 
 const SENSITIVE_KEY_RE =
-  /token|secret|password|passwd|api[_-]?key|authorization|cookie|credential|appsecret|access[_-]?token|private[_-]?key/i;
+  /token|secret|password|passwd|api[_-]?key|app[_-]?key|client[_-]?id|authorization|cookie|credential|appsecret|access[_-]?token|private[_-]?key|pat$/i;
 
 const TARGET_FIELD_KEYS = [
   "title",
@@ -479,5 +479,46 @@ export function toFloatingQuestionItem(item: ToolConfirmationBlock): {
       detailContent: hasParams ? paramsText : "",
     },
     optionMap,
+  };
+}
+
+
+export interface ToolApprovalMeta {
+  displayName: string;
+  impactScopeLabel: string;
+  sourceLabel: string;
+  reason: string;
+  hardBoundary: boolean;
+}
+
+const IMPACT_LABELS: Record<string, string> = {
+  personal: "仅本人",
+  department: "本部门",
+  enterprise: "全员",
+  external: "对外",
+};
+
+const SOURCE_LABELS: Record<string, string> = {
+  hard_boundary: "安全红线",
+  enterprise_rule: "企业规则",
+  personal_rule: "个人规则",
+  auto_review: "自动审核",
+  default_class: "默认归类",
+  fail_closed: "安全拦截",
+};
+
+export function extractApprovalMeta(toolInput: unknown): ToolApprovalMeta | null {
+  if (!toolInput || typeof toolInput !== "object" || Array.isArray(toolInput)) return null;
+  const raw = (toolInput as Record<string, unknown>)._approvalMeta;
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
+  const m = raw as Record<string, unknown>;
+  const scopeKey = String(m.impactScope || "personal").toLowerCase();
+  const sourceKey = String(m.source || "auto_review").toLowerCase();
+  return {
+    displayName: String(m.displayName || "").trim(),
+    impactScopeLabel: IMPACT_LABELS[scopeKey] || "仅本人",
+    sourceLabel: SOURCE_LABELS[sourceKey] || "审批确认",
+    reason: String(m.reason || "").trim(),
+    hardBoundary: Boolean(m.hardBoundary),
   };
 }

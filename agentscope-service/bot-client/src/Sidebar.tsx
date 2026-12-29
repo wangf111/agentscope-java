@@ -18,6 +18,7 @@ export type View =
   | { kind: "admin-roles" }
   | { kind: "usage" }
   | { kind: "model-config" }
+  | { kind: "tool-approval" }
   | { kind: "quota-audit" }
   | { kind: "desktop-releases" }
   | { kind: "user-memory" }
@@ -119,6 +120,7 @@ export function Sidebar({
   onAdminRoles,
   onUsage,
   onModelConfig,
+  onToolApproval,
   onQuotaAudit,
   onDesktopReleases,
   onUserMemory,
@@ -137,6 +139,7 @@ export function Sidebar({
   onAdminRoles?: () => void;
   onUsage?: () => void;
   onModelConfig?: () => void;
+  onToolApproval?: () => void;
   onQuotaAudit?: () => void;
   onDesktopReleases?: () => void;
   onUserMemory?: () => void;
@@ -878,6 +881,7 @@ export function Sidebar({
           "shared-kb": onSharedKb,
           "model-config": onModelConfig,
           usage: onUsage,
+          "tool-approval": onToolApproval,
           "quota-audit": onQuotaAudit,
           "admin-roles": onAdminRoles,
           "desktop-releases": onDesktopReleases,
