@@ -380,8 +380,10 @@ export default function App() {
     );
   }
 
+  const showDetailDrawer = view.kind === "bot" || view.kind === "group";
+
   return (
-    <div className={`app${navOpen ? " nav-open" : ""}${detailOpen ? " detail-open" : ""}`}>
+    <div className={`app${navOpen ? " nav-open" : ""}${detailOpen && showDetailDrawer ? " detail-open" : ""}${showDetailDrawer ? "" : " no-detail"}`}>
       <Sidebar
         home={home}
         view={view}
@@ -443,9 +445,11 @@ export default function App() {
         onDesktopSettings={desktopBridge ? () => setDesktopSettingsOpen(true) : undefined}
       />
       <main className="chat">
-        <div className="mobile-bar">
-          <button className="chip" onClick={() => setNavOpen(true)}>会话</button>
-          <button className="chip" onClick={() => setDetailOpen(true)}>详情</button>
+        <div className={`mobile-bar${showDetailDrawer ? "" : " mobile-bar-no-detail"}`}>
+          <button type="button" className="chip mobile-nav-btn" onClick={() => setNavOpen(true)}>会话</button>
+          {showDetailDrawer ? (
+            <button type="button" className="chip mobile-detail-btn" onClick={() => setDetailOpen(true)}>详情</button>
+          ) : null}
         </div>
         {!updateBannerDismissed ? (
           <DesktopUpdateBanner
@@ -550,16 +554,18 @@ export default function App() {
         {view.kind === "group" ? <GroupChat groupId={view.groupId} home={home} /> : null}
         {view.kind === "thread" ? <ThreadView threadId={view.threadId} home={home} /> : null}
       </main>
-      <Detail
-        view={view}
-        home={home}
-        onRefresh={() => refresh()}
-        onOpen={(next) => {
-          setView(next);
-          setDetailOpen(false);
-        }}
-        onClose={() => setDetailOpen(false)}
-      />
+      {showDetailDrawer ? (
+        <Detail
+          view={view}
+          home={home}
+          onRefresh={() => refresh()}
+          onOpen={(next) => {
+            setView(next);
+            setDetailOpen(false);
+          }}
+          onClose={() => setDetailOpen(false)}
+        />
+      ) : null}
       {navOpen || detailOpen ? (
         <button
           className="backdrop"
@@ -648,13 +654,40 @@ function CredentialSetup({ onSaved }: { onSaved: () => void }) {
   );
 }
 
+
+function formatLoginError(raw: unknown, registering: boolean): string {
+  const text = raw instanceof Error ? raw.message : String(raw || "");
+  const low = text.toLowerCase();
+  if (!text.trim()) return registering ? "注册失败，请稍后重试" : "登录失败，请稍后重试";
+  if (/resource not found in authorized scope|namespace.*not found|scope/i.test(low)) {
+    return "账号尚未分配工作空间或工作空间未就绪，请联系管理员处理。";
+  }
+  if (/invalid credentials|wrong password|unauthorized|401/i.test(low)) {
+    return "账号或密码错误，请核对后重试。";
+  }
+  if (/403|forbidden|disabled/i.test(low)) {
+    return "当前账号无访问权限，请联系管理员开通。";
+  }
+  if (/already exists|duplicate|409/i.test(low)) {
+    return "该用户名已被注册，请更换用户名或直接登录。";
+  }
+  if (/failed to fetch|network|econnrefused|502|503|504/i.test(low)) {
+    return "无法连接服务器，请检查网络或稍后重试。";
+  }
+  if (/500|internal server error|sqlstate/i.test(low)) {
+    return "服务暂时异常，请稍后重试。";
+  }
+  if (/[\u4e00-\u9fff]/.test(text)) return text;
+  return registering ? "注册失败，请检查输入信息后重试。" : "登录失败，请检查账号密码后重试。";
+}
+
 function Login({ onDone, initialError = "", onDesktopSettings }: { onDone: () => Promise<void>; initialError?: string; onDesktopSettings?: () => void }) {
   const [username, setUsername] = useState("admin");
   const [password, setPassword] = useState("admin");
   const [displayName, setDisplayName] = useState("");
   const [registering, setRegistering] = useState(false);
   const [allowLocalRegister, setAllowLocalRegister] = useState(true);
-  const [error, setError] = useState(initialError);
+  const [error, setError] = useState(() => (initialError ? formatLoginError(initialError, false) : ""));
 
   useEffect(() => {
     let active = true;
@@ -677,7 +710,7 @@ function Login({ onDone, initialError = "", onDesktopSettings }: { onDone: () =>
       setToken(user.token);
       await onDone();
     } catch (err) {
-      setError(err instanceof Error ? err.message : registering ? "注册失败" : "登录失败");
+      setError(formatLoginError(err, registering));
     }
   }
 
@@ -1412,7 +1445,30 @@ function BotChat({
             </div>
           );
         });
-        })() : <div className="empty">给 {detail?.name || "Bot"} 发一条消息开始对话</div>}
+        })() : (
+          <div className="empty-starter-wrap">
+            <div className="empty-starter-title">给 {detail?.name || "Bot"} 发一条消息开始对话</div>
+            <div className="empty-starter-sub">点击下方常用场景快速开始，或直接在底部输入框提问</div>
+            <div className="empty-starter-grid">
+              {[
+                { title: "一句话创建新 Bot", desc: "按你的岗位需求快速建一个个人私有助手", prompt: "帮我创建一个名为「周报整理助手」的私有 Bot，专门帮我汇总每周研发进展与待办事项。" },
+                { title: "查询华大知识库", desc: "检索院内制度、技术方案与项目文档", prompt: "帮我查一下华大知识库中关于智能体项目的最新规范文档。" },
+                { title: "安排每日工作简报", desc: "设定定时任务自动汇总并推送群简报", prompt: "帮我规划一份每天早上 9 点的工作简报模板，包含今日重点、阻塞项和跟进人。" },
+                { title: "梳理今日工作重点", desc: "快速拆解任务优先级与行动清单", prompt: "请帮我把今天要处理的需求按紧急重要程度排个序，并给出时间安排建议。" },
+              ].map((card) => (
+                <button
+                  key={card.title}
+                  type="button"
+                  className="empty-starter-card"
+                  onClick={() => setText(card.prompt)}
+                >
+                  <strong className="empty-starter-card-title">{card.title}</strong>
+                  <span className="empty-starter-card-desc">{card.desc}</span>
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
         {!running && (memoryNotices.facts.length > 0 || memoryUndoToast || (memoryNotices.autoMemoryMode === "confirm" && memoryNotices.pendingSuggestionsCount > 0 && !confirmNoticeDismissed)) ? (
           <div className="um-chat-notices" data-testid="um-chat-notices">
             {memoryNotices.facts.map((fact: any) => {
@@ -2041,6 +2097,7 @@ function Detail({
   const [publishNotice, setPublishNotice] = useState("");
   const [schedules, setSchedules] = useState<any[]>([]);
   const [scheduleName, setScheduleName] = useState("例行任务");
+  const [showScheduleForm, setShowScheduleForm] = useState(false);
   const [visualSchedule, setVisualSchedule] = useState<VisualScheduleConfig>(() => defaultVisualSchedule());
   const [scheduleRuns, setScheduleRuns] = useState<Record<string, any[]>>({});
   const [expandedRunId, setExpandedRunId] = useState("");
@@ -2543,10 +2600,21 @@ function Detail({
                 );
               })}
               {view.kind === "bot" ? (
-                <div className="config-form">
-                  <input className="field" value={scheduleName} onChange={(e) => setScheduleName(e.target.value)} placeholder="任务名称（如：每日研发早报）" />
-                  <VisualSchedulePicker value={visualSchedule} onChange={setVisualSchedule} />
-                  <button className="soft-btn" onClick={addSchedule}>新建定时任务（默认停用）</button>
+                <div className="schedule-create-wrap">
+                  <button
+                    type="button"
+                    className="soft-btn schedule-create-toggle"
+                    onClick={() => setShowScheduleForm((v) => !v)}
+                  >
+                    {showScheduleForm ? "收起新建表单" : `＋ 新建定时任务（当前 ${schedules.length} 条）`}
+                  </button>
+                  {showScheduleForm ? (
+                    <div className="config-form">
+                      <input className="field" name="schedule_name" value={scheduleName} onChange={(e) => setScheduleName(e.target.value)} placeholder="任务名称（如：每日研发早报）" />
+                      <VisualSchedulePicker value={visualSchedule} onChange={setVisualSchedule} />
+                      <button type="button" className="soft-btn" onClick={addSchedule}>新建定时任务（默认停用）</button>
+                    </div>
+                  ) : null}
                 </div>
               ) : (
                 <div className="muted">打开一个 Bot 后可以设置定时任务。</div>

@@ -540,9 +540,73 @@ export function Sidebar({
       }
     >
       <div className="side-top">
-        <button className="icon-btn" onClick={() => setSearching(true)} title="搜索">⌕</button>
+        <button className="icon-btn" onClick={() => setSearching(true)} title="搜索" aria-label="搜索会话">⌕</button>
         <button className="icon-btn" onClick={openCreate} title="创建新 Bot" aria-label="创建新 Bot">＋</button>
       </div>
+      <nav className="side-nav-groups" aria-label="主导航">
+        <div className="side-nav-section">
+          <div className="side-nav-label">工作台</div>
+          <button
+            type="button"
+            className={`side-nav-item${view.kind === "plaza" ? " active" : ""}`}
+            onClick={onPlaza}
+          >
+            <span className="side-nav-dot" aria-hidden="true">❖</span>
+            <span>Bot 广场</span>
+          </button>
+          <button
+            type="button"
+            className={`side-nav-item${view.kind === "connectors" ? " active" : ""}`}
+            onClick={onConnectors}
+          >
+            <span className="side-nav-dot" aria-hidden="true">⌘</span>
+            <span>连接器中心</span>
+          </button>
+          {onChannelCenter ? (
+            <button
+              type="button"
+              className={`side-nav-item${view.kind === "channel-center" ? " active" : ""}`}
+              onClick={onChannelCenter}
+            >
+              <span className="side-nav-dot" aria-hidden="true">◎</span>
+              <span>通道中心</span>
+            </button>
+          ) : null}
+        </div>
+        <div className="side-nav-section">
+          <div className="side-nav-label">知识与效率</div>
+          {onUserMemory ? (
+            <button
+              type="button"
+              className={`side-nav-item${view.kind === "user-memory" ? " active" : ""}`}
+              onClick={onUserMemory}
+            >
+              <span className="side-nav-dot" aria-hidden="true">◈</span>
+              <span>我的记忆</span>
+            </button>
+          ) : null}
+          {onTemplateCenter ? (
+            <button
+              type="button"
+              className={`side-nav-item${view.kind === "template-center" ? " active" : ""}`}
+              onClick={onTemplateCenter}
+            >
+              <span className="side-nav-dot" aria-hidden="true">▤</span>
+              <span>模板中心</span>
+            </button>
+          ) : null}
+          {onSharedKb ? (
+            <button
+              type="button"
+              className={`side-nav-item${view.kind === "shared-kb" ? " active" : ""}`}
+              onClick={onSharedKb}
+            >
+              <span className="side-nav-dot" aria-hidden="true">▣</span>
+              <span>共享资料库</span>
+            </button>
+          ) : null}
+        </div>
+      </nav>
       {createOpen ? (
         <div className="sheet-mask" onClick={() => setCreateOpen(false)}>
           <div className="sheet create-bot" onClick={(event) => event.stopPropagation()}>
@@ -861,37 +925,16 @@ export function Sidebar({
           </button>
         ) : null}
         {userMenu ? (
-          <div className="user-menu">
-            <button className="sheet-item" onClick={() => { setUserMenu(false); onPlaza(); }}>Bot 广场</button>
-            <button className="sheet-item" onClick={() => { setUserMenu(false); onConnectors(); }}>连接器中心</button>
-            {onUserMemory ? (
-              <button className="sheet-item" onClick={() => { setUserMenu(false); onUserMemory(); }}>我的记忆</button>
-            ) : null}
-            {onChannelCenter ? (
-              <button className="sheet-item" onClick={() => { setUserMenu(false); onChannelCenter(); }}>通道中心</button>
-            ) : null}
-            {onTemplateCenter ? (
-              <button className="sheet-item" onClick={() => { setUserMenu(false); onTemplateCenter(); }}>模板中心</button>
-            ) : null}
-            {onSharedKb ? (
-              <button className="sheet-item" onClick={() => { setUserMenu(false); onSharedKb(); }}>共享资料库</button>
+          <div className="user-menu" role="menu" aria-label="账号与系统设置">
+            <div className="user-menu-group-label">个人设置</div>
+            {onModelConfig ? (
+              <button type="button" className="sheet-item" onClick={() => { setUserMenu(false); onModelConfig(); }}>模型配置</button>
             ) : null}
             {onUsage ? (
-              <button className="sheet-item" onClick={() => { setUserMenu(false); onUsage(); }}>用量统计</button>
-            ) : null}
-            {onModelConfig ? (
-              <button className="sheet-item" onClick={() => { setUserMenu(false); onModelConfig(); }}>模型配置</button>
-            ) : null}
-            {onQuotaAudit ? (
-              <button className="sheet-item" onClick={() => { setUserMenu(false); onQuotaAudit(); }}>配额与审计</button>
-            ) : null}
-            {allowManageRoles && onAdminRoles ? (
-              <button className="sheet-item" onClick={() => { setUserMenu(false); onAdminRoles(); }}>成员与角色管理</button>
-            ) : null}
-            {allowManageRoles && onDesktopReleases ? (
-              <button className="sheet-item" onClick={() => { setUserMenu(false); onDesktopReleases(); }}>客户端发版</button>
+              <button type="button" className="sheet-item" onClick={() => { setUserMenu(false); onUsage(); }}>用量统计</button>
             ) : null}
             <button
+              type="button"
               className="sheet-item"
               onClick={async () => {
                 const hidden = (home?.sidebar || []).filter((item: any) => item.hidden);
@@ -904,7 +947,23 @@ export function Sidebar({
             >
               显示已隐藏会话
             </button>
-            <button className="sheet-item" onClick={onLogout}>退出登录</button>
+            {(allowManageRoles && (onQuotaAudit || onAdminRoles || onDesktopReleases)) ? (
+              <>
+                <div className="user-menu-divider" />
+                <div className="user-menu-group-label">管理后台</div>
+                {onQuotaAudit ? (
+                  <button type="button" className="sheet-item" onClick={() => { setUserMenu(false); onQuotaAudit(); }}>配额与审计</button>
+                ) : null}
+                {onAdminRoles ? (
+                  <button type="button" className="sheet-item" onClick={() => { setUserMenu(false); onAdminRoles(); }}>成员与角色管理</button>
+                ) : null}
+                {onDesktopReleases ? (
+                  <button type="button" className="sheet-item" onClick={() => { setUserMenu(false); onDesktopReleases(); }}>客户端发版</button>
+                ) : null}
+              </>
+            ) : null}
+            <div className="user-menu-divider" />
+            <button type="button" className="sheet-item danger" onClick={onLogout}>退出登录</button>
           </div>
         ) : null}
         <button className="user-chip user-btn" onClick={() => setUserMenu((value) => !value)}>
