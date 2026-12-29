@@ -1130,6 +1130,92 @@ export const TOOL_HANDLERS = {
     const items = (data?.items || data?.logs || []).map((l) => ({ id: l.id, action: l.action || l.eventType || "", status: l.status || "", at: l.createdAt || l.created_at || "" }));
     return { ok: true, total: items.length, items };
   },
+  // === Category F: Skills (1) ===
+  async list_bot_skills({ bff, args, agentId }) {
+    const targetId = await resolveBotId(bff, args.bot, agentId);
+    const detail = await bff("GET", "/bot-plaza/bots/" + encodeURIComponent(targetId));
+    const skills = detail?.skills || detail?.definition?.skills || detail?.skill_refs || [];
+    const items = Array.isArray(skills) ? skills.map((s) => (typeof s === "string" ? { name: s } : { name: s.name || s.id || "", description: s.description || "" })) : [];
+    return { ok: true, agent_id: targetId, total: items.length, items };
+  },
+  // === Category G: Members & Roles (2) ===
+  async list_enterprise_members({ bff, args }) {
+    const data = await bff("GET", "/bot-plaza/admin/enterprise-roles");
+    const q = String(args.query || "").trim().toLowerCase();
+    const items = (data?.items || [])
+      .filter((u) => !q || String(u.username || "").toLowerCase().includes(q) || String(u.display_name || "").toLowerCase().includes(q))
+      .map((u) => ({ user_id: u.user_id || u.id, username: u.username || "", display_name: u.display_name || "", roles: u.enterprise_roles || [] }));
+    return { ok: true, total: items.length, items };
+  },
+  async set_member_roles({ bff, args }) {
+    const list = await bff("GET", "/bot-plaza/admin/enterprise-roles");
+    const q = String(args.user || "").trim();
+    const hit = (list?.items || []).find((u) => String(u.user_id || u.id) === q || String(u.username || "").trim() === q);
+    if (!hit) throw Object.assign(new Error("未找到企业成员：" + q), { status: 404 });
+    const roles = splitCsv(args.roles);
+    const uid = hit.user_id || hit.id;
+    const data = await bff("PUT", "/bot-plaza/admin/enterprise-roles/" + encodeURIComponent(uid), { enterprise_roles: roles });
+    return { ok: true, user_id: uid, username: hit.username, enterprise_roles: data?.enterprise_roles || roles };
+  },
+  // === Category H: Quota & Audit (6) ===
+  async get_quota_status({ bff, args, agentId }) {
+    const q = args.bot ? "?agentId=" + encodeURIComponent(await resolveBotId(bff, args.bot, agentId)) : "";
+    const data = await bff("GET", "/bot-plaza/quota/status" + q);
+    return { ok: true, status: data?.status || data?.state || "ok", used_tokens: data?.usedTokens ?? data?.used_tokens ?? 0, limit_tokens: data?.limitTokens ?? data?.limit_tokens ?? 0, warning: data?.warning || "" };
+  },
+  async list_quota_rules({ bff }) {
+    const data = await bff("GET", "/bot-plaza/quota/rules");
+    const items = (data?.items || []).map((r) => ({ id: r.id, name: r.name || "", scope: r.scope || "", enabled: r.enabled !== false, daily_limit: r.dailyTokenLimit ?? r.daily_token_limit ?? 0 }));
+    return { ok: true, total: items.length, items };
+  },
+  async save_quota_rule({ bff, args }) {
+    const body = { name: String(args.name || "").trim(), scope: String(args.scope || "user").trim() };
+    if (args.daily_token_limit !== undefined) body.dailyTokenLimit = Number(args.daily_token_limit);
+    if (args.monthly_token_limit !== undefined) body.monthlyTokenLimit = Number(args.monthly_token_limit);
+    const id = String(args.id || "").trim();
+    const data = id
+      ? await bff("PUT", "/bot-plaza/quota/rules/" + encodeURIComponent(id), body)
+      : await bff("POST", "/bot-plaza/quota/rules", body);
+    return { ok: true, rule_id: data?.id || id, name: body.name, scope: body.scope };
+  },
+  async set_quota_rule_enabled({ bff, args }) {
+    const all = await bff("GET", "/bot-plaza/quota/rules");
+    const q = String(args.rule || "").trim();
+    const hit = (all?.items || []).find((r) => String(r.id) === q || String(r.name || "").trim() === q);
+    if (!hit) throw Object.assign(new Error("未找到配额规则：" + q), { status: 404 });
+    const enabled = Boolean(args.enabled);
+    await bff("PUT", "/bot-plaza/quota/rules/" + encodeURIComponent(hit.id), { ...hit, enabled });
+    return { ok: true, rule_id: hit.id, name: hit.name, enabled };
+  },
+  async delete_quota_rule({ bff, args }) {
+    const all = await bff("GET", "/bot-plaza/quota/rules");
+    const q = String(args.rule || "").trim();
+    const hit = (all?.items || []).find((r) => String(r.id) === q || String(r.name || "").trim() === q);
+    if (!hit) throw Object.assign(new Error("未找到配额规则：" + q), { status: 404 });
+    await bff("DELETE", "/bot-plaza/quota/rules/" + encodeURIComponent(hit.id));
+    return { ok: true, deleted_rule_id: hit.id, name: hit.name };
+  },
+  async list_audit_logs({ bff, args }) {
+    const qs = new URLSearchParams();
+    qs.set("limit", String(Math.min(20, Math.max(1, Number(args.limit || 20)))));
+    if (args.action) qs.set("action", String(args.action).trim());
+    const data = await bff("GET", "/bot-plaza/audit/logs?" + qs.toString());
+    const items = (data?.items || data?.logs || []).map((l) => ({ id: l.id, action: l.action || "", actor: l.actorUsername || l.actor_username || "", resource: l.resourceType || l.resource_type || "", at: l.createdAt || l.created_at || "" }));
+    return { ok: true, total: data?.total ?? items.length, items };
+  },
+  // === Category I: Desktop Releases (2) ===
+  async list_desktop_releases({ bff }) {
+    const data = await bff("GET", "/bot-plaza/desktop-releases");
+    const items = (data?.items || data?.releases || []).map((r) => ({ version: r.version || "", platform: r.platform || "", current: Boolean(r.current || r.isCurrent), published_at: r.publishedAt || r.createdAt || "" }));
+    return { ok: true, total: items.length, items };
+  },
+  async delete_desktop_release({ bff, args }) {
+    const ver = String(args.version || "").trim();
+    if (!ver) throw Object.assign(new Error("缺少 version"), { status: 400 });
+    await bff("DELETE", "/bot-plaza/desktop-releases/" + encodeURIComponent(ver));
+    return { ok: true, deleted_version: ver };
+  },
+
 
 
 

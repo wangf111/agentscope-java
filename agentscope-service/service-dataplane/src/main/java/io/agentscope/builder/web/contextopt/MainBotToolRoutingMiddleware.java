@@ -158,6 +158,36 @@ public final class MainBotToolRoutingMiddleware implements MiddlewareBase {
                 "触发", "推送日志", "投递")) {
             cats.add("schedule");
         }
+        if (containsAny(text, "技能", "skill")) {
+            cats.add("skill");
+        }
+        if (containsAny(text, "成员", "角色", "权限", "管理员", "role", "member")) {
+            cats.add("member");
+        }
+        if (containsAny(text, "配额", "额度", "限额", "审计", "日志", "quota", "audit")) {
+            cats.add("quota");
+        }
+        if (containsAny(text, "发版", "客户端", "安装包", "桌面版", "版本", "release", "desktop")) {
+            cats.add("release");
+        }
+        if (containsAny(text, "广场", "上架", "安装", "导出", "资料库", "知识库", "文档", "plaza", "kb")) {
+            cats.add("plaza_kb");
+        }
+        if (containsAny(
+                text,
+                "记忆",
+                "偏好",
+                "事实",
+                "进化",
+                "提案",
+                "回滚",
+                "用量",
+                "token",
+                "memory",
+                "usage",
+                "evolution")) {
+            cats.add("memory");
+        }
         return cats;
     }
 

@@ -1246,6 +1246,117 @@ public final class MainBotToolMetadata {
                         false,
                         "any",
                         "personal"));
+        // Categories F/G/H/I: Skills, Members, Quota & Audit, Desktop Releases (11 tools)
+        register(
+                m,
+                new Entry(
+                        "list_bot_skills",
+                        "查看 Bot 技能列表",
+                        "skill",
+                        DefaultApproval.NEVER_ASK,
+                        false,
+                        "any",
+                        "personal"));
+        register(
+                m,
+                new Entry(
+                        "list_enterprise_members",
+                        "查看企业成员与角色",
+                        "member",
+                        DefaultApproval.NEVER_ASK,
+                        false,
+                        "admin",
+                        "enterprise"));
+        register(
+                m,
+                new Entry(
+                        "set_member_roles",
+                        "修改企业成员角色",
+                        "member",
+                        DefaultApproval.ALWAYS_ASK,
+                        true,
+                        "admin",
+                        "enterprise"));
+        register(
+                m,
+                new Entry(
+                        "get_quota_status",
+                        "查看配额使用状态",
+                        "quota",
+                        DefaultApproval.NEVER_ASK,
+                        false,
+                        "any",
+                        "personal"));
+        register(
+                m,
+                new Entry(
+                        "list_quota_rules",
+                        "查看企业配额规则",
+                        "quota",
+                        DefaultApproval.NEVER_ASK,
+                        false,
+                        "admin",
+                        "enterprise"));
+        register(
+                m,
+                new Entry(
+                        "save_quota_rule",
+                        "保存企业配额规则",
+                        "quota",
+                        DefaultApproval.ALWAYS_ASK,
+                        false,
+                        "admin",
+                        "enterprise"));
+        register(
+                m,
+                new Entry(
+                        "set_quota_rule_enabled",
+                        "启停企业配额规则",
+                        "quota",
+                        DefaultApproval.ALWAYS_ASK,
+                        false,
+                        "admin",
+                        "enterprise"));
+        register(
+                m,
+                new Entry(
+                        "delete_quota_rule",
+                        "删除企业配额规则",
+                        "quota",
+                        DefaultApproval.ALWAYS_ASK,
+                        true,
+                        "admin",
+                        "enterprise"));
+        register(
+                m,
+                new Entry(
+                        "list_audit_logs",
+                        "查询企业审计日志",
+                        "quota",
+                        DefaultApproval.NEVER_ASK,
+                        false,
+                        "admin",
+                        "enterprise"));
+        register(
+                m,
+                new Entry(
+                        "list_desktop_releases",
+                        "查看客户端发版列表",
+                        "release",
+                        DefaultApproval.NEVER_ASK,
+                        false,
+                        "admin",
+                        "enterprise"));
+        register(
+                m,
+                new Entry(
+                        "delete_desktop_release",
+                        "删除客户端历史版本",
+                        "release",
+                        DefaultApproval.ALWAYS_ASK,
+                        true,
+                        "admin",
+                        "enterprise"));
         REGISTRY = Collections.unmodifiableMap(m);
     }
 

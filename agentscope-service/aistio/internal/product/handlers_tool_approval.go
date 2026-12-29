@@ -162,6 +162,18 @@ var builtinToolApprovalCatalog = []ToolApprovalCatalogEntry{
 	{ToolName: "send_dws_avatar_draft", DisplayName: "发送 DWS 钉钉草稿", Category: "channel", DefaultApproval: approvalClassAlwaysAsk, HardBoundary: true, RequiredRole: "owner", ImpactScope: "external"},
 	{ToolName: "dismiss_dws_avatar_draft", DisplayName: "忽略 DWS 回复草稿", Category: "channel", DefaultApproval: approvalClassNeverAsk, HardBoundary: false, RequiredRole: "owner", ImpactScope: "personal"},
 	{ToolName: "list_dws_avatar_audit_logs", DisplayName: "查看 DWS 审计日志", Category: "channel", DefaultApproval: approvalClassNeverAsk, HardBoundary: false, RequiredRole: "any", ImpactScope: "personal"},
+	// Categories F/G/H/I: Skills, Members, Quota & Audit, Desktop Releases (11 tools)
+	{ToolName: "list_bot_skills", DisplayName: "查看 Bot 技能列表", Category: "skill", DefaultApproval: approvalClassNeverAsk, HardBoundary: false, RequiredRole: "any", ImpactScope: "personal"},
+	{ToolName: "list_enterprise_members", DisplayName: "查看企业成员与角色", Category: "member", DefaultApproval: approvalClassNeverAsk, HardBoundary: false, RequiredRole: "admin", ImpactScope: "enterprise"},
+	{ToolName: "set_member_roles", DisplayName: "修改企业成员角色", Category: "member", DefaultApproval: approvalClassAlwaysAsk, HardBoundary: true, RequiredRole: "admin", ImpactScope: "enterprise"},
+	{ToolName: "get_quota_status", DisplayName: "查看配额使用状态", Category: "quota", DefaultApproval: approvalClassNeverAsk, HardBoundary: false, RequiredRole: "any", ImpactScope: "personal"},
+	{ToolName: "list_quota_rules", DisplayName: "查看企业配额规则", Category: "quota", DefaultApproval: approvalClassNeverAsk, HardBoundary: false, RequiredRole: "admin", ImpactScope: "enterprise"},
+	{ToolName: "save_quota_rule", DisplayName: "保存企业配额规则", Category: "quota", DefaultApproval: approvalClassAlwaysAsk, HardBoundary: false, RequiredRole: "admin", ImpactScope: "enterprise"},
+	{ToolName: "set_quota_rule_enabled", DisplayName: "启停企业配额规则", Category: "quota", DefaultApproval: approvalClassAlwaysAsk, HardBoundary: false, RequiredRole: "admin", ImpactScope: "enterprise"},
+	{ToolName: "delete_quota_rule", DisplayName: "删除企业配额规则", Category: "quota", DefaultApproval: approvalClassAlwaysAsk, HardBoundary: true, RequiredRole: "admin", ImpactScope: "enterprise"},
+	{ToolName: "list_audit_logs", DisplayName: "查询企业审计日志", Category: "quota", DefaultApproval: approvalClassNeverAsk, HardBoundary: false, RequiredRole: "admin", ImpactScope: "enterprise"},
+	{ToolName: "list_desktop_releases", DisplayName: "查看客户端发版列表", Category: "release", DefaultApproval: approvalClassNeverAsk, HardBoundary: false, RequiredRole: "admin", ImpactScope: "enterprise"},
+	{ToolName: "delete_desktop_release", DisplayName: "删除客户端历史版本", Category: "release", DefaultApproval: approvalClassAlwaysAsk, HardBoundary: true, RequiredRole: "admin", ImpactScope: "enterprise"},
 }
 
 var hardBoundaryDescriptions = []string{
