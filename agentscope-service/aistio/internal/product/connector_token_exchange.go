@@ -225,7 +225,10 @@ func resolveTokenExchangeConfig(
 		return resolvedTokenExchangeConfig{}, fmt.Errorf("client_auth_method 仅支持 client_secret_basic 或 client_secret_post")
 	}
 
-	clientID := strings.TrimSpace(params["client_id"])
+	clientID := strings.TrimSpace(secrets["client_id"])
+	if clientID == "" {
+		clientID = strings.TrimSpace(params["client_id"])
+	}
 	if clientID == "" && strings.TrimSpace(defClientIDEnv) != "" {
 		clientID = strings.TrimSpace(os.Getenv(strings.TrimSpace(defClientIDEnv)))
 	}

@@ -1,11 +1,10 @@
+import { resolveControlPlaneBase } from "./control-plane-base.mjs";
 // PostgreSQL-backed Plaza storage client via aistio /api/internal/plaza/* endpoints.
 import fs from "node:fs";
 
 export class PlazaDbClient {
   constructor(options = {}) {
-    this.baseUrl = String(
-      options.baseUrl || process.env.PLAZA_CONTROL_BASE || process.env.JAVA_BASE || "http://localhost:28080",
-    ).replace(/\/$/, "");
+    this.baseUrl = resolveControlPlaneBase(process.env, options.baseUrl);
     this.internalToken = String(
       options.internalToken || process.env.BUILDER_INTERNAL_TOKEN || "",
     );

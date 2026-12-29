@@ -352,3 +352,19 @@ it("buildDingtalkUpdateProperties forwards progress config without requiring cre
     aiCardContentKey: "content",
   });
 });
+
+it("buildDingtalkUpdateProperties keeps channel name and description for readback", () => {
+  const stored = { appKey: "k", description: "旧说明", name: "旧名称" };
+  const patch = buildDingtalkUpdateProperties({
+    name: "新名称",
+    properties: { ...stored, description: "新说明" },
+  }, stored);
+  assert.equal(patch.name, "新名称");
+  assert.equal(patch.description, "新说明");
+  const after = { ...stored, ...patch };
+  assert.equal(after.name, "新名称");
+  assert.equal(after.description, "新说明");
+  const onlyDesc = buildDingtalkUpdateProperties({ description: "仅说明" }, stored);
+  assert.equal(onlyDesc.description, "仅说明");
+  assert.equal(onlyDesc.name, undefined);
+});

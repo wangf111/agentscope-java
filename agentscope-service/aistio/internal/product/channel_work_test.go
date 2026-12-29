@@ -78,6 +78,7 @@ func channelSetup(t *testing.T) *channelFixture {
 		t.Fatal(e)
 	}
 	s := &Server{db: db, cfg: DefaultConfig()}
+	ensureTestVaultMasterKey(s)
 	s.SetChannelWorkRuntime(&ChannelWorkRuntime{Store: st, Namespace: func(ctx context.Context, owner string) (*model.Namespace, error) {
 		if owner != ch.OwnerID {
 			return nil, store.ErrNotFound

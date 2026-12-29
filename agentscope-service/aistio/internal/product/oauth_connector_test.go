@@ -206,7 +206,7 @@ func TestMcpOAuthLifecycle(t *testing.T) {
 	if bytes.Contains(ciphertext, []byte("access-secret")) || target != f.config.Endpoint || kind != "mcp_oauth" || revision != 1 {
 		t.Fatal("invalid Vault credential")
 	}
-	raw, err := decryptAESGCM(f.s.vaultKey, ciphertext)
+	raw, err := f.s.decryptSecret(ciphertext)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -430,7 +430,7 @@ func TestMcpOAuthCompletionRechecksVaultAndPreservesOtherCredentials(t *testing.
 				if err := f.s.db.Pool.QueryRow(context.Background(), `SELECT ciphertext FROM vault_credentials WHERE vault_id=$1`, f.vault).Scan(&ct); err != nil {
 					t.Fatal(err)
 				}
-				raw, err := decryptAESGCM(f.s.vaultKey, ct)
+				raw, err := f.s.decryptSecret(ct)
 				if err != nil || raw != "existing-token" {
 					t.Fatal("existing credential overwritten")
 				}

@@ -243,7 +243,7 @@ export function deltaFrom(previous, next) {
 
 export function isInternalTurn(text) {
   const value = String(text || "");
-  return value.includes("你正在工作群「") || value.includes("请互相介绍并同步当前任务。") || value.includes("[DELEGATION_WAKE]");
+  return value.includes("你正在工作群「") || value.includes("请互相介绍并同步当前任务。") || value.includes("[DELEGATION_WAKE]") || value.includes("[CREDENTIAL_FORM_SAVED]");
 }
 
 
@@ -377,9 +377,24 @@ export function eventsToMessages(events, { includeInternal = false } = {}) {
       flushAssistant();
       closed = false;
       const internal = !includeInternal && isInternalTurn(event.content);
-      const wakeOnly = internal && String(event.content || "").includes("[DELEGATION_WAKE]");
+      const marker = String(event.content || "");
+      // 委派唤醒与凭证卡片保存后的续跑都要隐藏内部触发消息本身，但保留随后智能体的回复。
+      const wakeOnly = internal && (marker.includes("[DELEGATION_WAKE]") || marker.includes("[CREDENTIAL_FORM_SAVED]"));
       skipInternal = internal && !wakeOnly;
-      if (internal) continue;
+      if (internal) {
+        // 隐藏续跑触发消息，但留下边界，避免续跑前后的 assistant 消息被合并成一个气泡。
+        if (marker.includes("[CREDENTIAL_FORM_SAVED]")) {
+          messages.push({
+            id: "credential-boundary-" + String(event.id || event.seq),
+            role: "system",
+            name: "credential-boundary",
+            credentialBoundary: true,
+            content: [],
+            created_at: event.occurredAt || "",
+          });
+        }
+        continue;
+      }
       messages.push({
         id: String(event.id || event.seq),
         role: "user",

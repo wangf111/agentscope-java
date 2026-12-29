@@ -8,6 +8,7 @@ import {
   DEFAULT_ABORTED_CONFIRMATION_MESSAGE,
   DEFAULT_REJECT_CONFIRMATION_MESSAGE,
   buildConfirmationSummary,
+  extractApprovalMeta,
   formatToolInputPreview,
   type ToolConfirmationBlock,
   type ToolConfirmationStatus,
@@ -115,6 +116,9 @@ export function ToolConfirmationCard({
   }
 
   const summary = buildConfirmationSummary(item);
+  const approvalMeta = extractApprovalMeta(item.toolInput);
+  const displayTitle = approvalMeta?.displayName || summary.title;
+  const isTimedOut = Boolean(item.denyMessage && /超时|timed?\s*out/i.test(item.denyMessage));
   const paramsText = formatToolInputPreview(item.toolInput);
   const hasParams = paramsText !== "{}" && paramsText !== "null" && paramsText !== "";
 
@@ -127,10 +131,20 @@ export function ToolConfirmationCard({
       <div className="tc-head">
         <div className="tc-title-row">
           <span className="tc-dot" aria-hidden="true" />
-          <span className="tc-title">{summary.title}</span>
+          <span className="tc-title">{displayTitle}</span>
         </div>
         <code className="tc-tool-pill" title={item.toolName}>{item.toolName}</code>
       </div>
+
+      {approvalMeta ? (
+        <div className="tc-meta-row">
+          <span className={approvalMeta.hardBoundary ? "tc-meta-pill tc-meta-pill--redline" : "tc-meta-pill"}>
+            {approvalMeta.sourceLabel}
+          </span>
+          <span className="tc-meta-pill">影响范围：{approvalMeta.impactScopeLabel}</span>
+          {approvalMeta.reason ? <span className="tc-meta-reason">{approvalMeta.reason}</span> : null}
+        </div>
+      ) : null}
 
       {hasParams ? (
         <details className="tc-params" open={false}>
@@ -186,7 +200,7 @@ export function ToolConfirmationCard({
         </div>
       ) : (
         <div className="tc-status-bar">
-          <span className="tc-badge tc-badge-rejected">已终止该工具调用</span>
+          <span className="tc-badge tc-badge-rejected">{isTimedOut ? "已超时，未执行" : "已终止该工具调用"}</span>
           {item.denyMessage ? <span className="tc-deny-note">{item.denyMessage}</span> : null}
         </div>
       )}

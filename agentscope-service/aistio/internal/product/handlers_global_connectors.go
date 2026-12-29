@@ -22,6 +22,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/spring-ai-alibaba/aistio/internal/secretcrypto"
 	"net"
 	"net/http"
 	"net/url"
@@ -218,11 +219,18 @@ JOIN cp.connector_templates t ON t.template_id = g.template_id
 `
 
 func (s *Server) loadGlobalConnector(ctx context.Context, connectorID string) (globalConnectorRow, error) {
-	return scanGlobalConnectorRow(s.db.Pool.QueryRow(
+	row, err := scanGlobalConnectorRow(s.db.Pool.QueryRow(
 		ctx,
 		globalConnectorSelectPrefix+` WHERE g.connector_id=$1`,
 		connectorID,
 	).Scan)
+	if err != nil {
+		return row, err
+	}
+	if err := s.decryptConnectorTemplate(&row.Template); err != nil {
+		return globalConnectorRow{}, err
+	}
+	return row, nil
 }
 
 func (s *Server) loadVisibleGlobalConnectors(ctx context.Context, actorID, scopeFilter string, onlyEnabled bool) ([]globalConnectorRow, error) {
@@ -251,6 +259,9 @@ func (s *Server) loadVisibleGlobalConnectors(ctx context.Context, actorID, scope
 	for rows.Next() {
 		item, err := scanGlobalConnectorRow(rows.Scan)
 		if err != nil {
+			return nil, err
+		}
+		if err := s.decryptConnectorTemplate(&item.Template); err != nil {
 			return nil, err
 		}
 		out = append(out, item)
@@ -406,7 +417,11 @@ func (s *Server) createGlobalConnector(c *gin.Context) {
 	}
 	ciphertext, err := s.encryptConnectorSecrets(secrets)
 	if err != nil {
-		writeErr(c, http.StatusInternalServerError, "failed to encrypt connector secrets")
+		if errors.Is(err, secretcrypto.ErrVaultMasterKeyMissing) {
+			writeMissingMasterKey(c)
+		} else {
+			writeErr(c, http.StatusInternalServerError, "failed to encrypt connector secrets")
+		}
 		return
 	}
 	paramsJSON, _ := json.Marshal(params)
@@ -488,7 +503,11 @@ func (s *Server) updateGlobalConnector(c *gin.Context) {
 	}
 	existingSecrets, err := s.decryptConnectorSecrets(existing.SecretsCiphertext)
 	if err != nil {
-		writeErr(c, http.StatusInternalServerError, "failed to decrypt existing connector secrets")
+		if !s.getKeyRing().HasPrimaryKey() {
+			writeMissingMasterKey(c)
+		} else {
+			writeErr(c, http.StatusInternalServerError, "failed to decrypt existing connector secrets")
+		}
 		return
 	}
 	serverName := existing.ServerName
@@ -524,7 +543,11 @@ func (s *Server) updateGlobalConnector(c *gin.Context) {
 	}
 	ciphertext, err := s.encryptConnectorSecrets(secrets)
 	if err != nil {
-		writeErr(c, http.StatusInternalServerError, "failed to encrypt connector secrets")
+		if errors.Is(err, secretcrypto.ErrVaultMasterKeyMissing) {
+			writeMissingMasterKey(c)
+		} else {
+			writeErr(c, http.StatusInternalServerError, "failed to encrypt connector secrets")
+		}
 		return
 	}
 	paramsJSON, _ := json.Marshal(params)
@@ -1087,7 +1110,8 @@ type mergedRuntimeConnectorEntry struct {
 
 // resolveRuntimeConnectors merges global connectors (filtered by bot policy) and historical
 // bot_connector_bindings with strict deterministic precedence for duplicate server_name:
-//   bot historical binding (3) > personal global connector (2) > org global connector (1).
+//
+//	bot historical binding (3) > personal global connector (2) > org global connector (1).
 func (s *Server) resolveRuntimeConnectors(ctx context.Context, ownerID, agentID, callerUserID string) ([]runtimeConnectorServer, string, bool, error) {
 	policy, err := s.loadBotConnectorPolicy(ctx, ownerID, agentID)
 	if err != nil {

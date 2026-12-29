@@ -80,6 +80,7 @@ func delegationTestServer(t *testing.T) *Server {
 		t.Fatal(err)
 	}
 	s := &Server{db: db}
+	ensureTestVaultMasterKey(s)
 	s.cfg.InternalToken = "test-internal-token-32chars-0000"
 	return s
 }
@@ -113,8 +114,30 @@ func seedDelegationSession(t *testing.T, s *Server, sessionID, owner, agent, cha
 		t.Fatal(err)
 	}
 	if chatTitle != "" && s.pgTableExists(ctx, "rt.chat_conversations") {
-		_, err = s.db.Pool.Exec(ctx, `INSERT INTO rt.chat_conversations (id, runtime_session_id, title)
+		var hasTenant bool
+		_ = s.db.Pool.QueryRow(ctx, `SELECT EXISTS (
+			SELECT 1 FROM information_schema.columns
+			WHERE table_schema='rt' AND table_name='chat_conversations' AND column_name='tenant')`).Scan(&hasTenant)
+		if hasTenant {
+			var sessionFK string
+			err = s.db.Pool.QueryRow(ctx, `INSERT INTO rt.sessions (tenant, session_id, agent_name, namespace)
+				VALUES ('default', $1, 'deleg-test', 'default')
+				RETURNING id::text`, sessionID).Scan(&sessionFK)
+			if err != nil {
+				// session_id may already exist from a previous seed
+				err = s.db.Pool.QueryRow(ctx, `SELECT id::text FROM rt.sessions WHERE session_id=$1 ORDER BY created_at DESC LIMIT 1`, sessionID).Scan(&sessionFK)
+			}
+			if err == nil {
+				_, err = s.db.Pool.Exec(ctx, `INSERT INTO rt.chat_conversations
+					(id, tenant, namespace, creator_ref, agent_id, agent_name, session_fk, runtime_session_id, title)
+					VALUES (gen_random_uuid(), 'default', 'default', $1, gen_random_uuid(), 'deleg-test', $2::uuid, $3, $4)
+					ON CONFLICT (session_fk) DO UPDATE SET title=EXCLUDED.title, runtime_session_id=EXCLUDED.runtime_session_id`,
+					owner, sessionFK, sessionID, chatTitle)
+			}
+		} else {
+			_, err = s.db.Pool.Exec(ctx, `INSERT INTO rt.chat_conversations (id, runtime_session_id, title)
  VALUES (gen_random_uuid(), $1, $2)`, sessionID, chatTitle)
+		}
 		if err != nil {
 			t.Logf("chat seed skipped: %v", err)
 		}
@@ -126,6 +149,7 @@ func seedDelegationSession(t *testing.T, s *Server, sessionID, owner, agent, cha
 
 func TestBotDelegationCreateGuardsAndCancel(t *testing.T) {
 	s := delegationTestServer(t)
+	grantTestNamespaceDiscovery(t, s, "user-deleg-1", "user-deleg-2")
 	ensureDelegationRuntimeTables(t, s)
 	ctx := context.Background()
 	sid := "sess_deleg_test_origin"
@@ -262,6 +286,7 @@ func TestBotDelegationCreateGuardsAndCancel(t *testing.T) {
 
 func TestBotDelegationWakeOnceAndToken(t *testing.T) {
 	s := delegationTestServer(t)
+	grantTestNamespaceDiscovery(t, s, "user-deleg-1", "user-deleg-2")
 	ensureDelegationRuntimeTables(t, s)
 	ctx := context.Background()
 	sid := "sess_deleg_wake_origin"

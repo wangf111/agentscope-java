@@ -17,6 +17,8 @@ package httpapi
 import (
 	"encoding/json"
 	"errors"
+	"github.com/spring-ai-alibaba/aistio/internal/product"
+	"github.com/spring-ai-alibaba/aistio/internal/secretcrypto"
 	"log"
 	"net/http"
 	"regexp"
@@ -862,6 +864,8 @@ func parseUUIDParam(c *gin.Context, name string) (uuid.UUID, bool) {
 
 func (s *Server) writeControlPlaneError(c *gin.Context, err error) {
 	switch {
+	case errors.Is(err, secretcrypto.ErrVaultMasterKeyMissing):
+		product.WriteMissingMasterKey(c)
 	case errors.Is(err, store.ErrNotFound):
 		c.JSON(http.StatusNotFound, ErrorResponse{Error: err.Error()})
 	case errors.Is(err, store.ErrConflict):

@@ -121,7 +121,7 @@ export function createBotManagementService(deps) {
     const payload = {
       name: input.name,
       description: input.description,
-      system: input.systemPrompt || `你是${input.name}。`,
+      system: input.systemPrompt,
       labels,
     };
     let created;

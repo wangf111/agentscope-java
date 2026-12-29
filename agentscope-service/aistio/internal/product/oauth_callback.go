@@ -76,7 +76,7 @@ func (s *Server) oauthCallback(c *gin.Context) {
 		oauthCallbackPage(c, false)
 		return
 	}
-	raw, err := decryptAESGCM(s.vaultKey, f.Request)
+	raw, err := s.decryptSecret(f.Request)
 	var request oauthFlowRequest
 	if err != nil || json.Unmarshal([]byte(raw), &request) != nil {
 		oauthCallbackPage(c, false)
@@ -114,7 +114,7 @@ func (s *Server) oauthCallback(c *gin.Context) {
 		fail(err.Error())
 		return
 	}
-	ciphertext, err := encryptAESGCM(s.vaultKey, secret)
+	ciphertext, err := s.encryptSecret(secret)
 	if err != nil {
 		fail("credential_storage_failed")
 		return

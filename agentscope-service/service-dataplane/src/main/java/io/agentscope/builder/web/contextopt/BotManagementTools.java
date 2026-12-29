@@ -54,24 +54,27 @@ public final class BotManagementTools {
                     String systemPrompt) {
         String trimmedName = name == null ? "" : name.trim();
         if (trimmedName.isEmpty()) {
-            return error("Bot 名称不能为空");
+            return MainBotToolResultText.toNaturalLanguage(error("Bot 名称不能为空"));
         }
         if (trimmedName.length() > MAX_NAME_CHARS) {
-            return error("Bot 名称过长，最多 " + MAX_NAME_CHARS + " 个字符");
+            return MainBotToolResultText.toNaturalLanguage(
+                    error("Bot 名称过长，最多 " + MAX_NAME_CHARS + " 个字符"));
         }
         String desc = description == null ? "" : description.trim();
         if (desc.length() > MAX_DESCRIPTION_CHARS) {
-            return error("Bot 简介过长，最多 " + MAX_DESCRIPTION_CHARS + " 个字符");
+            return MainBotToolResultText.toNaturalLanguage(
+                    error("Bot 简介过长，最多 " + MAX_DESCRIPTION_CHARS + " 个字符"));
         }
         String prompt = systemPrompt == null ? "" : systemPrompt.trim();
         if (prompt.length() > MAX_SYSTEM_PROMPT_CHARS) {
-            return error("system_prompt 过长，最多 " + MAX_SYSTEM_PROMPT_CHARS + " 个字符");
+            return MainBotToolResultText.toNaturalLanguage(
+                    error("system_prompt 过长，最多 " + MAX_SYSTEM_PROMPT_CHARS + " 个字符"));
         }
         if (sessionId.isBlank()) {
-            return error("当前会话不可用，无法创建 Bot");
+            return MainBotToolResultText.toNaturalLanguage(error("当前会话不可用，无法创建 Bot"));
         }
         String raw = creator.create(sessionId, trimmedName, desc, prompt);
-        return normalize(raw, trimmedName, desc);
+        return MainBotToolResultText.toNaturalLanguage(normalize(raw, trimmedName, desc));
     }
 
     private static String normalize(String raw, String name, String description) {
@@ -87,18 +90,19 @@ public final class BotManagementTools {
                     Map<String, Object> out = new LinkedHashMap<>();
                     out.put("ok", true);
                     out.put("bot", botOut);
-                    return MAPPER.writeValueAsString(out);
+                    return MainBotToolResultText.toNaturalLanguage(MAPPER.writeValueAsString(out));
                 }
                 String message = node.path("error").asText("");
                 if (message.isBlank()) {
                     message = node.path("detail").asText("");
                 }
-                return error(message.isBlank() ? "创建 Bot 失败" : message);
+                return MainBotToolResultText.toNaturalLanguage(
+                        error(message.isBlank() ? "创建 Bot 失败" : message));
             }
         } catch (Exception ignored) {
             // fall through to generic error
         }
-        return error("创建 Bot 失败：返回结果无法解析");
+        return MainBotToolResultText.toNaturalLanguage(error("创建 Bot 失败：返回结果无法解析"));
     }
 
     static String error(String message) {
@@ -106,9 +110,10 @@ public final class BotManagementTools {
             Map<String, Object> out = new LinkedHashMap<>();
             out.put("ok", false);
             out.put("error", message);
-            return MAPPER.writeValueAsString(out);
+            return MainBotToolResultText.toNaturalLanguage(MAPPER.writeValueAsString(out));
         } catch (Exception ex) {
-            return "{\"ok\":false,\"error\":\"创建 Bot 失败\"}";
+            return MainBotToolResultText.toNaturalLanguage(
+                    "{\"ok\":false,\"error\":\"创建 Bot 失败\"}");
         }
     }
 }

@@ -452,6 +452,15 @@ func migrate(ctx context.Context, db *DB) error {
 	if _, err := db.Pool.Exec(ctx, userMemoryMigrationSQL); err != nil {
 		return fmt.Errorf("migrate user memory: %w", err)
 	}
+	if _, err := db.Pool.Exec(ctx, credentialEncryptionMigrationSQL); err != nil {
+		return fmt.Errorf("migrate credential encryption: %w", err)
+	}
+	if _, err := db.Pool.Exec(ctx, toolApprovalMigrationSQL); err != nil {
+		return fmt.Errorf("migrate tool approval: %w", err)
+	}
+	if _, err := db.Pool.Exec(ctx, credentialFormsMigrationSQL); err != nil {
+		return fmt.Errorf("migrate credential forms: %w", err)
+	}
 	if err := seedBuiltinConnectorTemplates(ctx, db); err != nil {
 		return fmt.Errorf("seed connector templates: %w", err)
 	}

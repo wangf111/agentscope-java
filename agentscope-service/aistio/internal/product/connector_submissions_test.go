@@ -74,7 +74,7 @@ func TestConnectorPermissionsAndSubmissionsDB(t *testing.T) {
 			WorkspaceRoot: t.TempDir(),
 		},
 		db:       db,
-		vaultKey: vaultKey("", jwtSecret),
+		vaultKey: vaultKey("test-product-vault-master-key", jwtSecret),
 	}
 
 	gin.SetMode(gin.TestMode)

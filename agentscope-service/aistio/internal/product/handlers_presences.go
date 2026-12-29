@@ -15,6 +15,8 @@
 package product
 
 import (
+	"errors"
+	"github.com/spring-ai-alibaba/aistio/internal/secretcrypto"
 	"net/http"
 	"strings"
 
@@ -94,7 +96,7 @@ func (s *Server) listAgentPresences(c *gin.Context) {
 			writeErr(c, http.StatusInternalServerError, err.Error())
 			return
 		}
-		list = append(list, ch.toPresenceJSON(true))
+		list = append(list, s.channelPresenceJSON(ch, true))
 	}
 	c.JSON(http.StatusOK, list)
 }
@@ -134,12 +136,20 @@ func (s *Server) createAgentPresence(c *gin.Context) {
 	}
 	dm := isolationToDmScope(req.Isolation)
 	now := nowMillis()
-	props := mustJSON(req.Credentials)
+	props, secretsCT, encErr := s.splitEncryptChannelProperties(req.Credentials)
+	if encErr != nil {
+		if errors.Is(encErr, secretcrypto.ErrVaultMasterKeyMissing) {
+			writeMissingMasterKey(c)
+		} else {
+			writeTextErr(c, http.StatusInternalServerError, encErr.Error())
+		}
+		return
+	}
 	_, err := s.db.Pool.Exec(c.Request.Context(),
 		`INSERT INTO channels (channel_id, owner_id, type, dm_scope, default_agent_id, disabled,
-		 properties_json, bindings_json, created_at, updated_at)
-		 VALUES ($1,$2,$3,$4,$5,$6,$7,'[]',$8,$8)`,
-		channelID, owner, platform, dm, agentID, disabled, props, now)
+		 properties_json, secrets_ciphertext, bindings_json, created_at, updated_at)
+		 VALUES ($1,$2,$3,$4,$5,$6,$7,$8,'[]',$9,$9)`,
+		channelID, owner, platform, dm, agentID, disabled, props, secretsCT, now)
 	if err != nil {
 		if strings.Contains(err.Error(), "duplicate") || strings.Contains(err.Error(), "unique") {
 			writeTextErr(c, http.StatusConflict, "Channel already exists: "+channelID)
@@ -150,7 +160,7 @@ func (s *Server) createAgentPresence(c *gin.Context) {
 	}
 	_ = s.syncAgentBindingsFromChannel(c.Request.Context(), owner, channelID, "[]")
 	ch, _ := s.loadChannel(c.Request.Context(), channelID)
-	c.JSON(http.StatusOK, ch.toPresenceJSON(true))
+	c.JSON(http.StatusOK, s.channelPresenceJSON(ch, true))
 }
 
 func (s *Server) updateAgentPresence(c *gin.Context) {
@@ -179,7 +189,7 @@ func (s *Server) updateAgentPresence(c *gin.Context) {
 			return
 		}
 	}
-	existingProps := propsAsMap(parseJSONRaw(deref(ch.PropertiesJSON)))
+	existingProps := s.decryptChannelPropertiesMap(ch)
 	incoming := req.Credentials
 	if incoming == nil {
 		incoming = map[string]any{}
@@ -204,18 +214,27 @@ func (s *Server) updateAgentPresence(c *gin.Context) {
 	if req.Enabled != nil {
 		disabled = !*req.Enabled
 	}
-	props := mergeChannelProperties(ch.PropertiesJSON, req.Credentials)
+	mergedClean := mergeChannelPropertiesMap(existingProps, incoming)
+	props, secretsCT, encErr := s.splitEncryptChannelProperties(mergedClean)
+	if encErr != nil {
+		if errors.Is(encErr, secretcrypto.ErrVaultMasterKeyMissing) {
+			writeMissingMasterKey(c)
+		} else {
+			writeErr(c, http.StatusInternalServerError, encErr.Error())
+		}
+		return
+	}
 	now := nowMillis()
 	_, err = s.db.Pool.Exec(c.Request.Context(),
-		`UPDATE channels SET type=$1, dm_scope=$2, disabled=$3, properties_json=$4, updated_at=$5
-		 WHERE channel_id=$6`,
-		platform, nullStrPtrVal(dm), disabled, nullStr(props), now, channelID)
+		`UPDATE channels SET type=$1, dm_scope=$2, disabled=$3, properties_json=$4, secrets_ciphertext=$5, updated_at=$6
+		 WHERE channel_id=$7`,
+		platform, nullStrPtrVal(dm), disabled, nullStr(props), secretsCT, now, channelID)
 	if err != nil {
 		writeErr(c, http.StatusInternalServerError, err.Error())
 		return
 	}
 	out, _ := s.loadChannel(c.Request.Context(), channelID)
-	c.JSON(http.StatusOK, out.toPresenceJSON(true))
+	c.JSON(http.StatusOK, s.channelPresenceJSON(out, true))
 }
 
 func (s *Server) deleteAgentPresence(c *gin.Context) {
@@ -251,5 +270,5 @@ func (s *Server) getAgentPresence(c *gin.Context) {
 		writeErr(c, http.StatusNotFound, "presence not found for this agent")
 		return
 	}
-	c.JSON(http.StatusOK, ch.toPresenceJSON(true))
+	c.JSON(http.StatusOK, s.channelPresenceJSON(ch, true))
 }

@@ -102,6 +102,10 @@ export function mergeConsecutiveAssistantMessages<T extends ChatMessageLike>(mes
   const out: T[] = [];
   for (const msg of messages || []) {
     const prev = out[out.length - 1];
+    if ((msg as { credentialBoundary?: boolean }).credentialBoundary || (prev as { credentialBoundary?: boolean } | undefined)?.credentialBoundary) {
+      out.push(msg);
+      continue;
+    }
     if (prev && isAssistantMessage(prev) && isAssistantMessage(msg)) {
       out[out.length - 1] = mergeAssistantPair(prev, msg) as T;
       continue;
@@ -164,4 +168,80 @@ export function persistedCurrentTurnContent(messages: ChatMessageLike[], suppres
     }
   }
   return { thinking, text, tools };
+}
+
+function summarizeJsonSnippet(raw: string): string {
+  const unescaped = raw.replace(/\\"/g, '"');
+  try {
+    const data = JSON.parse(unescaped);
+    if (data && typeof data === "object" && !Array.isArray(data)) {
+      if (data.ok === false || data.error) {
+        return "操作未执行：" + String(data.error || data.summary || "请检查后重试");
+      }
+      if (typeof data.summary === "string" && data.summary.trim() && !data.summary.trim().startsWith("{")) {
+        return data.summary.trim();
+      }
+      if (data.tested === true || data.testStatus || data.testMessage) {
+        const ok = data.ok === true || data.testStatus === "passed";
+        const msg = typeof data.testMessage === "string" ? data.testMessage : "";
+        return ok ? ("连通性测试通过" + (msg ? "，" + msg : "")) : ("连通性测试未通过" + (msg ? "：" + msg : ""));
+      }
+      if (typeof data.message === "string" && data.message.trim()) return data.message.trim();
+      return "操作已完成";
+    }
+    if (Array.isArray(data)) return "共返回 " + data.length + " 条结果";
+  } catch {
+    return "操作已完成";
+  }
+  return "操作已完成";
+}
+
+/** 对话正文里若夹带工具 JSON（含被转义的 JSON 字符串），改写成自然语言，不把原始 JSON 展示给用户。 */
+export function naturalizeAssistantText(text: string): string {
+  const source = String(text || "");
+  if (!source.includes("{")) return source;
+  let out = "";
+  let i = 0;
+  while (i < source.length) {
+    const start = source.indexOf("{", i);
+    if (start < 0) {
+      out += source.slice(i);
+      break;
+    }
+    out += source.slice(i, start);
+    let depth = 0;
+    let end = -1;
+    let inString = false;
+    let escaped = false;
+    for (let j = start; j < source.length; j += 1) {
+      const ch = source[j];
+      if (inString) {
+        if (escaped) escaped = false;
+        else if (ch === "\\") escaped = true;
+        else if (ch === '"') inString = false;
+        continue;
+      }
+      if (ch === '"') {
+        inString = true;
+        continue;
+      }
+      if (ch === "{") depth += 1;
+      else if (ch === "}") {
+        depth -= 1;
+        if (depth === 0) {
+          end = j;
+          break;
+        }
+      }
+    }
+    if (end < 0) {
+      out += source.slice(start);
+      break;
+    }
+    const snippet = source.slice(start, end + 1);
+    const looksJson = /"[^"]+"\s*:/.test(snippet) || /\\"[^"]+\\"\s*:/.test(snippet);
+    out += looksJson ? summarizeJsonSnippet(snippet) : snippet;
+    i = end + 1;
+  }
+  return out.replace(/"([^"]*(?:操作已完成|连通性测试|操作未执行)[^"]*)"/g, "$1");
 }

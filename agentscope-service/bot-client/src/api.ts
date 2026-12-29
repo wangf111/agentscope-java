@@ -121,10 +121,10 @@ export const api = {
       body: JSON.stringify(body),
     }),
   templates: () => request<any>("/bot-plaza/templates"),
-  createBot: (template_id: string, name: string) =>
+  createBot: (name: string) =>
     request<any>("/bot-plaza/bots", {
       method: "POST",
-      body: JSON.stringify({ template_id, name }),
+      body: JSON.stringify({ name }),
     }),
   deleteBot: (agentId: string) =>
     request(`/bot-plaza/bots/${agentId}`, { method: "DELETE" }),
@@ -774,3 +774,156 @@ export const api = {
   unbindBotSharedKb: (agentId: string, kbId: string) =>
     request<any>(`/bot-plaza/bots/${encodeURIComponent(agentId)}/shared-kb/${encodeURIComponent(kbId)}`, { method: "DELETE" }),
 };
+
+
+export type ToolApprovalMode = "auto_review" | "run_all";
+
+export interface ToolApprovalRule {
+  ruleId: string;
+  scope: "enterprise" | "personal";
+  ownerUserId?: string;
+  effect: "ask" | "never";
+  rawText: string;
+  parsedTools: string[];
+  parsedConditions: Record<string, string>;
+  parseStatus: "active" | "invalid";
+  parseError?: string;
+}
+
+export interface ToolApprovalCatalogEntry {
+  toolName: string;
+  displayName: string;
+  category: string;
+  defaultApproval: "never_ask" | "always_ask" | "auto_review";
+  hardBoundary: boolean;
+  requiredRole: string;
+  impactScope: string;
+}
+
+export interface ToolApprovalSettingsData {
+  mode: ToolApprovalMode;
+  isAdmin: boolean;
+  enterpriseRules: ToolApprovalRule[];
+  personalAskRules: ToolApprovalRule[];
+  personalNeverRules: ToolApprovalRule[];
+  hardBoundaries: string[];
+  toolCatalog: ToolApprovalCatalogEntry[];
+}
+
+export function getToolApprovalSettings(): Promise<ToolApprovalSettingsData> {
+  return request<ToolApprovalSettingsData>("/bot-plaza/tool-approval/settings");
+}
+
+export function updateToolApprovalMode(mode: ToolApprovalMode): Promise<{ ok: boolean; mode: ToolApprovalMode }> {
+  return request<{ ok: boolean; mode: ToolApprovalMode }>("/bot-plaza/tool-approval/mode", {
+    method: "PUT",
+    body: JSON.stringify({ mode }),
+  });
+}
+
+export function createToolApprovalRule(body: {
+  scope: "personal" | "enterprise";
+  effect: "ask" | "never";
+  rawText: string;
+  parsedTools?: string[];
+  parsedConditions?: Record<string, string>;
+}): Promise<ToolApprovalRule> {
+  return request<ToolApprovalRule>("/bot-plaza/tool-approval/rules", {
+    method: "POST",
+    body: JSON.stringify(body),
+  });
+}
+
+export function updateToolApprovalRule(
+  ruleId: string,
+  body: {
+    scope: "personal" | "enterprise";
+    effect: "ask" | "never";
+    rawText: string;
+    parsedTools?: string[];
+    parsedConditions?: Record<string, string>;
+  },
+): Promise<ToolApprovalRule> {
+  return request<ToolApprovalRule>(`/bot-plaza/tool-approval/rules/${encodeURIComponent(ruleId)}`, {
+    method: "PUT",
+    body: JSON.stringify(body),
+  });
+}
+
+export function deleteToolApprovalRule(ruleId: string): Promise<{ ok: boolean; ruleId: string }> {
+  return request<{ ok: boolean; ruleId: string }>(`/bot-plaza/tool-approval/rules/${encodeURIComponent(ruleId)}`, {
+    method: "DELETE",
+  });
+}
+
+
+export interface CredentialFormFieldDef {
+  name: string;
+  label: string;
+  required: boolean;
+  input: "password" | "text";
+  maxLength?: number;
+}
+
+export interface CredentialFormAutoContinuation {
+  tested: boolean;
+  ok: boolean;
+  testStatus: string;
+  testMessage: string;
+  toolCount: number;
+}
+
+export interface CredentialFormBlock {
+  formId: string;
+  title: string;
+  targetType: string;
+  targetName: string;
+  targetId?: string;
+  scope: "personal" | "enterprise" | string;
+  operation: "create" | "replace" | string;
+  purpose?: string;
+  fields: CredentialFormFieldDef[];
+  status: "pending" | "saved" | "cancelled" | "expired" | "failed" | string;
+  credentialRef?: string;
+  expiresAt?: string;
+  autoContinuation?: CredentialFormAutoContinuation | null;
+}
+
+export function listCredentialForms(agentId?: string): Promise<{ items: CredentialFormBlock[] }> {
+  const q = agentId ? `?agentId=${encodeURIComponent(agentId)}` : "";
+  return request<{ items: CredentialFormBlock[] }>(`/bot-plaza/credential-forms${q}`);
+}
+
+export function openCredentialForm(formId: string): Promise<CredentialFormBlock & { formToken: string }> {
+  return request<CredentialFormBlock & { formToken: string }>(`/bot-plaza/credential-forms/${encodeURIComponent(formId)}/open`, {
+    method: "POST",
+    body: JSON.stringify({}),
+  });
+}
+
+export function submitCredentialForm(
+  formId: string,
+  formToken: string,
+  values: Record<string, string>,
+): Promise<{
+  ok: boolean;
+  status: string;
+  formId: string;
+  credentialRef: string;
+  targetId?: string;
+  targetName?: string;
+  autoContinuation?: CredentialFormAutoContinuation | null;
+}> {
+  return request(`/bot-plaza/credential-forms/${encodeURIComponent(formId)}/submit`, {
+    method: "POST",
+    headers: { "X-Credential-Form-Token": formToken },
+    body: JSON.stringify({ values }),
+  });
+}
+
+export function cancelCredentialForm(formId: string): Promise<{ ok: boolean; status: string; formId: string }> {
+  return request(`/bot-plaza/credential-forms/${encodeURIComponent(formId)}/cancel`, {
+    method: "POST",
+    body: JSON.stringify({}),
+  });
+}

@@ -17,6 +17,7 @@ package product
 import (
 	"context"
 	"errors"
+	"github.com/spring-ai-alibaba/aistio/internal/secretcrypto"
 	"net/http"
 	"strings"
 	"time"
@@ -573,9 +574,13 @@ func (s *Server) enterprisePutSsoCredential(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "secret is required"})
 		return
 	}
-	cipherBytes, err := encryptAESGCM(s.vaultKey, in.Secret)
+	cipherBytes, err := s.encryptSecret(in.Secret)
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to encrypt credential"})
+		if errors.Is(err, secretcrypto.ErrVaultMasterKeyMissing) {
+			writeMissingMasterKey(c)
+		} else {
+			c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to encrypt credential"})
+		}
 		return
 	}
 	encoded := encodeB64(cipherBytes)
@@ -615,7 +620,7 @@ func (s *Server) enterpriseGetSsoCredential(c *gin.Context) {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "corrupted credential"})
 		return
 	}
-	plain, err := decryptAESGCM(s.vaultKey, raw)
+	plain, err := s.decryptSecret(raw)
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to decrypt credential"})
 		return

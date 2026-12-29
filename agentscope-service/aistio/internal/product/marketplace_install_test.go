@@ -72,6 +72,7 @@ func TestMarketplaceInstallAtomicConflictAndProvenance(t *testing.T) {
 		t.Fatal(err)
 	}
 	s := &Server{db: db, cfg: DefaultConfig()}
+	ensureTestVaultMasterKey(s)
 	s.cfg.WorkspaceRoot = t.TempDir()
 	owner, workspace := shortID("market-test-"), shortID("workspace-")
 	if _, err := db.Pool.Exec(t.Context(), `INSERT INTO workspaces(owner_id,workspace_id,name,skills_json,created_at,updated_at) VALUES($1,$2,'Test','[]',0,0)`, owner, workspace); err != nil {

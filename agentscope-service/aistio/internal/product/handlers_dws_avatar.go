@@ -415,6 +415,30 @@ func dirHasFiles(dir string) bool {
 // maybeBackfillDWSAccountIdentity idempotently enriches open_dingtalk_id and display_name
 // for already-connected accounts that lack those fields (e.g. legacy accounts authorized
 // before GetSelf enrichment), with a 30s per-owner debounce to avoid repeated CLI calls.
+
+// prepareEphemeralDWSDirs decrypts credentials_enc into an isolated ephemeral 0700/0600 temp dir.
+// The caller MUST invoke cleanup immediately when finished. Never logs credential contents.
+func (s *Server) prepareEphemeralDWSDirs(mgr *dwsavatar.Manager, ownerID, credsEnc string) (dwsavatar.UserDirs, func(), error) {
+	dirs, cleanup, err := mgr.CreateEphemeralDirs(ownerID)
+	if err != nil {
+		return dwsavatar.UserDirs{}, func() {}, err
+	}
+	if strings.TrimSpace(credsEnc) != "" {
+		plain, decErr := s.decryptBriefingSecret(credsEnc)
+		if decErr != nil {
+			cleanup()
+			return dwsavatar.UserDirs{}, func() {}, fmt.Errorf("decrypt dws credentials: %w", decErr)
+		}
+		if plain != "" {
+			if err := dwsavatar.RestoreCredentials(dirs, plain); err != nil {
+				cleanup()
+				return dwsavatar.UserDirs{}, func() {}, fmt.Errorf("restore dws credentials: %w", err)
+			}
+		}
+	}
+	return dirs, cleanup, nil
+}
+
 func (s *Server) maybeBackfillDWSAccountIdentity(ctx context.Context, ownerID string, acct DWSAccountDTO, credsEnc string) DWSAccountDTO {
 	if acct.Status != "connected" {
 		return acct
@@ -438,15 +462,11 @@ func (s *Server) maybeBackfillDWSAccountIdentity(ctx context.Context, ownerID st
 	s.dwsIdentityBackfillAt[ownerID] = time.Now()
 	s.dwsIdentityBackfillMu.Unlock()
 
-	dirs, err := mgr.EnsureDirs(ownerID)
+	dirs, cleanupDirs, err := s.prepareEphemeralDWSDirs(mgr, ownerID, credsEnc)
 	if err != nil {
 		return acct
 	}
-	if strings.TrimSpace(credsEnc) != "" && (!dirHasFiles(dirs.ConfigDir) || !dirHasFiles(dirs.KeychainDir)) {
-		if plain, decErr := s.decryptBriefingSecret(credsEnc); decErr == nil && plain != "" {
-			_ = dwsavatar.RestoreCredentials(dirs, plain)
-		}
-	}
+	defer cleanupDirs()
 
 	qctx, cancel := context.WithTimeout(ctx, 20*time.Second)
 	defer cancel()
@@ -699,11 +719,14 @@ func (s *Server) plazaDWSStartLogin(c *gin.Context) {
 			}
 		}
 		packed, packErr := dwsavatar.PackCredentials(dirs)
-		credsEnc := ""
-		if packErr == nil && packed != "" {
-			if enc, encErr := s.encryptBriefingSecret(packed); encErr == nil {
-				credsEnc = enc
-			}
+		if packErr != nil || strings.TrimSpace(packed) == "" {
+			_, _ = s.db.Pool.Exec(bgCtx, `UPDATE cp.dws_avatar_accounts SET status = 'error', last_error = 'credential pack failed', updated_at = NOW() WHERE owner_user_id = $1`, ownerID)
+			return
+		}
+		credsEnc, encErr := s.encryptBriefingSecret(packed)
+		if encErr != nil || strings.TrimSpace(credsEnc) == "" {
+			_, _ = s.db.Pool.Exec(bgCtx, `UPDATE cp.dws_avatar_accounts SET status = 'error', last_error = 'credential encryption failed', updated_at = NOW() WHERE owner_user_id = $1`, ownerID)
+			return
 		}
 		_, _ = s.db.Pool.Exec(bgCtx, `
 			UPDATE cp.dws_avatar_accounts
@@ -715,19 +738,22 @@ func (s *Server) plazaDWSStartLogin(c *gin.Context) {
 			    display_name = $5,
 			    profile_name = CASE WHEN $6 <> '' THEN $6 ELSE profile_name END,
 			    credentials_enc = $7,
-			    config_dir = $8,
-			    keychain_dir = $9,
+			    config_dir = '',
+			    keychain_dir = '',
 			    last_error = '',
 			    last_heartbeat_at = NOW(),
 			    updated_at = NOW()
 			WHERE owner_user_id = $1
-		`, ownerID, res.CorpID, res.UserID, res.OpenDingTalkID, res.DisplayName, res.ProfileName, credsEnc, dirs.ConfigDir, dirs.KeychainDir)
+		`, ownerID, res.CorpID, res.UserID, res.OpenDingTalkID, res.DisplayName, res.ProfileName, credsEnc)
 		s.appendDWSAudit(bgCtx, ownerID, "auth_complete", "", "", "", "", "connected", "device_oauth_success", map[string]any{
-			"corpId":         res.CorpID,
-			"openDingtalkId": res.OpenDingTalkID,
-			"displayName":    res.DisplayName,
+			"hasCorpId":         strings.TrimSpace(res.CorpID) != "",
+			"hasOpenDingtalkId": strings.TrimSpace(res.OpenDingTalkID) != "",
 		})
-		mgr.StartListeners(ownerID, res.ProfileName, dirs, func(ev dwsavatar.InboundEvent) {
+		listenDirs, cleanupListen, listenErr := s.prepareEphemeralDWSDirs(mgr, ownerID, credsEnc)
+		if listenErr != nil {
+			return
+		}
+		mgr.StartListenersWithCleanup(ownerID, res.ProfileName, listenDirs, cleanupListen, func(ev dwsavatar.InboundEvent) {
 			_, _ = s.processDWSInboundEvent(context.Background(), ownerID, ev, time.Now().UTC())
 		}, func() {
 			_, _ = s.db.Pool.Exec(context.Background(), `UPDATE cp.dws_avatar_accounts SET last_heartbeat_at = NOW() WHERE owner_user_id = $1`, ownerID)
@@ -836,11 +862,8 @@ func (s *Server) plazaDWSResume(c *gin.Context) {
 	if nextStatus == "connected" && strings.TrimSpace(credsEnc) != "" {
 		mgr := s.getDWSManager()
 		if mgr.CheckBinary(c.Request.Context()).Available {
-			if dirs, dirErr := mgr.EnsureDirs(ownerID); dirErr == nil {
-				if plain, decErr := s.decryptBriefingSecret(credsEnc); decErr == nil && plain != "" {
-					_ = dwsavatar.RestoreCredentials(dirs, plain)
-				}
-				mgr.StartListeners(ownerID, acct.ProfileName, dirs, func(ev dwsavatar.InboundEvent) {
+			if dirs, cleanupDirs, dirErr := s.prepareEphemeralDWSDirs(mgr, ownerID, credsEnc); dirErr == nil {
+				mgr.StartListenersWithCleanup(ownerID, acct.ProfileName, dirs, cleanupDirs, func(ev dwsavatar.InboundEvent) {
 					_, _ = s.processDWSInboundEvent(context.Background(), ownerID, ev, time.Now().UTC())
 				}, func() {
 					_, _ = s.db.Pool.Exec(context.Background(), `UPDATE cp.dws_avatar_accounts SET last_heartbeat_at = NOW() WHERE owner_user_id = $1`, ownerID)
@@ -1272,10 +1295,12 @@ func queryDWSMessageIDWithRetry(ctx context.Context, runner dwsavatar.DWSRunner,
 
 func (s *Server) sendViaDWSAndRecordReceipt(ctx context.Context, ownerID string, req dwsavatar.SendMessageRequest) (dwsavatar.SendMessageResult, error) {
 	mgr := s.getDWSManager()
-	dirs, err := mgr.EnsureDirs(ownerID)
+	_, credsEnc, _, _, _ := s.loadDWSAccount(ctx, ownerID)
+	dirs, cleanupDirs, err := s.prepareEphemeralDWSDirs(mgr, ownerID, credsEnc)
 	if err != nil {
 		return dwsavatar.SendMessageResult{}, err
 	}
+	defer cleanupDirs()
 	res, err := mgr.Runner().SendMessage(ctx, dirs, req)
 	if err != nil {
 		return res, err

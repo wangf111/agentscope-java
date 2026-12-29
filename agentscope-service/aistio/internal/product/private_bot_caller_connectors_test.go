@@ -18,7 +18,7 @@ func TestPrivateBotCallerConnectors_AllPathsAndFailClosed(t *testing.T) {
 	s := delegationTestServer(t)
 	ctx := t.Context()
 	s.cfg.JWTSecret = "test-jwt-secret-private-bot-caller-32chars"
-	s.vaultKey = vaultKey("", s.cfg.JWTSecret)
+	s.vaultKey = vaultKey("test-product-vault-master-key", s.cfg.JWTSecret)
 	ensureDelegationRuntimeTables(t, s)
 	// delegationTestServer already ran migrate, which creates the connector,
 	// DWS avatar and enterprise tables used below.
@@ -50,6 +50,7 @@ func TestPrivateBotCallerConnectors_AllPathsAndFailClosed(t *testing.T) {
 	creatorID := "u_creator_" + suffix
 	otherID := "u_other_" + suffix
 	adminID := "u_admin_" + suffix
+	grantTestNamespaceDiscovery(t, s, creatorID, otherID, adminID)
 	privBotID := uuid.New().String()
 	createBotID := uuid.New().String()
 	pubBotID := uuid.New().String()
@@ -109,6 +110,7 @@ func TestPrivateBotCallerConnectors_AllPathsAndFailClosed(t *testing.T) {
 	if err != nil {
 		t.Fatalf("encrypt personal secret: %v", err)
 	}
+	_, _ = s.db.Pool.Exec(ctx, `DELETE FROM cp.global_connectors WHERE (scope='org' AND owner_id='org' AND server_name='org-search') OR (scope='personal' AND owner_id=$1 AND server_name='creator-kb')`, creatorID)
 	_, err = s.db.Pool.Exec(ctx, `INSERT INTO cp.global_connectors
 		(connector_id, scope, owner_id, template_id, display_name, server_name, params_json, secrets_ciphertext, enabled, created_by, created_at, updated_at)
 		VALUES
@@ -315,6 +317,8 @@ func TestPrivateBotCallerConnectors_AllPathsAndFailClosed(t *testing.T) {
 	if _, err := s.db.Pool.Exec(ctx, `INSERT INTO cp.channels (channel_id, owner_id, type, created_at, updated_at) VALUES ($1, $2, 'dingtalk', $3, $3)`, chID, nsOwner, now); err != nil {
 		t.Fatalf("seed channel: %v", err)
 	}
+	_, _ = s.db.Pool.Exec(ctx, `DELETE FROM cp.enterprise_user_profiles WHERE dingtalk_staff_id='dt_other_ep' AND user_id<>$1`, otherID)
+	_, _ = s.db.Pool.Exec(ctx, `DELETE FROM cp.dws_avatar_accounts WHERE dingtalk_user_id='dt_creator_dws' AND owner_user_id<>$1`, creatorID)
 	if _, err := s.db.Pool.Exec(ctx, `INSERT INTO cp.channel_identities (channel_id, account_id, sender_id, user_id) VALUES ($1, 'default', 'dt_creator_ci', $2) ON CONFLICT DO NOTHING`, chID, creatorID); err != nil {
 		t.Fatalf("seed fixture: %v", err)
 	}
@@ -353,13 +357,33 @@ func TestPrivateBotCallerConnectors_AllPathsAndFailClosed(t *testing.T) {
 	taskCreatorID := uuid.New()
 	taskOtherID := uuid.New()
 	taskEmptyID := uuid.New()
-	_, _ = s.db.Pool.Exec(ctx, `INSERT INTO rt.automations (id, name, created_by_type, created_by_ref) VALUES
+	_, _ = s.db.Pool.Exec(ctx, `DELETE FROM rt.automations WHERE name IN ('auto-creator','auto-other','auto-legacy')`)
+	_, errAuto := s.db.Pool.Exec(ctx, `INSERT INTO rt.automations (id, name, created_by_type, created_by_ref) VALUES
 		($1, 'auto-creator', 'human', $4),
 		($2, 'auto-other', 'human', $5),
 		($3, 'auto-legacy', 'system', NULL)`, autoCreatorID, autoOtherID, autoEmptyID, creatorID, otherID)
-	_, _ = s.db.Pool.Exec(ctx, `INSERT INTO rt.automation_runs (id, automation_id, agent_task_id) VALUES
+	if errAuto != nil {
+		_, errAuto = s.db.Pool.Exec(ctx, `INSERT INTO rt.automations (id, tenant, namespace, name, trigger_type, action_type, action_config, created_by_type, created_by_ref) VALUES
+			($1, 'default', 'default', 'auto-creator', 'cron', 'create_issue', '{}'::jsonb, 'human', $4),
+			($2, 'default', 'default', 'auto-other', 'cron', 'create_issue', '{}'::jsonb, 'human', $5),
+			($3, 'default', 'default', 'auto-legacy', 'cron', 'create_issue', '{}'::jsonb, 'system', NULL)`, autoCreatorID, autoOtherID, autoEmptyID, creatorID, otherID)
+		if errAuto != nil {
+			t.Fatalf("seed rt.automations: %v", errAuto)
+		}
+	}
+	_, errRun := s.db.Pool.Exec(ctx, `INSERT INTO rt.automation_runs (id, automation_id, agent_task_id) VALUES
 		($1, $4, $7), ($2, $5, $8), ($3, $6, $9)`,
 		uuid.New(), uuid.New(), uuid.New(), autoCreatorID, autoOtherID, autoEmptyID, taskCreatorID, taskOtherID, taskEmptyID)
+	if errRun != nil {
+		_, errRun = s.db.Pool.Exec(ctx, `INSERT INTO rt.automation_runs (id, automation_id, tenant, namespace, trigger_type, idempotency_key, status, agent_task_id) VALUES
+			($1, $4, 'default', 'default', 'cron', $1::uuid::text, 'completed', $7),
+			($2, $5, 'default', 'default', 'cron', $2::uuid::text, 'completed', $8),
+			($3, $6, 'default', 'default', 'cron', $3::uuid::text, 'completed', $9)`,
+			uuid.New(), uuid.New(), uuid.New(), autoCreatorID, autoOtherID, autoEmptyID, taskCreatorID, taskOtherID, taskEmptyID)
+		if errRun != nil {
+			t.Fatalf("seed rt.automation_runs: %v", errRun)
+		}
+	}
 	t.Cleanup(func() {
 		_, _ = s.db.Pool.Exec(ctx, `DELETE FROM rt.automation_runs WHERE automation_id IN ($1,$2,$3)`, autoCreatorID, autoOtherID, autoEmptyID)
 		_, _ = s.db.Pool.Exec(ctx, `DELETE FROM rt.automations WHERE id IN ($1,$2,$3)`, autoCreatorID, autoOtherID, autoEmptyID)
@@ -389,7 +413,19 @@ func TestPrivateBotCallerConnectors_AllPathsAndFailClosed(t *testing.T) {
 		for i, user := range []string{creatorID, otherID, adminID} {
 			origin := "sess_pbc_origin_" + suffix + "_" + itoa(i)
 			seedDelegationSession(t, s, origin, nsOwner, pubBotID, "")
-			if _, err := s.db.Pool.Exec(ctx, "INSERT INTO rt.chat_conversations (id, runtime_session_id, title, creator_ref) VALUES (gen_random_uuid(),$1,'public chat',$2)", origin, user); err != nil {
+			var hasTenant bool
+			_ = s.db.Pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema='rt' AND table_name='chat_conversations' AND column_name='tenant')`).Scan(&hasTenant)
+			if hasTenant {
+				var sessionFK string
+				if err := s.db.Pool.QueryRow(ctx, `INSERT INTO rt.sessions (tenant, session_id, agent_name, namespace) VALUES ('default', $1, 'deleg-test', 'default') RETURNING id::text`, origin).Scan(&sessionFK); err != nil {
+					if err := s.db.Pool.QueryRow(ctx, `SELECT id::text FROM rt.sessions WHERE session_id=$1 ORDER BY created_at DESC LIMIT 1`, origin).Scan(&sessionFK); err != nil {
+						t.Fatal(err)
+					}
+				}
+				if _, err := s.db.Pool.Exec(ctx, `INSERT INTO rt.chat_conversations (id, tenant, namespace, creator_ref, agent_id, agent_name, session_fk, runtime_session_id, title) VALUES (gen_random_uuid(), 'default', 'default', $1, gen_random_uuid(), 'deleg-test', $2::uuid, $3, 'public chat')`, user, sessionFK, origin); err != nil {
+					t.Fatal(err)
+				}
+			} else if _, err := s.db.Pool.Exec(ctx, "INSERT INTO rt.chat_conversations (id, runtime_session_id, title, creator_ref) VALUES (gen_random_uuid(),$1,'public chat',$2)", origin, user); err != nil {
 				t.Fatal(err)
 			}
 			t.Cleanup(func() {

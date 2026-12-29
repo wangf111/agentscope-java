@@ -39,7 +39,7 @@ func (s *Server) refreshOAuthCredential(ctx context.Context, credentialID, owner
 	if err != nil {
 		return "", 0, err
 	}
-	secret, err := decryptAESGCM(s.vaultKey, ciphertext)
+	secret, err := s.decryptSecret(ciphertext)
 	if err != nil {
 		return "", 0, fmt.Errorf("OAuth credential unavailable")
 	}
@@ -51,7 +51,7 @@ func (s *Server) refreshOAuthCredential(ctx context.Context, credentialID, owner
 		return "", 0, err
 	}
 	if changed {
-		ciphertext, err = encryptAESGCM(s.vaultKey, updated)
+		ciphertext, err = s.encryptSecret(updated)
 		if err != nil {
 			return "", 0, fmt.Errorf("OAuth credential encryption failed")
 		}

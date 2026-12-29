@@ -23,9 +23,9 @@ after(async () => { await vite.close(); rmSync(cacheDir, { recursive: true, forc
 
 const { SidebarFooter, subscribeSidebarMenuDismissal } = await vite.ssrLoadModule("/src/SidebarFooter.tsx");
 
-const common = ["Bot 广场", "连接器中心", "通道中心", "我的记忆", "模板中心", "共享资料库", "模型配置", "用量统计"];
+const common = ["Bot 广场", "连接器中心", "通道中心", "我的记忆", "共享资料库", "模型配置", "用量统计"];
 const adminOnly = ["配额与审计", "成员与角色管理", "客户端发版"];
-const ids = ["plaza", "connectors", "channel-center", "user-memory", "template-center", "shared-kb", "model-config", "usage", "quota-audit", "admin-roles", "desktop-releases"];
+const ids = ["plaza", "connectors", "channel-center", "user-memory", "shared-kb", "model-config", "usage", "quota-audit", "admin-roles", "desktop-releases"];
 
 function render(role: string, initialOpen: "apps" | "user" | null, currentView = "bot") {
   const actions = Object.fromEntries(ids.map((id) => [id, () => {}]));

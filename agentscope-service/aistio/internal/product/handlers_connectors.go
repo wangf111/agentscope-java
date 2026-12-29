@@ -20,7 +20,9 @@ import (
 	"crypto/subtle"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"github.com/spring-ai-alibaba/aistio/internal/secretcrypto"
 	"net/http"
 	"net/url"
 	"regexp"
@@ -401,9 +403,9 @@ func builtinConnectorTemplates(now int64) []connectorTemplateRow {
 				{
 					Key:         "client_id",
 					Label:       "Client ID（可选）",
-					Type:        "text",
+					Type:        "password",
 					Required:    false,
-					Secret:      false,
+					Secret:      true,
 					Placeholder: "留空则使用服务端默认应用凭证",
 				},
 				{
@@ -931,14 +933,14 @@ func (s *Server) encryptConnectorSecrets(secrets map[string]string) ([]byte, err
 	if err != nil {
 		return nil, err
 	}
-	return encryptAESGCM(s.vaultKey, string(raw))
+	return s.encryptSecret(string(raw))
 }
 
 func (s *Server) decryptConnectorSecrets(ciphertext []byte) (map[string]string, error) {
 	if len(ciphertext) == 0 {
 		return map[string]string{}, nil
 	}
-	plain, err := decryptAESGCM(s.vaultKey, ciphertext)
+	plain, err := s.decryptSecret(ciphertext)
 	if err != nil {
 		return nil, err
 	}
@@ -1037,7 +1039,14 @@ func (s *Server) loadConnectorTemplate(ctx context.Context, templateID string) (
 		 FROM cp.connector_templates WHERE template_id=$1`,
 		templateID,
 	)
-	return scanConnectorTemplate(row)
+	t, err := scanConnectorTemplate(row)
+	if err != nil {
+		return t, err
+	}
+	if err := s.decryptConnectorTemplate(&t); err != nil {
+		return connectorTemplateRow{}, err
+	}
+	return t, nil
 }
 
 func (s *Server) listConnectorTemplates(c *gin.Context) {
@@ -1064,6 +1073,10 @@ func (s *Server) listConnectorTemplates(c *gin.Context) {
 			writeErr(c, http.StatusInternalServerError, err.Error())
 			return
 		}
+		if err := s.decryptConnectorTemplate(&t); err != nil {
+			writeErr(c, http.StatusInternalServerError, err.Error())
+			return
+		}
 		list = append(list, t.toJSON())
 	}
 	c.JSON(http.StatusOK, gin.H{"items": list})
@@ -1087,8 +1100,24 @@ func (s *Server) createConnectorTemplate(c *gin.Context) {
 		published = *req.Published
 	}
 	now := nowMillis()
-	headersJSON, _ := json.Marshal(req.HeadersTemplate)
-	queryJSON, _ := json.Marshal(req.QueryParamsTemplate)
+	headersJSON, encErr := s.marshalConnectorTemplateSecrets(req.HeadersTemplate, false)
+	if encErr != nil {
+		if errors.Is(encErr, secretcrypto.ErrVaultMasterKeyMissing) {
+			writeMissingMasterKey(c)
+		} else {
+			writeErr(c, http.StatusInternalServerError, encErr.Error())
+		}
+		return
+	}
+	queryJSON, encErr := s.marshalConnectorTemplateSecrets(req.QueryParamsTemplate, true)
+	if encErr != nil {
+		if errors.Is(encErr, secretcrypto.ErrVaultMasterKeyMissing) {
+			writeMissingMasterKey(c)
+		} else {
+			writeErr(c, http.StatusInternalServerError, encErr.Error())
+		}
+		return
+	}
 	schemaJSON, _ := json.Marshal(req.ParamsSchema)
 	allowedScopes := req.AllowedScopes
 	if allowedScopes == nil {
@@ -1190,8 +1219,24 @@ func (s *Server) updateConnectorTemplate(c *gin.Context) {
 		published = *req.Published
 	}
 	now := nowMillis()
-	headersJSON, _ := json.Marshal(req.HeadersTemplate)
-	queryJSON, _ := json.Marshal(req.QueryParamsTemplate)
+	headersJSON, encErr := s.marshalConnectorTemplateSecrets(req.HeadersTemplate, false)
+	if encErr != nil {
+		if errors.Is(encErr, secretcrypto.ErrVaultMasterKeyMissing) {
+			writeMissingMasterKey(c)
+		} else {
+			writeErr(c, http.StatusInternalServerError, encErr.Error())
+		}
+		return
+	}
+	queryJSON, encErr := s.marshalConnectorTemplateSecrets(req.QueryParamsTemplate, true)
+	if encErr != nil {
+		if errors.Is(encErr, secretcrypto.ErrVaultMasterKeyMissing) {
+			writeMissingMasterKey(c)
+		} else {
+			writeErr(c, http.StatusInternalServerError, encErr.Error())
+		}
+		return
+	}
 	schemaJSON, _ := json.Marshal(req.ParamsSchema)
 	allowedScopes := existing.AllowedScopes
 	if req.AllowedScopes != nil {
@@ -1315,6 +1360,9 @@ func (s *Server) loadBotConnectorBindings(ctx context.Context, ownerID, agentID 
 		if b.Template.ParamsSchema == nil {
 			b.Template.ParamsSchema = []ConnectorParamSchema{}
 		}
+		if err := s.decryptConnectorTemplate(&b.Template); err != nil {
+			return nil, err
+		}
 		out = append(out, b)
 	}
 	return out, nil
@@ -1363,6 +1411,9 @@ func (s *Server) loadBotConnectorBinding(ctx context.Context, ownerID, agentID, 
 	}
 	if b.Template.ParamsSchema == nil {
 		b.Template.ParamsSchema = []ConnectorParamSchema{}
+	}
+	if err := s.decryptConnectorTemplate(&b.Template); err != nil {
+		return botConnectorBindingRow{}, err
 	}
 	return b, nil
 }
@@ -1607,7 +1658,11 @@ func (s *Server) createBotConnector(c *gin.Context) {
 	}
 	ciphertext, err := s.encryptConnectorSecrets(secrets)
 	if err != nil {
-		writeErr(c, http.StatusInternalServerError, "failed to encrypt connector secrets")
+		if errors.Is(err, secretcrypto.ErrVaultMasterKeyMissing) {
+			writeMissingMasterKey(c)
+		} else {
+			writeErr(c, http.StatusInternalServerError, "failed to encrypt connector secrets")
+		}
 		return
 	}
 	paramsJSON, _ := json.Marshal(params)
@@ -1669,7 +1724,11 @@ func (s *Server) updateBotConnector(c *gin.Context) {
 	}
 	existingSecrets, err := s.decryptConnectorSecrets(existing.SecretsCiphertext)
 	if err != nil {
-		writeErr(c, http.StatusInternalServerError, "failed to decrypt existing connector secrets")
+		if !s.getKeyRing().HasPrimaryKey() {
+			writeMissingMasterKey(c)
+		} else {
+			writeErr(c, http.StatusInternalServerError, "failed to decrypt existing connector secrets")
+		}
 		return
 	}
 	serverName := existing.ServerName
@@ -1698,7 +1757,11 @@ func (s *Server) updateBotConnector(c *gin.Context) {
 	}
 	ciphertext, err := s.encryptConnectorSecrets(secrets)
 	if err != nil {
-		writeErr(c, http.StatusInternalServerError, "failed to encrypt connector secrets")
+		if errors.Is(err, secretcrypto.ErrVaultMasterKeyMissing) {
+			writeMissingMasterKey(c)
+		} else {
+			writeErr(c, http.StatusInternalServerError, "failed to encrypt connector secrets")
+		}
 		return
 	}
 	paramsJSON, _ := json.Marshal(params)

@@ -1,17 +1,10 @@
-const JAVA_BASE = process.env.JAVA_BASE || "http://localhost:28080";
-const JAVA_CONTROL_BASE = process.env.JAVA_CONTROL_BASE || "http://localhost:8081";
-const JAVA_DATA_BASE = process.env.JAVA_DATA_BASE || "http://localhost:18082";
+import { resolveControlPlaneBase, resolveGatewayBase, resolveDataplaneBase, resolveDataplaneSessionBase } from "./control-plane-base.mjs";
 const INTERNAL_TOKEN = process.env.BUILDER_INTERNAL_TOKEN || "compose-local-internal-token-at-least-32chars";
 const TENANT = process.env.JAVA_TENANT || "default";
 const NAMESPACE = process.env.JAVA_NAMESPACE || "default";
 
 export function resolveControlBase() {
-  return (
-    process.env.PLAZA_CONTROL_BASE ||
-    process.env.JAVA_CONTROL_BASE ||
-    process.env.JAVA_BASE ||
-    JAVA_BASE
-  ).replace(/\/+$/, "");
+  return resolveControlPlaneBase();
 }
 
 function realActorHeaders(realActorUserId) {
@@ -26,7 +19,7 @@ function realActorHeaders(realActorUserId) {
 }
 
 export function javaConfig() {
-  return { JAVA_BASE: process.env.JAVA_BASE || JAVA_BASE, CONTROL_BASE: resolveControlBase(), TENANT, NAMESPACE };
+  return { JAVA_BASE: resolveGatewayBase(), CONTROL_BASE: resolveControlBase(), TENANT, NAMESPACE };
 }
 
 export async function javaFetch(pathname, { method = "GET", token, body, headers = {}, raw = false, scope = true, baseUrl = "" } = {}) {
@@ -41,7 +34,7 @@ export async function javaFetch(pathname, { method = "GET", token, body, headers
     requestHeaders["Content-Type"] = requestHeaders["Content-Type"] || "application/json";
     payload = JSON.stringify(body);
   }
-  const targetBase = (baseUrl || process.env.JAVA_BASE || JAVA_BASE).replace(/\/+$/, "");
+  const targetBase = resolveGatewayBase(process.env, baseUrl);
   const response = await fetch(`${targetBase}${pathname}`, {
     method,
     headers: requestHeaders,
@@ -125,7 +118,7 @@ export async function createAgent(token, { name, description, system, model, lab
       definition: {
         name,
         description: description || "",
-        system: system || `你是${name}。`,
+        system: typeof system === "string" ? system : "",
         model: model || undefined,
         maxIters: 20,
       },
@@ -192,7 +185,7 @@ export async function getControlSession(token, sessionId) {
 
 export async function resolveRuntimeSession(runtimeSessionId) {
   const response = await fetch(
-    `${JAVA_CONTROL_BASE}/api/internal/sessions/${encodeURIComponent(runtimeSessionId)}/resolve`,
+    `${resolveControlPlaneBase()}/api/internal/sessions/${encodeURIComponent(runtimeSessionId)}/resolve`,
     { headers: { "X-Builder-Internal-Token": INTERNAL_TOKEN } },
   );
   const data = await response.json();
@@ -210,7 +203,7 @@ export async function resolveRuntimeSession(runtimeSessionId) {
  * 409 表示会话正在回复中，转换为 status=busy 的结果，便于前端给出中文提示。
  */
 export async function compressRuntimeSession(runtimeSessionId) {
-  const base = String(process.env.DATAPLANE_BASE || process.env.JAVA_DATA_BASE || JAVA_DATA_BASE).replace(/\/+$/, "");
+  const base = resolveDataplaneBase();
   const internalToken = process.env.BUILDER_INTERNAL_TOKEN || INTERNAL_TOKEN;
   const response = await fetch(base + "/agentscope/sessions/" + encodeURIComponent(runtimeSessionId) + "/compress", {
     method: "POST",
@@ -252,7 +245,7 @@ export async function compressRuntimeSession(runtimeSessionId) {
 }
 
 export async function interruptRuntimeSession(runtimeSessionId, ownerId) {
-  const response = await fetch(`${JAVA_DATA_BASE}/api/sessions/${encodeURIComponent(runtimeSessionId)}/events`, {
+  const response = await fetch(`${resolveDataplaneSessionBase()}/api/sessions/${encodeURIComponent(runtimeSessionId)}/events`, {
     method: "POST",
     headers: {
       "Content-Type": "application/json",
@@ -279,7 +272,7 @@ export async function submitToolConfirmation(runtimeSessionId, ownerId, { toolUs
   if (denyMessage) {
     payload.denyMessage = denyMessage;
   }
-  const response = await fetch(`${JAVA_DATA_BASE}/api/sessions/${encodeURIComponent(runtimeSessionId)}/events`, {
+  const response = await fetch(`${resolveDataplaneSessionBase()}/api/sessions/${encodeURIComponent(runtimeSessionId)}/events`, {
     method: "POST",
     headers: {
       "Content-Type": "application/json",

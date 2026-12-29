@@ -97,6 +97,11 @@ func (s *Server) EnsureManagedDefinition(ctx context.Context, ownerID, agentID s
 		return nil, err
 	}
 	tools, mcpServers, skills, system := in.Tools, in.MCPServers, in.Skills, in.System
+	mcpServersJSON, _, mcpEncErr := encryptMCPServersJSONWithKeyRing(s.getKeyRing(), "", mustJSON(mcpServers))
+	if mcpEncErr != nil {
+		return nil, mcpEncErr
+	}
+	mcpServersStored := parseJSONRaw(mcpServersJSON)
 	workspacePath := in.WorkspacePath
 	if workspacePath == "" {
 		workspacePath = filepath.Join(s.cfg.WorkspaceRoot, ownerID, agentID)
@@ -120,14 +125,14 @@ func (s *Server) EnsureManagedDefinition(ctx context.Context, ownerID, agentID s
 		VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,1,$17,$17)
 		ON CONFLICT(owner_id,agent_id) DO NOTHING`, ownerID, agentID, workspacePath, nullStr(in.WorkspaceID),
 		in.Name, nullStr(in.Description), nullStr(system), nullStr(in.Model), maxIters, mustJSON(tools),
-		mustJSON(mcpServers), mustJSON(skills), mustJSON(in.Multiagent), nullStr(defaultEnvironmentID),
+		mcpServersJSON, mustJSON(skills), mustJSON(in.Multiagent), nullStr(defaultEnvironmentID),
 		mustJSON(in.DefaultVaultIDs), mustJSON(in.DefaultMemoryStoreIDs), now)
 	if err != nil {
 		return nil, err
 	}
 	if tag.RowsAffected() > 0 {
 		snapshot, err := s.agentSnapshot(ctx, ownerID, agentID, in.Name, in.Description, system, in.Model, maxIters,
-			tools, mcpServers, skills, in.Multiagent, workspacePath, in.WorkspaceID,
+			tools, mcpServersStored, skills, in.Multiagent, workspacePath, in.WorkspaceID,
 			defaultEnvironmentID, in.DefaultVaultIDs, in.DefaultMemoryStoreIDs, 1, now, now, in.WorkspaceBinding)
 		if err != nil {
 			return nil, err
@@ -303,6 +308,11 @@ func (s *Server) UpdateManagedDefinition(ctx context.Context, ownerID, agentID s
 		return nil, err
 	}
 	tools, mcpServers, skills, system := in.Tools, in.MCPServers, in.Skills, in.System
+	mcpServersJSON, _, mcpEncErr := encryptMCPServersJSONWithKeyRing(s.getKeyRing(), deref(a.McpServersJSON), mustJSON(mcpServers))
+	if mcpEncErr != nil {
+		return nil, mcpEncErr
+	}
+	mcpServersStored := parseJSONRaw(mcpServersJSON)
 
 	if err := validateManagedTools(tools, mcpServers); err != nil {
 		return nil, err
@@ -318,7 +328,7 @@ func (s *Server) UpdateManagedDefinition(ctx context.Context, ownerID, agentID s
 		workspace_path=$10,workspace_id=$11,default_environment_id=$12,default_vault_ids_json=$13,
 		default_memory_store_ids_json=$14,head_version=$15,updated_at=$16
 		WHERE owner_id=$17 AND agent_id=$18 AND head_version=$19`, in.Name, nullStr(in.Description),
-		nullStr(system), nullStr(in.Model), maxIters, mustJSON(tools), mustJSON(mcpServers), mustJSON(skills),
+		nullStr(system), nullStr(in.Model), maxIters, mustJSON(tools), mcpServersJSON, mustJSON(skills),
 		mustJSON(in.Multiagent), nullStr(workspacePath), nullStr(in.WorkspaceID), nullStr(in.DefaultEnvironmentID),
 		mustJSON(in.DefaultVaultIDs), mustJSON(in.DefaultMemoryStoreIDs), nextVersion, now, ownerID, agentID, expectedVersion)
 	if err != nil {
@@ -328,7 +338,7 @@ func (s *Server) UpdateManagedDefinition(ctx context.Context, ownerID, agentID s
 		return nil, ErrManagedDefinitionConflict
 	}
 	snapshot, err := s.agentSnapshot(ctx, ownerID, agentID, in.Name, in.Description, system, in.Model, maxIters,
-		tools, mcpServers, skills, in.Multiagent, workspacePath, in.WorkspaceID,
+		tools, mcpServersStored, skills, in.Multiagent, workspacePath, in.WorkspaceID,
 		in.DefaultEnvironmentID, in.DefaultVaultIDs, in.DefaultMemoryStoreIDs, nextVersion, a.CreatedAt, now, in.WorkspaceBinding)
 	if err != nil {
 		return nil, err

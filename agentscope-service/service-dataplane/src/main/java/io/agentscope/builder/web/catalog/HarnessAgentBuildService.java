@@ -157,6 +157,14 @@ public class HarnessAgentBuildService {
 
     private io.agentscope.builder.web.contextopt.BotManagementProperties botManagementProperties;
     private io.agentscope.builder.web.contextopt.BotManagementClient botManagementClient;
+    private io.agentscope.builder.web.contextopt.CredentialFormClient credentialFormClient;
+    private io.agentscope.builder.web.contextopt.MainBotToolClient mainBotToolClient;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setMainBotToolClient(
+            io.agentscope.builder.web.contextopt.MainBotToolClient client) {
+        this.mainBotToolClient = client;
+    }
 
     /** Optional conversational create_bot tool (registered only when enabled). */
     @org.springframework.beans.factory.annotation.Autowired(required = false)
@@ -165,6 +173,12 @@ public class HarnessAgentBuildService {
             io.agentscope.builder.web.contextopt.BotManagementClient botManagementClient) {
         this.botManagementProperties = botManagementProperties;
         this.botManagementClient = botManagementClient;
+    }
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setCredentialFormClient(
+            io.agentscope.builder.web.contextopt.CredentialFormClient credentialFormClient) {
+        this.credentialFormClient = credentialFormClient;
     }
 
     @org.springframework.beans.factory.annotation.Autowired(required = false)
@@ -573,6 +587,7 @@ public class HarnessAgentBuildService {
         if (botManagementEnabled()) {
             b.middleware(
                     new io.agentscope.builder.web.contextopt.BotManagementGuidanceMiddleware());
+            b.middleware(new io.agentscope.builder.web.contextopt.MainBotToolRoutingMiddleware());
         }
         if (agentStateStore != null && managedEventLog != null) {
             b.middleware(
@@ -610,6 +625,50 @@ public class HarnessAgentBuildService {
                         .registerTool(
                                 new io.agentscope.builder.web.contextopt.BotManagementTools(
                                         botManagementClient, session.id()));
+                if (credentialFormClient != null) {
+                    agent.getToolkit()
+                            .registerTool(
+                                    new io.agentscope.builder.web.contextopt.CredentialFormTools(
+                                            credentialFormClient, session.id()));
+                }
+                if (mainBotToolClient != null && mainBotToolClient.isEnabled()) {
+                    agent.getToolkit()
+                            .registerTool(
+                                    new io.agentscope.builder.web.contextopt.MainBotOrgTools(
+                                            mainBotToolClient, session.id()));
+                    agent.getToolkit()
+                            .registerTool(
+                                    new io.agentscope.builder.web.contextopt.MainBotConnectorTools(
+                                            mainBotToolClient, session.id()));
+                    agent.getToolkit()
+                            .registerTool(
+                                    new io.agentscope.builder.web.contextopt.MainBotModelTools(
+                                            mainBotToolClient, session.id()));
+                    agent.getToolkit()
+                            .registerTool(
+                                    new io.agentscope.builder.web.contextopt.MainBotScheduleTools(
+                                            mainBotToolClient, session.id()));
+                    agent.getToolkit()
+                            .registerTool(
+                                    new io.agentscope.builder.web.contextopt.MainBotChannelTools(
+                                            mainBotToolClient, session.id()));
+                    agent.getToolkit()
+                            .registerTool(
+                                    new io.agentscope.builder.web.contextopt.MainBotDwsTools(
+                                            mainBotToolClient, session.id()));
+                    agent.getToolkit()
+                            .registerTool(
+                                    new io.agentscope.builder.web.contextopt.MainBotAdminOpsTools(
+                                            mainBotToolClient, session.id()));
+                    agent.getToolkit()
+                            .registerTool(
+                                    new io.agentscope.builder.web.contextopt.MainBotPlazaKbTools(
+                                            mainBotToolClient, session.id()));
+                    agent.getToolkit()
+                            .registerTool(
+                                    new io.agentscope.builder.web.contextopt.MainBotMemoryTools(
+                                            mainBotToolClient, session.id()));
+                }
             }
             if (webResearchTools != null && webResearchTools.isEnabled()) {
                 agent.getToolkit().registerTool(webResearchTools);

@@ -102,7 +102,7 @@ func TestConnectorTemplateHeadersMaskingAndPreserveOnUpdateDB(t *testing.T) {
 			WorkspaceRoot: t.TempDir(),
 		},
 		db:       db,
-		vaultKey: vaultKey("", jwtSecret),
+		vaultKey: vaultKey("test-product-vault-master-key", jwtSecret),
 	}
 	if err := seedUsers(ctx, db); err != nil {
 		t.Fatal(err)

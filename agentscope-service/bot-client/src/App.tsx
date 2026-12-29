@@ -1,9 +1,10 @@
 import { BotMemoryEvolutionPanel } from "./BotMemoryEvolutionPanel";
-import { TemplateCenterView } from "./TemplateCenterView";
 import { SharedKnowledgeView } from "./SharedKnowledgeView";
 import { BotSharedKnowledgeSection } from "./BotSharedKnowledgeSection";
-import { PublishTemplateModal } from "./PublishTemplateModal";
 import { ToolConfirmationCard, type ToolConfirmationBlock } from "./components/ToolConfirmationCard";
+import { ToolApprovalSettings } from "./components/ToolApprovalSettings";
+import { CredentialFormCard } from "./components/CredentialFormCard";
+import { anchorCredentialForms } from "./credentialFormPlacement";
 import { ToolConfirmationPopover } from "./components/ToolConfirmationPopover";
 import {
   abortPendingConfirmations,
@@ -38,7 +39,7 @@ import {
 import { BotConnectorsSection } from "./BotConnectorsSection";
 import { BotImChannelsSection } from "./BotImChannelsSection";
 import { useEffect, useRef, useState, type FormEvent } from "react";
-import { api, clearToken, getToken, setToken } from "./api";
+import { api, clearToken, getToken, listCredentialForms, type CredentialFormBlock, setToken } from "./api";
 import bgiSsoLogo from "./assets/bgi-sso-logo.png";
 import { claimSsoTicket, sharedSsoBoot } from "./ssoBoot";
 import { startSerialPolling } from "./polling";
@@ -57,6 +58,7 @@ import {
   mergeConsecutiveAssistantMessages,
   persistedCurrentTurnContent,
   suppressedHistoryBubbleIndexes,
+  naturalizeAssistantText,
 } from "./assistantBubbles";
 import { groupFaces } from "./groupAvatar";
 import { GroupAvatar, Sidebar, type View } from "./Sidebar";
@@ -72,6 +74,16 @@ function confirmationBlocks(content: unknown): ToolConfirmationBlock[] {
     (block): block is ToolConfirmationBlock =>
       Boolean(block && typeof block === "object" && (block as any).type === "tool_confirmation" && (block as any).toolUseId),
   );
+}
+
+
+function messageMentionsForm(msg: any, formId: string): boolean {
+  if (!formId || !msg) return false;
+  try {
+    return JSON.stringify(msg.content ?? "").includes(formId);
+  } catch {
+    return false;
+  }
 }
 
 function textOf(content: unknown): string {
@@ -150,7 +162,7 @@ function BotBubble({
 }) {
   const thinking = liveThinking ?? thinkingOf(content);
   const toolSteps = liveToolSteps ?? (hideToolSteps ? [] : toolStepsFromContent(content));
-  const text = liveText ?? textOf(content);
+  const text = naturalizeAssistantText(liveText ?? textOf(content));
   const turnErrors = running ? [] : errorBlocksOf(content);
   const [open, setOpen] = useState(Boolean(running));
 
@@ -407,6 +419,10 @@ export default function App() {
           setView({ kind: "model-config" });
           setNavOpen(false);
         }}
+        onToolApproval={() => {
+          setView({ kind: "tool-approval" });
+          setNavOpen(false);
+        }}
         onQuotaAudit={() => {
           setView({ kind: "quota-audit" });
           setNavOpen(false);
@@ -421,10 +437,6 @@ export default function App() {
         }}
         onChannelCenter={() => {
           setView({ kind: "channel-center", initialTab: "channels" });
-          setNavOpen(false);
-        }}
-        onTemplateCenter={() => {
-          setView({ kind: "template-center" });
           setNavOpen(false);
         }}
         onSharedKb={() => {
@@ -501,6 +513,12 @@ export default function App() {
             onBack={() => setView({ kind: "plaza" })}
           />
         ) : null}
+        {view.kind === "tool-approval" ? (
+          <ToolApprovalSettings
+            onBack={() => setView({ kind: "plaza" })}
+            onOpenAudit={canManageRoles(home?.user) ? () => setView({ kind: "quota-audit" }) : undefined}
+          />
+        ) : null}
         {view.kind === "quota-audit" ? (
           <QuotaAuditView
             user={home?.user}
@@ -527,14 +545,6 @@ export default function App() {
             home={home}
             initialTab={view.initialTab || "channels"}
             onBack={() => setView({ kind: "plaza" })}
-          />
-        ) : null}
-        {view.kind === "template-center" ? (
-          <TemplateCenterView
-            home={home}
-            onBack={() => setView({ kind: "plaza" })}
-            onRefresh={() => refresh()}
-            onOpenBot={(agentId) => setView({ kind: "bot", agentId })}
           />
         ) : null}
         {view.kind === "shared-kb" ? (
@@ -829,21 +839,6 @@ function Plaza({
           ))}
         </div>
       ) : null}
-      <div className="row-actions u-mb-20">
-        {templates.map((tpl) => (
-          <button
-            className="chip"
-            key={tpl.id}
-            onClick={() => run(async () => {
-              const created = await api.createBot(tpl.id, tpl.name);
-              await onRefresh();
-              onOpenBot(created.agent_id);
-            })}
-          >
-            创建{tpl.name}
-          </button>
-        ))}
-      </div>
       {canReview && reviews.length ? (
         <div className="block">
           <h3>待审核</h3>
@@ -965,6 +960,23 @@ function BotChat({
   const [liveText, setLiveText] = useState("");
   const [liveToolSteps, setLiveToolSteps] = useState<ToolStep[]>([]);
   const [liveConfirmations, setLiveConfirmations] = useState<ToolConfirmationBlock[]>([]);
+  const [credentialForms, setCredentialForms] = useState<CredentialFormBlock[]>([]);
+  useEffect(() => {
+    let alive = true;
+    const loadForms = () => {
+      listCredentialForms(agentId)
+        .then((res) => {
+          if (alive && Array.isArray(res?.items)) setCredentialForms(res.items);
+        })
+        .catch(() => {});
+    };
+    loadForms();
+    const timer = window.setInterval(loadForms, 3000);
+    return () => {
+      alive = false;
+      window.clearInterval(timer);
+    };
+  }, [agentId]);
   const [confirmPopoverCollapsed, setConfirmPopoverCollapsed] = useState(false);
   const [plusOpen, setPlusOpen] = useState(false);
   const [renaming, setRenaming] = useState(false);
@@ -1403,7 +1415,9 @@ function BotChat({
         // 本轮仍在进行（运行中，或 live 气泡仍在显示本轮内容）时，抑制本轮已落库 assistant 的重复气泡本身；
         // 该消息下的确认卡与 MCP App 仍照常渲染。
         const suppressedBubbles = currentTurnSuppressed;
+        const credentialPlacement = anchorCredentialForms(messages, credentialForms);
         return messages.map((msg, index) => {
+          if (msg.credentialBoundary) return null;
           const mine = msg.role === "user" || msg.name === "user";
           const suppressBubble = !mine && suppressedBubbles.has(index);
           const confirmations = mine ? [] : confirmationBlocks(msg.content);
@@ -1430,6 +1444,15 @@ function BotChat({
                       onDecide={handleToolDecision}
                       dockManaged
                       onFocusDock={() => setConfirmPopoverCollapsed(false)}
+                    />
+                  ))}
+                  {(credentialPlacement.anchored.get(index) || []).map((cf) => (
+                    <CredentialFormCard
+                      key={`anchored-${cf.formId}`}
+                      item={cf}
+                      onUpdated={(upd) =>
+                        setCredentialForms((prev) => prev.map((x) => (x.formId === upd.formId ? upd : x)))
+                      }
                     />
                   ))}
                   {mcpTools.map((tool, toolIndex) => (
@@ -1589,6 +1612,22 @@ function BotChat({
             </div>
           );
         })() : null}
+        {anchorCredentialForms(messages, credentialForms).unanchored.length ? (
+          <div className="row">
+            <Avatar name={detail?.name || "B"} url={detail?.profile?.avatar_url} />
+            <div className="bot-stack">
+              {anchorCredentialForms(messages, credentialForms).unanchored.map((cf) => (
+                <CredentialFormCard
+                  key={cf.formId}
+                  item={cf}
+                  onUpdated={(upd) =>
+                    setCredentialForms((prev) => prev.map((x) => (x.formId === upd.formId ? upd : x)))
+                  }
+                />
+              ))}
+            </div>
+          </div>
+        ) : null}
         {compressNotices.length ? (
           <div className="compress-notice-list" aria-live="polite">
             {compressNotices.map((notice) => (
@@ -2338,21 +2377,6 @@ function Detail({
             <div className="block">
               <h3>关于</h3>
               <div className="muted">{detail?.profile?.summary || detail?.system_prompt || "选择左侧会话查看详情。"}</div>
-              {view.kind === "bot" && detail ? (
-                <>
-                  <button
-                    type="button"
-                    className="tk-btn-soft tk-drawer-publish-btn"
-                    onClick={() => {
-                      setPublishNotice("");
-                      setPublishModalOpen(true);
-                    }}
-                  >
-                    发布为模板
-                  </button>
-                  {publishNotice ? <div className="tk-alert tk-alert-success">{publishNotice}</div> : null}
-                </>
-              ) : null}
             </div>
             {view.kind === "bot" ? (
               <div className="block">
@@ -2819,21 +2843,6 @@ function Detail({
           </div>
         ) : null}
       </div>
-      {publishModalOpen && view.kind === "bot" && detail ? (
-        <PublishTemplateModal
-          detail={detail}
-          actorTier={
-            (home?.user?.enterprise_roles || []).includes("admin")
-              ? "admin"
-              : (home?.user?.enterprise_roles || []).includes("bot_admin")
-                ? "bot_admin"
-                : "member"
-          }
-          actorDepartment={String(home?.user?.department || "")}
-          onClose={() => setPublishModalOpen(false)}
-          onPublished={(tplName) => setPublishNotice(`已发布模板「${tplName}」到模板中心`)}
-        />
-      ) : null}
     </aside>
   );
 }

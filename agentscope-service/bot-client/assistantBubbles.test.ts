@@ -5,6 +5,7 @@ import {
   mergeThinkingText,
   persistedCurrentTurnContent,
   suppressedHistoryBubbleIndexes,
+  naturalizeAssistantText,
 } from "./src/assistantBubbles.ts";
 
 const user = (id: string, text: string) => ({ id, role: "user", name: "user", content: [{ type: "text", text }] });
@@ -132,4 +133,13 @@ test("App.tsx 接线：抑制时仍渲染确认卡与 MCP App，收尾与中断�
   const interruptBlock = src.slice(interrupt, interrupt + 1400);
   assert.ok(interruptBlock.indexOf("await load(false)") < interruptBlock.indexOf('setLiveThinking("")'));
   assert.ok(interruptBlock.indexOf('setLiveThinking("")') < interruptBlock.indexOf("setBusy(false)"));
+});
+
+test("对话正文中的工具 JSON 改写成自然语言", () => {
+  const raw = '华大知识库个人连接器已保存，连通性测试返回："{\"tested\":true,\"ok\":true,\"testStatus\":\"passed\",\"testMessage\":\"连通正常 · 2 个工具\",\"toolCount\":2}"';
+  const text = naturalizeAssistantText(raw);
+  assert.equal(text.includes("{"), false);
+  assert.equal(text.includes("tested"), false);
+  assert.match(text, /连通性测试通过/);
+  assert.equal(naturalizeAssistantText("已创建定时任务「每日战略简报」。"), "已创建定时任务「每日战略简报」。");
 });

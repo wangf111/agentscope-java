@@ -18,11 +18,11 @@ export type View =
   | { kind: "admin-roles" }
   | { kind: "usage" }
   | { kind: "model-config" }
+  | { kind: "tool-approval" }
   | { kind: "quota-audit" }
   | { kind: "desktop-releases" }
   | { kind: "user-memory" }
   | { kind: "channel-center"; initialTab?: "channels" | "targets" }
-  | { kind: "template-center" }
   | { kind: "shared-kb" }
   | { kind: "bot"; agentId: string }
   | { kind: "group"; groupId: string }
@@ -119,11 +119,11 @@ export function Sidebar({
   onAdminRoles,
   onUsage,
   onModelConfig,
+  onToolApproval,
   onQuotaAudit,
   onDesktopReleases,
   onUserMemory,
   onChannelCenter,
-  onTemplateCenter,
   onSharedKb,
   onOpen,
   onRefresh,
@@ -137,11 +137,11 @@ export function Sidebar({
   onAdminRoles?: () => void;
   onUsage?: () => void;
   onModelConfig?: () => void;
+  onToolApproval?: () => void;
   onQuotaAudit?: () => void;
   onDesktopReleases?: () => void;
   onUserMemory?: () => void;
   onChannelCenter?: () => void;
-  onTemplateCenter?: () => void;
   onSharedKb?: () => void;
   onOpen: (view: View) => void;
   onRefresh: () => Promise<void>;
@@ -162,8 +162,6 @@ export function Sidebar({
     | { kind: "prompt"; title: string; initialValue: string; onConfirm: (val: string) => Promise<void> }
   >(null);
   const [uiDialogInput, setUiDialogInput] = useState("");
-  const [templates, setTemplates] = useState<any[]>([]);
-  const [templateId, setTemplateId] = useState("");
   const [botName, setBotName] = useState("");
   const [avatarColor, setAvatarColor] = useState(AVATAR_COLORS[7]);
   const [creating, setCreating] = useState(false);
@@ -199,17 +197,10 @@ export function Sidebar({
     };
   }, [menu]);
 
-  async function openCreate() {
+  function openCreate() {
     setCreateError("");
     setBotName("");
     setCreateOpen(true);
-    try {
-      const items = (await api.templates()).items || [];
-      setTemplates(items);
-      if (items[0]) setTemplateId(items[0].id);
-    } catch (err) {
-      setCreateError(err instanceof Error ? err.message : "模板加载失败");
-    }
   }
 
 
@@ -228,11 +219,11 @@ export function Sidebar({
   }, [createOpen, groupOpen, searching]);
 
   async function createBot() {
-    if (!templateId || !botName.trim()) return;
+    if (!botName.trim()) return;
     setCreating(true);
     setCreateError("");
     try {
-      const created = await api.createBot(templateId, botName.trim());
+      const created = await api.createBot(botName.trim());
       await api.updateBot(created.agent_id, { avatar_url: colorAvatar(botName.trim(), avatarColor) });
       await onRefresh();
       setCreateOpen(false);
@@ -582,13 +573,6 @@ export function Sidebar({
                 />
               ))}
             </div>
-            {templates.length ? (
-              <select className="field" value={templateId} onChange={(e) => setTemplateId(e.target.value)}>
-                {templates.map((tpl) => (
-                  <option key={tpl.id} value={tpl.id}>{tpl.name} · {tpl.summary}</option>
-                ))}
-              </select>
-            ) : null}
             <div className="sheet-foot">
               <button className="ghost-btn" onClick={() => setCreateOpen(false)}>取消</button>
               <button className="primary" disabled={creating || !botName.trim()} onClick={createBot}>{creating ? "创建中…" : "创建"}</button>
@@ -874,10 +858,10 @@ export function Sidebar({
           connectors: onConnectors,
           "channel-center": onChannelCenter,
           "user-memory": onUserMemory,
-          "template-center": onTemplateCenter,
           "shared-kb": onSharedKb,
           "model-config": onModelConfig,
           usage: onUsage,
+          "tool-approval": onToolApproval,
           "quota-audit": onQuotaAudit,
           "admin-roles": onAdminRoles,
           "desktop-releases": onDesktopReleases,

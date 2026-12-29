@@ -1,3 +1,4 @@
+import { resolveControlPlaneBase, resolveGatewayBase, resolveAdapterPort, resolveAdapterBase } from "./control-plane-base.mjs";
 import http from "node:http";
 import fs from "node:fs";
 import path from "node:path";
@@ -143,6 +144,9 @@ import { DelegationRunner } from "./delegation-runner.mjs";
 import { handleBotCommMcpRequest } from "./bot-comm-mcp.mjs";
 import { createPrimaryBotService } from "./primary-bot.mjs";
 import { CREATE_BOT_PATH, createBotManagementService, handleBotManagementRequest } from "./bot-management.mjs";
+import { TOOL_APPROVAL_EVALUATE_PATH, handleInternalToolApprovalEvaluate, handleToolApprovalBrowserRoute } from "./tool-approval.mjs";
+import { MAIN_BOT_TOOL_EXECUTE_PATH, handleInternalMainBotToolExecute } from "./main-bot-tools.mjs";
+import { handleInternalCredentialFormRoute, handleCredentialFormBrowserRoute } from "./credential-form-routes.mjs";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(__dirname, "..");
@@ -151,7 +155,7 @@ const dingtalkBriefingControl = createDingtalkBriefingControlClient();
 const dwsAvatarControl = createDwsAvatarControlClient();
 const DATA_DIR = process.env.BOT_DATA_DIR || path.join(ROOT, "data");
 const desktopReleases = createDesktopReleaseManager({ dataDir: DATA_DIR });
-const PORT = Number(process.env.BOT_ADAPTER_PORT || 52775);
+const PORT = resolveAdapterPort();
 const ADMIN_USER = process.env.JAVA_ADMIN_USERNAME || "admin";
 const ADMIN_PASSWORD = process.env.JAVA_ADMIN_PASSWORD || "admin";
 
@@ -346,7 +350,7 @@ const primaryBotService = createPrimaryBotService({
 });
 
 async function lookupControlSessionForBotManagement(sessionId) {
-  const base = String(process.env.JAVA_CONTROL_BASE || process.env.PLAZA_CONTROL_BASE || "http://localhost:8081").replace(/\/+$/, "");
+  const base = resolveControlPlaneBase();
   const token = process.env.BUILDER_INTERNAL_TOKEN || "";
   if (!token) return null;
   const response = await fetch(`${base}/api/internal/sessions/${encodeURIComponent(sessionId)}/available-bots`, {
@@ -402,7 +406,9 @@ async function sessionPolluted(token, sessionId) {
     return events.some((item) => {
       if (item.eventType !== "user.message" || !isInternalTurn(item.content)) return false;
       // Delegation wake is an internal trigger inside the original 1:1 chat, not a scoped pollution.
-      return !String(item.content || "").includes("[DELEGATION_WAKE]");
+      const text = String(item.content || "");
+      // 凭证卡片保存后的续跑同样是原会话内的内部触发，不应让会话被判定为污染而另开会话。
+      return !text.includes("[DELEGATION_WAKE]") && !text.includes("[CREDENTIAL_FORM_SAVED]");
     });
   } catch {
     return false;
@@ -810,7 +816,7 @@ async function proxyMcpAppResolve(req, res, user, runtimeSessionId, search, tool
   let contentType = null;
   try {
     const upstream = await fetch(
-      `${process.env.JAVA_BASE || "http://localhost:28080"}/api/sessions/${encodeURIComponent(runtimeSessionId)}/mcp-apps/resolve${search}`,
+      `${resolveGatewayBase()}/api/sessions/${encodeURIComponent(runtimeSessionId)}/mcp-apps/resolve${search}`,
       {
         method: "GET",
         headers: {
@@ -835,7 +841,7 @@ async function proxyMcpAppResolve(req, res, user, runtimeSessionId, search, tool
 }
 
 async function proxyJava(req, res, user, pathname, search = "", optionalResource = false) {
-  const upstream = await fetch(`${process.env.JAVA_BASE || "http://localhost:28080"}${pathname}${search}`, {
+  const upstream = await fetch(`${resolveGatewayBase()}${pathname}${search}`, {
     method: req.method,
     headers: {
       Authorization: `Bearer ${user.token}`,
@@ -937,13 +943,44 @@ async function loginSsoUser(profile) {
   return login;
 }
 
+// M2/M3：读取控制面 plaza KV 中登记的用户个人主 Bot（user_primary_bot）。
+async function resolvePersistedPrimaryBotId(userId) {
+  if (!plazaDb || !userId) return "";
+  const kv = await plazaDb.listKV("user_primary_bot");
+  const items = kv?.items && typeof kv.items === "object" ? kv.items : kv;
+  let value = items?.[String(userId)];
+  if (typeof value === "string" && value.trim().startsWith("{")) {
+    try { value = JSON.parse(value); } catch {}
+  }
+  const id = typeof value === "string" ? value : value?.primary_bot_id;
+  return String(id || "");
+}
+
+// M3：凭证卡片保存后，向原会话发送一条内部续跑消息（前端隐藏），由智能体调用 test_global_connector 并在同一会话汇报结果。
+async function continueCredentialFormInSession(user, sessionId, info) {
+  const sid = String(sessionId || "").trim();
+  if (!sid || !user?.token) return false;
+  const entries = Object.values(store.state.sessions || {});
+  const mapped = entries.find((item) => item && (item.sessionId === sid || item.runtimeSessionId === sid));
+  if (!mapped?.chatId) return false;
+  const parts = [
+    "[CREDENTIAL_FORM_SAVED] 用户已通过安全凭证卡片保存「" + String(info?.targetName || "连接器") + "」的凭证。",
+    "form_id=" + String(info?.formId || ""),
+    "credential_ref=" + String(info?.credentialRef || ""),
+  ];
+  if (info?.targetId) parts.push("connector_id=" + String(info.targetId));
+  parts.push("请调用 test_global_connector 测试该连接器连通性，并在本会话中向用户汇报脱敏后的结果。不要索要或复述任何密钥。");
+  await sendTurn(user.token, mapped.chatId, parts.join(" "));
+  return true;
+}
+
 async function handle(req, res) {
   const url = new URL(req.url, `http://${req.headers.host}`);
   const { pathname } = url;
   const method = req.method || "GET";
 
   if (method === "GET" && pathname === "/health") {
-    json(res, 200, { ok: true, pg_plaza: Boolean(plazaDb), java: process.env.JAVA_BASE || "http://localhost:28080" });
+    json(res, 200, { ok: true, pg_plaza: Boolean(plazaDb), java: resolveGatewayBase() });
     return;
   }
 
@@ -958,6 +995,29 @@ async function handle(req, res) {
       readJson,
       json,
     });
+    return;
+  }
+
+  // 数据面内部调用（X-Builder-Internal-Token 鉴权），必须在浏览器登录校验之前处理。
+  if (pathname === TOOL_APPROVAL_EVALUATE_PATH && method === "POST") {
+    await handleInternalToolApprovalEvaluate({ req, res, readBody: readJson, json, botManagementService, store, resolvePrimaryBotId: resolvePersistedPrimaryBotId });
+    return;
+  }
+  if (pathname === MAIN_BOT_TOOL_EXECUTE_PATH && method === "POST") {
+    await handleInternalMainBotToolExecute({
+      req,
+      res,
+      readBody: readJson,
+      json,
+      botManagementService,
+      store,
+      resolvePrimaryBotId: resolvePersistedPrimaryBotId,
+      getUserToken: (uid) => usersById.get(String(uid))?.token || "",
+      adapterBaseUrl: resolveAdapterBase(req),
+    });
+    return;
+  }
+  if (await handleInternalCredentialFormRoute({ req, res, pathname, method, url, readBody: readJson, json, botManagementService, store, getUserToken: (uid) => usersById.get(String(uid))?.token || "", getAdminToken: () => getAistioAdminToken() })) {
     return;
   }
 
@@ -1288,6 +1348,14 @@ async function handle(req, res) {
   if (await handleBotPortalRoute({ req, res, url, pathname, method, user, plazaDb, json, fail, readJson, requireRole, assertVisibleBot })) {
     return;
   }
+  if (await handleCredentialFormBrowserRoute({ req, res, pathname, method, url, user, readBody: readJson, json, getUserToken: (uid) => usersById.get(String(uid))?.token || "", getAdminToken: () => getAistioAdminToken(), continueInSession: continueCredentialFormInSession })) {
+    return;
+  }
+
+  if (await handleToolApprovalBrowserRoute({ req, res, pathname, method, user, readBody: readJson, json })) {
+    return;
+  }
+
   if (await handleBotMemoryRoute({ req, res, url, pathname, method, user, plazaDb, json, fail, readJson, assertVisibleBot })) {
     return;
   }
@@ -1648,9 +1716,13 @@ async function handle(req, res) {
   if (method === "POST" && pathname === "/bot-plaza/bots") {
     const canManagePublic = hasEnterpriseRole(user, "bot_admin", "admin");
     const body = await readJson(req);
-    const template = store.state.templates.find((item) => item.id === body.template_id);
-    if (!template) return fail(res, 404, "模板不存在");
-    const name = body.name || template.name;
+    const hasTemplateId = typeof body.template_id === "string" && body.template_id.trim() !== "";
+    const template = hasTemplateId
+      ? store.state.templates.find((item) => item.id === body.template_id)
+      : null;
+    if (hasTemplateId && !template) return fail(res, 404, "模板不存在");
+    const name = String(body.name || template?.name || "").trim();
+    if (!name) return fail(res, 400, "Bot 名称不能为空");
     let model;
     try {
       const sample = (await visibleAgents(user))[0];
@@ -1663,15 +1735,15 @@ async function handle(req, res) {
       : { "plaza.visibility": "private", "plaza.owner_id": String(user.id) };
     const created = await createAgent(user.token, {
       name,
-      description: template.summary,
-      system: template.system_prompt,
+      description: String(body.description ?? template?.summary ?? "").trim(),
+      system: String(body.system_prompt ?? body.system ?? template?.system_prompt ?? "").trim(),
       model,
       ...(labels ? { labels } : {}),
     });
     if (!canManagePublic) {
       store.upsertProfile(created.id, user.id, {
-        summary: template.summary,
-        avatar_url: template.avatar_url || "",
+        summary: String(body.description ?? template?.summary ?? "").trim(),
+        avatar_url: template?.avatar_url || "",
         visibility: "private",
       }, { system: true });
       store.state.profiles[created.id].owner_id = String(user.id);
@@ -1684,7 +1756,7 @@ async function handle(req, res) {
         }).catch(() => undefined);
       }
     } else {
-      store.upsertProfile(created.id, user.id, { summary: template.summary, avatar_url: template.avatar_url || "" });
+      store.upsertProfile(created.id, user.id, { summary: String(body.description ?? template?.summary ?? "").trim(), avatar_url: template?.avatar_url || "" });
     }
     const session = await ensureChat(user, created.id, name);
     json(res, 200, {

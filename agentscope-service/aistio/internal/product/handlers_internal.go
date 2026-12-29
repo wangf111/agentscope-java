@@ -131,7 +131,9 @@ func (s *Server) internalResolveSession(c *gin.Context) {
 		a, aerr := s.loadAgent(c.Request.Context(), agentOwner, sess.AgentID)
 		if aerr == nil {
 			if snap == nil {
-				snap = a.toJSON()
+				m := a.toJSON()
+				m["mcpServers"] = parseJSONRaw(deref(a.McpServersJSON))
+				snap = m
 			}
 			if a.WorkspacePath != nil {
 				workspace = *a.WorkspacePath
@@ -973,7 +975,7 @@ func (s *Server) internalChannelsConfig(c *gin.Context) {
 			writeErr(c, http.StatusInternalServerError, err.Error())
 			return
 		}
-		cfg := ch.fullConfigJSON()
+		cfg := s.channelFullConfigJSON(ch)
 		delete(cfg, "channelId")
 		out[ch.ChannelID] = cfg
 	}
