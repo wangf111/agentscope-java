@@ -381,7 +381,20 @@ export function eventsToMessages(events, { includeInternal = false } = {}) {
       // 委派唤醒与凭证卡片保存后的续跑都要隐藏内部触发消息本身，但保留随后智能体的回复。
       const wakeOnly = internal && (marker.includes("[DELEGATION_WAKE]") || marker.includes("[CREDENTIAL_FORM_SAVED]"));
       skipInternal = internal && !wakeOnly;
-      if (internal) continue;
+      if (internal) {
+        // 隐藏续跑触发消息，但留下边界，避免续跑前后的 assistant 消息被合并成一个气泡。
+        if (marker.includes("[CREDENTIAL_FORM_SAVED]")) {
+          messages.push({
+            id: "credential-boundary-" + String(event.id || event.seq),
+            role: "system",
+            name: "credential-boundary",
+            credentialBoundary: true,
+            content: [],
+            created_at: event.occurredAt || "",
+          });
+        }
+        continue;
+      }
       messages.push({
         id: String(event.id || event.seq),
         role: "user",

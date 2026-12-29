@@ -118,6 +118,7 @@ func TestPrivateBotVisibilityAndDelegationIsolation(t *testing.T) {
 		return false
 	}
 
+	grantTestNamespaceDiscovery(t, s, staff1, staff2, admin)
 	b1, err := s.listVisibleBotsForUser(ctx, staff1, "")
 	if err != nil {
 		t.Fatal(err)

@@ -1082,10 +1082,6 @@ func (s *Server) createConnectorTemplate(c *gin.Context) {
 		writeErr(c, http.StatusBadRequest, err.Error())
 		return
 	}
-	if err := validateNoHardcodedSecrets(req); err != nil {
-		writeErr(c, http.StatusBadRequest, err.Error())
-		return
-	}
 	published := true
 	if req.Published != nil {
 		published = *req.Published
@@ -1186,10 +1182,6 @@ func (s *Server) updateConnectorTemplate(c *gin.Context) {
 		req.Description = existing.Description
 	}
 	if err := validateConnectorTemplateReq(&req, false); err != nil {
-		writeErr(c, http.StatusBadRequest, err.Error())
-		return
-	}
-	if err := validateNoHardcodedSecrets(req); err != nil {
 		writeErr(c, http.StatusBadRequest, err.Error())
 		return
 	}

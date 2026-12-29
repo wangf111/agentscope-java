@@ -76,6 +76,16 @@ function confirmationBlocks(content: unknown): ToolConfirmationBlock[] {
   );
 }
 
+
+function messageMentionsForm(msg: any, formId: string): boolean {
+  if (!formId || !msg) return false;
+  try {
+    return JSON.stringify(msg.content ?? "").includes(formId);
+  } catch {
+    return false;
+  }
+}
+
 function textOf(content: unknown): string {
   if (typeof content === "string") return content;
   if (Array.isArray(content)) {
@@ -1433,6 +1443,7 @@ function BotChat({
         // 该消息下的确认卡与 MCP App 仍照常渲染。
         const suppressedBubbles = currentTurnSuppressed;
         return messages.map((msg, index) => {
+          if (msg.credentialBoundary) return null;
           const mine = msg.role === "user" || msg.name === "user";
           const suppressBubble = !mine && suppressedBubbles.has(index);
           const confirmations = mine ? [] : confirmationBlocks(msg.content);
@@ -1459,6 +1470,15 @@ function BotChat({
                       onDecide={handleToolDecision}
                       dockManaged
                       onFocusDock={() => setConfirmPopoverCollapsed(false)}
+                    />
+                  ))}
+                  {credentialForms.filter((cf) => messageMentionsForm(msg, cf.formId)).map((cf) => (
+                    <CredentialFormCard
+                      key={`anchored-${cf.formId}`}
+                      item={cf}
+                      onUpdated={(upd) =>
+                        setCredentialForms((prev) => prev.map((x) => (x.formId === upd.formId ? upd : x)))
+                      }
                     />
                   ))}
                   {mcpTools.map((tool, toolIndex) => (
@@ -1618,11 +1638,11 @@ function BotChat({
             </div>
           );
         })() : null}
-        {credentialForms.length ? (
+        {credentialForms.some((cf) => !messages.some((msg) => messageMentionsForm(msg, cf.formId))) ? (
           <div className="row">
             <Avatar name={detail?.name || "B"} url={detail?.profile?.avatar_url} />
             <div className="bot-stack">
-              {credentialForms.map((cf) => (
+              {credentialForms.filter((cf) => !messages.some((msg) => messageMentionsForm(msg, cf.formId))).map((cf) => (
                 <CredentialFormCard
                   key={cf.formId}
                   item={cf}

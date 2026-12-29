@@ -128,6 +128,7 @@ func TestDingTalkInboundSpeakerAndPublicSpaceRouting(t *testing.T) {
 	}
 
 	s := &Server{db: db, cfg: DefaultConfig()}
+	ensureTestVaultMasterKey(s)
 	s.SetChannelWorkRuntime(&ChannelWorkRuntime{
 		Store: st,
 		Namespace: func(ctx context.Context, owner string) (*model.Namespace, error) {

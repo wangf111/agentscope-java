@@ -102,6 +102,10 @@ export function mergeConsecutiveAssistantMessages<T extends ChatMessageLike>(mes
   const out: T[] = [];
   for (const msg of messages || []) {
     const prev = out[out.length - 1];
+    if ((msg as { credentialBoundary?: boolean }).credentialBoundary || (prev as { credentialBoundary?: boolean } | undefined)?.credentialBoundary) {
+      out.push(msg);
+      continue;
+    }
     if (prev && isAssistantMessage(prev) && isAssistantMessage(msg)) {
       out[out.length - 1] = mergeAssistantPair(prev, msg) as T;
       continue;

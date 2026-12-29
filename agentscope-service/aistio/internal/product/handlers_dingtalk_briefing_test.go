@@ -373,6 +373,18 @@ func TestDingTalkBriefingTargets_RBAC_Encryption_Delivery_And_TimeoutIsolation(t
 		`, pair.id, pair.name, pair.owner); err != nil {
 			t.Fatalf("seed automation: %v", err)
 		}
+		// Store connections follow the role search_path, which prefers dp.automations when that schema exists.
+		var hasDP bool
+		_ = db.Pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM information_schema.tables WHERE table_schema='dp' AND table_name='automations')`).Scan(&hasDP)
+		if hasDP {
+			if _, err := db.Pool.Exec(ctx, `
+				INSERT INTO dp.automations (id, tenant, namespace, name, description, enabled, trigger_type, trigger_config, action_type, action_config, created_by_type, created_by_ref)
+				VALUES ($1, 'default', 'default', $2, 'test', true, 'cron', '{}'::jsonb, 'create_issue', '{}'::jsonb, 'human', $3)
+				ON CONFLICT (id) DO NOTHING
+			`, pair.id, pair.name, pair.owner); err != nil {
+				t.Fatalf("seed dp automation: %v", err)
+			}
+		}
 	}
 
 	var webhookHits atomic.Int32

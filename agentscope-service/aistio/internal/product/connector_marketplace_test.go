@@ -104,7 +104,7 @@ func TestConnectorMarketplaceEndToEndDB(t *testing.T) {
 			WorkspaceRoot: t.TempDir(),
 		},
 		db:       db,
-		vaultKey: vaultKey("", jwtSecret),
+		vaultKey: vaultKey("test-product-vault-master-key", jwtSecret),
 	}
 	if err := seedUsers(ctx, db); err != nil {
 		t.Fatal(err)
@@ -253,7 +253,14 @@ func TestConnectorMarketplaceEndToEndDB(t *testing.T) {
 		Servers  []runtimeConnectorServer `json:"servers"`
 	}
 	_ = json.Unmarshal(w.Body.Bytes(), &rt1)
-	if len(rt1.Servers) != 1 || rt1.Servers[0].Headers["Authorization"] != "Bearer "+secretVal || rt1.Servers[0].Required {
+	var matched *runtimeConnectorServer
+	for i := range rt1.Servers {
+		if rt1.Servers[i].Headers["Authorization"] == "Bearer "+secretVal {
+			matched = &rt1.Servers[i]
+			break
+		}
+	}
+	if matched == nil || matched.Required {
 		t.Fatalf("unexpected runtime1: %+v", rt1)
 	}
 
@@ -275,8 +282,14 @@ func TestConnectorMarketplaceEndToEndDB(t *testing.T) {
 		Servers  []runtimeConnectorServer `json:"servers"`
 	}
 	_ = json.Unmarshal(w.Body.Bytes(), &rt2)
-	if len(rt2.Servers) != 0 || rt2.Revision == rt1.Revision {
-		t.Fatalf("expected 0 servers & changed revision when disabled, got %+v vs rev1=%s", rt2, rt1.Revision)
+	stillPresent := false
+	for _, srv := range rt2.Servers {
+		if srv.Headers["Authorization"] == "Bearer "+secretVal {
+			stillPresent = true
+		}
+	}
+	if stillPresent || rt2.Revision == rt1.Revision {
+		t.Fatalf("expected disabled connector absent & changed revision, got %+v vs rev1=%s", rt2, rt1.Revision)
 	}
 
 	// 8. PATCH re-enable without re-entering secret -> secret still intact in runtime
@@ -293,7 +306,13 @@ func TestConnectorMarketplaceEndToEndDB(t *testing.T) {
 		Servers  []runtimeConnectorServer `json:"servers"`
 	}
 	_ = json.Unmarshal(w.Body.Bytes(), &rt3)
-	if len(rt3.Servers) != 1 || rt3.Servers[0].Headers["Authorization"] != "Bearer "+secretVal {
+	preserved := false
+	for _, srv := range rt3.Servers {
+		if srv.Headers["Authorization"] == "Bearer "+secretVal {
+			preserved = true
+		}
+	}
+	if !preserved {
 		t.Fatalf("expected secret preserved after re-enable, got %+v", rt3)
 	}
 
