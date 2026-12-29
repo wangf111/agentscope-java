@@ -333,6 +333,261 @@ export const TOOL_HANDLERS = {
     const data = await bff("GET", "/bot-plaza/bots/" + encodeURIComponent(targetId) + "/artifacts");
     return { ok: true, agent_id: targetId, items: data?.items || data?.files || [] };
   },
+  // === Category B: Connectors (28 tools; + test_global_connector = 29) ===
+  async list_connector_templates({ bff, args }) {
+    const inc = args.include_unpublished ? "?includeUnpublished=true" : "";
+    const data = await bff("GET", "/bot-plaza/connectors/templates" + inc);
+    const q = String(args.query || "").trim().toLowerCase();
+    const items = (data?.items || data?.templates || []).filter(
+      (t) => !q || String(t.name || t.displayName || "").toLowerCase().includes(q) || String(t.description || "").toLowerCase().includes(q),
+    );
+    return { ok: true, total: items.length, items: items.map((t) => ({ id: t.id, name: t.name || t.displayName, category: t.category || "", published: t.published })) };
+  },
+  async get_connector_template({ bff, args }) {
+    const data = await bff("GET", "/bot-plaza/connectors/templates?includeUnpublished=true");
+    const q = String(args.template || "").trim();
+    const hit = (data?.items || data?.templates || []).find((t) => String(t.id) === q || String(t.name || t.displayName || "").trim() === q);
+    if (!hit) throw Object.assign(new Error("未找到连接器模板：" + q), { status: 404 });
+    return { ok: true, template: hit };
+  },
+  async publish_connector_template({ bff, args }) {
+    const data = await bff("POST", "/bot-plaza/connectors/templates", {
+      name: String(args.name || "").trim(),
+      endpoint: String(args.endpoint || "").trim(),
+      category: String(args.category || "general").trim(),
+      description: String(args.description || "").trim(),
+    });
+    return { ok: true, template: data };
+  },
+  async set_connector_template_published({ bff, args }) {
+    const all = await bff("GET", "/bot-plaza/connectors/templates?includeUnpublished=true");
+    const q = String(args.template || "").trim();
+    const hit = (all?.items || all?.templates || []).find((t) => String(t.id) === q || String(t.name || "").trim() === q);
+    if (!hit) throw Object.assign(new Error("未找到连接器模板：" + q), { status: 404 });
+    const data = await bff("PUT", "/bot-plaza/connectors/templates/" + encodeURIComponent(hit.id), { ...hit, published: Boolean(args.published) });
+    return { ok: true, template_id: hit.id, published: Boolean(args.published), result: data };
+  },
+  async delete_connector_template({ bff, args }) {
+    const all = await bff("GET", "/bot-plaza/connectors/templates?includeUnpublished=true");
+    const q = String(args.template || "").trim();
+    const hit = (all?.items || all?.templates || []).find((t) => String(t.id) === q || String(t.name || "").trim() === q);
+    if (!hit) throw Object.assign(new Error("未找到连接器模板：" + q), { status: 404 });
+    const data = await bff("DELETE", "/bot-plaza/connectors/templates/" + encodeURIComponent(hit.id));
+    return { ok: true, deleted_template_id: hit.id, result: data };
+  },
+  async list_global_connectors({ bff, args }) {
+    const scope = ["all", "org", "personal"].includes(String(args.scope || "")) ? String(args.scope) : "all";
+    const data = await bff("GET", "/bot-plaza/global-connectors?scope=" + encodeURIComponent(scope));
+    const items = (data?.items || data?.connectors || []).map((c) => ({
+      id: c.id,
+      name: c.displayName || c.name || c.serverName || "",
+      scope: c.scope || (c.ownerUserId ? "personal" : "org"),
+      enabled: c.enabled !== false,
+      template_id: c.templateId || "",
+    }));
+    return { ok: true, scope, total: items.length, items };
+  },
+  async create_global_connector({ bff, args }) {
+    const data = await bff("POST", "/bot-plaza/global-connectors", {
+      scope: "org",
+      displayName: String(args.name || "").trim(),
+      templateId: String(args.template || "").trim() || undefined,
+      endpoint: String(args.endpoint || "").trim() || undefined,
+    });
+    return { ok: true, connector: data };
+  },
+  async create_personal_connector({ bff, args }) {
+    const data = await bff("POST", "/bot-plaza/global-connectors", {
+      scope: "personal",
+      displayName: String(args.name || "").trim(),
+      templateId: String(args.template || "").trim() || undefined,
+      endpoint: String(args.endpoint || "").trim() || undefined,
+    });
+    return { ok: true, connector: data };
+  },
+  async update_global_connector({ bff, args }) {
+    const list = await bff("GET", "/bot-plaza/global-connectors?scope=org");
+    const q = String(args.connector || "").trim();
+    const hit = (list?.items || list?.connectors || []).find((c) => String(c.id) === q || String(c.displayName || c.name || "").trim() === q);
+    if (!hit) throw Object.assign(new Error("未找到企业连接器：" + q), { status: 404 });
+    const body = {};
+    if (args.name) body.displayName = String(args.name).trim();
+    if (args.endpoint) body.endpoint = String(args.endpoint).trim();
+    const data = await bff("PATCH", "/bot-plaza/global-connectors/" + encodeURIComponent(hit.id), body);
+    return { ok: true, connector_id: hit.id, result: data };
+  },
+  async update_personal_connector({ bff, args }) {
+    const list = await bff("GET", "/bot-plaza/global-connectors?scope=personal");
+    const q = String(args.connector || "").trim();
+    const hit = (list?.items || list?.connectors || []).find((c) => String(c.id) === q || String(c.displayName || c.name || "").trim() === q);
+    if (!hit) throw Object.assign(new Error("未找到个人连接器：" + q), { status: 404 });
+    const body = {};
+    if (args.name) body.displayName = String(args.name).trim();
+    if (args.endpoint) body.endpoint = String(args.endpoint).trim();
+    const data = await bff("PATCH", "/bot-plaza/global-connectors/" + encodeURIComponent(hit.id), body);
+    return { ok: true, connector_id: hit.id, result: data };
+  },
+  async set_global_connector_enabled({ bff, args }) {
+    const list = await bff("GET", "/bot-plaza/global-connectors?scope=all");
+    const q = String(args.connector || "").trim();
+    const hit = (list?.items || list?.connectors || []).find((c) => String(c.id) === q || String(c.displayName || c.name || "").trim() === q);
+    if (!hit) throw Object.assign(new Error("未找到连接器：" + q), { status: 404 });
+    const data = await bff("PATCH", "/bot-plaza/global-connectors/" + encodeURIComponent(hit.id), { enabled: Boolean(args.enabled) });
+    return { ok: true, connector_id: hit.id, enabled: Boolean(args.enabled), result: data };
+  },
+  async delete_global_connector({ bff, args }) {
+    const list = await bff("GET", "/bot-plaza/global-connectors?scope=all");
+    const q = String(args.connector || "").trim();
+    const hit = (list?.items || list?.connectors || []).find((c) => String(c.id) === q || String(c.displayName || c.name || "").trim() === q);
+    if (!hit) throw Object.assign(new Error("未找到连接器：" + q), { status: 404 });
+    const data = await bff("DELETE", "/bot-plaza/global-connectors/" + encodeURIComponent(hit.id));
+    return { ok: true, deleted_connector_id: hit.id, result: data };
+  },
+  async get_bot_connector_policy({ bff, args, agentId }) {
+    const targetId = await resolveBotId(bff, args.bot, agentId);
+    const data = await bff("GET", "/bot-plaza/bots/" + encodeURIComponent(targetId) + "/connector-policy");
+    return { ok: true, agent_id: targetId, policy: data };
+  },
+  async set_bot_connector_allowlist({ bff, args, agentId }) {
+    const targetId = await resolveBotId(bff, args.bot, agentId);
+    const wanted = splitCsv(args.connectors);
+    if (wanted.length === 0) throw Object.assign(new Error("请至少指定 1 个允许的连接器"), { status: 400 });
+    const all = await bff("GET", "/bot-plaza/global-connectors?scope=all");
+    const list = all?.items || all?.connectors || [];
+    const allowedIds = [];
+    for (const w of wanted) {
+      const hit =
+        list.find((c) => String(c.id) === w) ||
+        list.find((c) => String(c.displayName || c.name || c.serverName || "").trim() === w) ||
+        list.find((c) => String(c.displayName || c.name || c.serverName || "").toLowerCase().includes(w.toLowerCase()));
+      if (!hit) throw Object.assign(new Error("未找到连接器：" + w), { status: 404 });
+      allowedIds.push(hit.id);
+    }
+    const data = await bff("PUT", "/bot-plaza/bots/" + encodeURIComponent(targetId) + "/connector-policy", {
+      mode: "allowlist",
+      allowedGlobalConnectorIds: allowedIds,
+    });
+    return { ok: true, agent_id: targetId, mode: "allowlist", allowed_ids: allowedIds, policy: data };
+  },
+  async reset_bot_connector_policy({ bff, args, agentId }) {
+    const targetId = await resolveBotId(bff, args.bot, agentId);
+    const data = await bff("PUT", "/bot-plaza/bots/" + encodeURIComponent(targetId) + "/connector-policy", {
+      mode: "inherit_all",
+      allowedGlobalConnectorIds: [],
+    });
+    return { ok: true, agent_id: targetId, mode: "inherit_all", policy: data };
+  },
+  async list_bot_connectors({ bff, args, agentId }) {
+    const targetId = await resolveBotId(bff, args.bot, agentId);
+    const [bindings, policy, globals] = await Promise.all([
+      bff("GET", "/bot-plaza/bots/" + encodeURIComponent(targetId) + "/connectors"),
+      bff("GET", "/bot-plaza/bots/" + encodeURIComponent(targetId) + "/connector-policy").catch(() => null),
+      bff("GET", "/bot-plaza/global-connectors?scope=all").catch(() => ({ items: [] })),
+    ]);
+    return {
+      ok: true,
+      agent_id: targetId,
+      policy,
+      bindings: bindings?.items || bindings?.connectors || [],
+      global_connectors: (globals?.items || globals?.connectors || []).map((c) => ({
+        id: c.id,
+        name: c.displayName || c.name || "",
+        scope: c.scope || "",
+        enabled: c.enabled !== false,
+      })),
+    };
+  },
+  async add_bot_connector_binding({ bff, args, agentId }) {
+    const targetId = await resolveBotId(bff, args.bot, agentId);
+    const data = await bff("POST", "/bot-plaza/bots/" + encodeURIComponent(targetId) + "/connectors", {
+      templateId: String(args.template || "").trim(),
+      serverName: String(args.server_name || "").trim() || undefined,
+    });
+    return { ok: true, agent_id: targetId, binding: data };
+  },
+  async set_bot_connector_binding_enabled({ bff, args, agentId }) {
+    const targetId = await resolveBotId(bff, args.bot, agentId);
+    const bid = String(args.binding_id || "").trim();
+    const data = await bff("PATCH", "/bot-plaza/bots/" + encodeURIComponent(targetId) + "/connectors/" + encodeURIComponent(bid), {
+      enabled: Boolean(args.enabled),
+    });
+    return { ok: true, agent_id: targetId, binding_id: bid, enabled: Boolean(args.enabled), result: data };
+  },
+  async update_bot_connector_binding({ bff, args, agentId }) {
+    const targetId = await resolveBotId(bff, args.bot, agentId);
+    const bid = String(args.binding_id || "").trim();
+    const body = {};
+    if (args.server_name) body.serverName = String(args.server_name).trim();
+    const data = await bff("PATCH", "/bot-plaza/bots/" + encodeURIComponent(targetId) + "/connectors/" + encodeURIComponent(bid), body);
+    return { ok: true, agent_id: targetId, binding_id: bid, result: data };
+  },
+  async remove_bot_connector_binding({ bff, args, agentId }) {
+    const targetId = await resolveBotId(bff, args.bot, agentId);
+    const bid = String(args.binding_id || "").trim();
+    const data = await bff("DELETE", "/bot-plaza/bots/" + encodeURIComponent(targetId) + "/connectors/" + encodeURIComponent(bid));
+    return { ok: true, agent_id: targetId, deleted_binding_id: bid, result: data };
+  },
+  async list_bot_manual_mcp({ bff, args, agentId }) {
+    const targetId = await resolveBotId(bff, args.bot, agentId);
+    const data = await bff("GET", "/bot-plaza/bots/" + encodeURIComponent(targetId) + "/mcp");
+    return { ok: true, agent_id: targetId, mcp_servers: data?.mcp_servers || [] };
+  },
+  async save_bot_manual_mcp({ bff, args, agentId }) {
+    const targetId = await resolveBotId(bff, args.bot, agentId);
+    const url = String(args.url || "").trim();
+    if (/[?&](token|key|api_key|secret|access_token)=/i.test(url)) {
+      throw Object.assign(new Error("MCP 地址包含疑似凭证参数，请改用安全凭证卡片填写"), { status: 400 });
+    }
+    const existing = await bff("GET", "/bot-plaza/bots/" + encodeURIComponent(targetId) + "/mcp");
+    const list = Array.isArray(existing?.mcp_servers) ? [...existing.mcp_servers] : [];
+    const name = String(args.name || "").trim();
+    const idx = list.findIndex((x) => String(x?.name || "") === name);
+    const entry = { name, url, transport: String(args.transport || "streamable_http").trim() };
+    if (idx >= 0) list[idx] = entry;
+    else list.push(entry);
+    const data = await bff("PUT", "/bot-plaza/bots/" + encodeURIComponent(targetId) + "/mcp", { mcp_servers: list });
+    return { ok: true, agent_id: targetId, mcp_servers: data?.mcp_servers || list };
+  },
+  async delete_bot_manual_mcp({ bff, args, agentId }) {
+    const targetId = await resolveBotId(bff, args.bot, agentId);
+    const name = String(args.name || "").trim();
+    const existing = await bff("GET", "/bot-plaza/bots/" + encodeURIComponent(targetId) + "/mcp");
+    const list = (existing?.mcp_servers || []).filter((x) => String(x?.name || "") !== name);
+    const data = await bff("PUT", "/bot-plaza/bots/" + encodeURIComponent(targetId) + "/mcp", { mcp_servers: list });
+    return { ok: true, agent_id: targetId, deleted_name: name, mcp_servers: data?.mcp_servers || list };
+  },
+  async submit_connector_manifest({ bff, args }) {
+    const data = await bff("POST", "/bot-plaza/connectors/submissions", {
+      name: String(args.name || "").trim(),
+      endpoint: String(args.endpoint || "").trim(),
+      description: String(args.description || "").trim(),
+    });
+    return { ok: true, submission: data };
+  },
+  async list_my_connector_submissions({ bff }) {
+    const data = await bff("GET", "/bot-plaza/connectors/submissions/mine");
+    return { ok: true, items: data?.items || data?.submissions || [] };
+  },
+  async list_connector_submissions({ bff, args }) {
+    const st = String(args.status || "pending").trim();
+    const data = await bff("GET", "/bot-plaza/connectors/submissions?status=" + encodeURIComponent(st));
+    return { ok: true, status: st, items: data?.items || data?.submissions || [] };
+  },
+  async approve_connector_submission({ bff, args }) {
+    const sid = String(args.submission_id || "").trim();
+    const data = await bff("POST", "/bot-plaza/connectors/submissions/" + encodeURIComponent(sid) + "/approve", {
+      reviewNote: String(args.review_note || "").trim(),
+    });
+    return { ok: true, submission_id: sid, result: data };
+  },
+  async reject_connector_submission({ bff, args }) {
+    const sid = String(args.submission_id || "").trim();
+    const data = await bff("POST", "/bot-plaza/connectors/submissions/" + encodeURIComponent(sid) + "/reject", {
+      reviewNote: String(args.review_note || "").trim(),
+    });
+    return { ok: true, submission_id: sid, result: data };
+  },
+
 };
 
 export async function handleInternalMainBotToolExecute({

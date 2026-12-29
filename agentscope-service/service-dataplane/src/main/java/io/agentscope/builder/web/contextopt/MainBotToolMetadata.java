@@ -461,6 +461,287 @@ public final class MainBotToolMetadata {
                         false,
                         "any",
                         "personal"));
+        // Category B: Connectors
+        register(
+                m,
+                new Entry(
+                        "list_connector_templates",
+                        "查看连接器市场模板",
+                        "connector",
+                        DefaultApproval.NEVER_ASK,
+                        false,
+                        "any",
+                        "personal"));
+        register(
+                m,
+                new Entry(
+                        "get_connector_template",
+                        "查看连接器模板详情",
+                        "connector",
+                        DefaultApproval.NEVER_ASK,
+                        false,
+                        "any",
+                        "personal"));
+        register(
+                m,
+                new Entry(
+                        "publish_connector_template",
+                        "发布连接器模板",
+                        "connector",
+                        DefaultApproval.ALWAYS_ASK,
+                        false,
+                        "admin",
+                        "enterprise"));
+        register(
+                m,
+                new Entry(
+                        "set_connector_template_published",
+                        "上下架连接器模板",
+                        "connector",
+                        DefaultApproval.ALWAYS_ASK,
+                        false,
+                        "admin",
+                        "enterprise"));
+        register(
+                m,
+                new Entry(
+                        "delete_connector_template",
+                        "删除连接器模板",
+                        "connector",
+                        DefaultApproval.ALWAYS_ASK,
+                        true,
+                        "admin",
+                        "enterprise"));
+        register(
+                m,
+                new Entry(
+                        "list_global_connectors",
+                        "列出企业与个人连接器",
+                        "connector",
+                        DefaultApproval.NEVER_ASK,
+                        false,
+                        "any",
+                        "personal"));
+        register(
+                m,
+                new Entry(
+                        "create_global_connector",
+                        "创建企业公共连接器",
+                        "connector",
+                        DefaultApproval.ALWAYS_ASK,
+                        false,
+                        "admin",
+                        "enterprise"));
+        register(
+                m,
+                new Entry(
+                        "create_personal_connector",
+                        "创建个人连接器",
+                        "connector",
+                        DefaultApproval.ALWAYS_ASK,
+                        false,
+                        "any",
+                        "personal"));
+        register(
+                m,
+                new Entry(
+                        "update_global_connector",
+                        "更新企业公共连接器",
+                        "connector",
+                        DefaultApproval.ALWAYS_ASK,
+                        false,
+                        "admin",
+                        "enterprise"));
+        register(
+                m,
+                new Entry(
+                        "update_personal_connector",
+                        "更新个人连接器",
+                        "connector",
+                        DefaultApproval.AUTO_REVIEW,
+                        false,
+                        "owner",
+                        "personal"));
+        register(
+                m,
+                new Entry(
+                        "set_global_connector_enabled",
+                        "启停连接器",
+                        "connector",
+                        DefaultApproval.AUTO_REVIEW,
+                        false,
+                        "owner",
+                        "personal"));
+        register(
+                m,
+                new Entry(
+                        "delete_global_connector",
+                        "删除连接器",
+                        "connector",
+                        DefaultApproval.ALWAYS_ASK,
+                        true,
+                        "owner",
+                        "personal"));
+        register(
+                m,
+                new Entry(
+                        "get_bot_connector_policy",
+                        "查看 Bot 连接器策略",
+                        "connector",
+                        DefaultApproval.NEVER_ASK,
+                        false,
+                        "any",
+                        "personal"));
+        register(
+                m,
+                new Entry(
+                        "set_bot_connector_allowlist",
+                        "设置 Bot 连接器白名单",
+                        "connector",
+                        DefaultApproval.AUTO_REVIEW,
+                        false,
+                        "owner",
+                        "personal"));
+        register(
+                m,
+                new Entry(
+                        "reset_bot_connector_policy",
+                        "重置 Bot 连接器策略",
+                        "connector",
+                        DefaultApproval.AUTO_REVIEW,
+                        false,
+                        "owner",
+                        "personal"));
+        register(
+                m,
+                new Entry(
+                        "list_bot_connectors",
+                        "查看 Bot 连接器列表",
+                        "connector",
+                        DefaultApproval.NEVER_ASK,
+                        false,
+                        "any",
+                        "personal"));
+        register(
+                m,
+                new Entry(
+                        "add_bot_connector_binding",
+                        "添加 Bot 专属连接器",
+                        "connector",
+                        DefaultApproval.AUTO_REVIEW,
+                        false,
+                        "owner",
+                        "personal"));
+        register(
+                m,
+                new Entry(
+                        "set_bot_connector_binding_enabled",
+                        "启停 Bot 专属连接器",
+                        "connector",
+                        DefaultApproval.AUTO_REVIEW,
+                        false,
+                        "owner",
+                        "personal"));
+        register(
+                m,
+                new Entry(
+                        "update_bot_connector_binding",
+                        "更新 Bot 专属连接器",
+                        "connector",
+                        DefaultApproval.AUTO_REVIEW,
+                        false,
+                        "owner",
+                        "personal"));
+        register(
+                m,
+                new Entry(
+                        "remove_bot_connector_binding",
+                        "移除 Bot 专属连接器",
+                        "connector",
+                        DefaultApproval.ALWAYS_ASK,
+                        true,
+                        "owner",
+                        "personal"));
+        register(
+                m,
+                new Entry(
+                        "list_bot_manual_mcp",
+                        "查看 Bot 手动 MCP",
+                        "connector",
+                        DefaultApproval.NEVER_ASK,
+                        false,
+                        "any",
+                        "personal"));
+        register(
+                m,
+                new Entry(
+                        "save_bot_manual_mcp",
+                        "保存 Bot 手动 MCP",
+                        "connector",
+                        DefaultApproval.ALWAYS_ASK,
+                        false,
+                        "owner",
+                        "personal"));
+        register(
+                m,
+                new Entry(
+                        "delete_bot_manual_mcp",
+                        "删除 Bot 手动 MCP",
+                        "connector",
+                        DefaultApproval.ALWAYS_ASK,
+                        true,
+                        "owner",
+                        "personal"));
+        register(
+                m,
+                new Entry(
+                        "submit_connector_manifest",
+                        "提交连接器上架申请",
+                        "connector",
+                        DefaultApproval.AUTO_REVIEW,
+                        false,
+                        "any",
+                        "personal"));
+        register(
+                m,
+                new Entry(
+                        "list_my_connector_submissions",
+                        "查看我的连接器申请",
+                        "connector",
+                        DefaultApproval.NEVER_ASK,
+                        false,
+                        "any",
+                        "personal"));
+        register(
+                m,
+                new Entry(
+                        "list_connector_submissions",
+                        "查看待审连接器申请",
+                        "connector",
+                        DefaultApproval.NEVER_ASK,
+                        false,
+                        "admin",
+                        "enterprise"));
+        register(
+                m,
+                new Entry(
+                        "approve_connector_submission",
+                        "批准连接器上架申请",
+                        "connector",
+                        DefaultApproval.ALWAYS_ASK,
+                        false,
+                        "admin",
+                        "enterprise"));
+        register(
+                m,
+                new Entry(
+                        "reject_connector_submission",
+                        "驳回连接器上架申请",
+                        "connector",
+                        DefaultApproval.ALWAYS_ASK,
+                        false,
+                        "admin",
+                        "enterprise"));
         REGISTRY = Collections.unmodifiableMap(m);
     }
 
