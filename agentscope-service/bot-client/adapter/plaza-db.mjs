@@ -5,6 +5,9 @@ import fs from "node:fs";
 export class PlazaDbClient {
   constructor(options = {}) {
     this.baseUrl = resolveControlPlaneBase(process.env, options.baseUrl);
+    this.internalToken = String(
+      options.internalToken || process.env.BUILDER_INTERNAL_TOKEN || "",
+    );
     this.fetchImpl = options.fetchImpl || fetch;
   }
 
