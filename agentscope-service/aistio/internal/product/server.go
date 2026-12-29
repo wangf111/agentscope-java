@@ -30,6 +30,7 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
 	"github.com/spring-ai-alibaba/aistio/internal/dwsavatar"
+	"github.com/spring-ai-alibaba/aistio/internal/secretcrypto"
 )
 
 // Server is the product control plane module. It owns the `cp` schema and
@@ -111,6 +112,7 @@ type Server struct {
 	cfg                         Config
 	db                          *DB
 	vaultKey                    []byte
+	vaultKeyRing                *secretcrypto.KeyRing
 	teamContextLookup           TeamContextLookup
 	runtimePoolStatsProvider    RuntimePoolStatsProvider
 	executionContextLookup      ManagedExecutionContextLookup
@@ -204,7 +206,8 @@ func Open(ctx context.Context, cfg Config) (*Server, error) {
 	return &Server{
 		cfg:      cfg,
 		db:       db,
-		vaultKey: vaultKey(cfg.VaultMasterKey, cfg.JWTSecret),
+		vaultKey:     vaultKey(cfg.VaultMasterKey, cfg.JWTSecret),
+		vaultKeyRing: newVaultKeyRing(cfg.VaultMasterKey, cfg.JWTSecret),
 	}, nil
 }
 

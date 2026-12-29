@@ -110,7 +110,7 @@ func (a agentRow) toJSON() gin.H {
 		"model":                 model,
 		"maxIters":              a.MaxIters,
 		"tools":                 parseJSONRaw(deref(a.ToolsJSON)),
-		"mcpServers":            parseJSONRaw(deref(a.McpServersJSON)),
+		"mcpServers":            maskMCPServersAny(parseJSONRaw(deref(a.McpServersJSON))),
 		"skills":                parseJSONRaw(deref(a.SkillsJSON)),
 		"scope":                 "user",
 		"ownerId":               a.OwnerID,

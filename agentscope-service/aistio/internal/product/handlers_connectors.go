@@ -401,9 +401,9 @@ func builtinConnectorTemplates(now int64) []connectorTemplateRow {
 				{
 					Key:         "client_id",
 					Label:       "Client ID（可选）",
-					Type:        "text",
+					Type:        "password",
 					Required:    false,
-					Secret:      false,
+					Secret:      true,
 					Placeholder: "留空则使用服务端默认应用凭证",
 				},
 				{
@@ -931,14 +931,14 @@ func (s *Server) encryptConnectorSecrets(secrets map[string]string) ([]byte, err
 	if err != nil {
 		return nil, err
 	}
-	return encryptAESGCM(s.vaultKey, string(raw))
+	return s.encryptSecret(string(raw))
 }
 
 func (s *Server) decryptConnectorSecrets(ciphertext []byte) (map[string]string, error) {
 	if len(ciphertext) == 0 {
 		return map[string]string{}, nil
 	}
-	plain, err := decryptAESGCM(s.vaultKey, ciphertext)
+	plain, err := s.decryptSecret(ciphertext)
 	if err != nil {
 		return nil, err
 	}
@@ -1082,6 +1082,10 @@ func (s *Server) createConnectorTemplate(c *gin.Context) {
 		writeErr(c, http.StatusBadRequest, err.Error())
 		return
 	}
+	if err := validateNoHardcodedSecrets(req); err != nil {
+		writeErr(c, http.StatusBadRequest, err.Error())
+		return
+	}
 	published := true
 	if req.Published != nil {
 		published = *req.Published
@@ -1182,6 +1186,10 @@ func (s *Server) updateConnectorTemplate(c *gin.Context) {
 		req.Description = existing.Description
 	}
 	if err := validateConnectorTemplateReq(&req, false); err != nil {
+		writeErr(c, http.StatusBadRequest, err.Error())
+		return
+	}
+	if err := validateNoHardcodedSecrets(req); err != nil {
 		writeErr(c, http.StatusBadRequest, err.Error())
 		return
 	}

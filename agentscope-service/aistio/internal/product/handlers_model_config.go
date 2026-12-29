@@ -154,7 +154,7 @@ func (s *Server) encryptModelAPIKey(plain string) (string, string, error) {
 	if trimmed == "" {
 		return "", "", nil
 	}
-	ct, err := encryptAESGCM(s.vaultKey, trimmed)
+	ct, err := s.encryptSecret(trimmed)
 	if err != nil {
 		return "", "", err
 	}
@@ -170,7 +170,7 @@ func (s *Server) decryptModelAPIKey(ciphertextB64 string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	return decryptAESGCM(s.vaultKey, raw)
+	return s.decryptSecret(raw)
 }
 
 func (s *Server) isEnterpriseAdmin(ctx context.Context, userID string) (bool, error) {

@@ -278,7 +278,7 @@ func (s *Server) addCredential(c *gin.Context) {
 		writeTextErr(c, http.StatusBadRequest, "type, label, target, secret required")
 		return
 	}
-	ct, err := encryptAESGCM(s.vaultKey, req.Secret)
+	ct, err := s.encryptSecret(req.Secret)
 	if err != nil {
 		writeTextErr(c, http.StatusInternalServerError, err.Error())
 		return
@@ -325,7 +325,7 @@ func (s *Server) updateCredential(c *gin.Context) {
 		target = *req.Target
 	}
 	if req.Secret != nil && *req.Secret != "" {
-		ct, err := encryptAESGCM(s.vaultKey, *req.Secret)
+		ct, err := s.encryptSecret(*req.Secret)
 		if err != nil {
 			writeErr(c, http.StatusInternalServerError, err.Error())
 			return
@@ -372,7 +372,7 @@ func (s *Server) validateCredential(c *gin.Context) {
 	}
 	checks := gin.H{}
 	ok := true
-	secret, err := decryptAESGCM(s.vaultKey, ct)
+	secret, err := s.decryptSecret(ct)
 	if err != nil || strings.TrimSpace(secret) == "" {
 		checks["decrypt"] = "failed"
 		ok = false
@@ -443,7 +443,7 @@ func (s *Server) resolveVaultCredentials(ctx context.Context, vaultIDs []string,
 				rows.Close()
 				return nil, err
 			}
-			secret, err := decryptAESGCM(s.vaultKey, ct)
+			secret, err := s.decryptSecret(ct)
 			if err != nil {
 				rows.Close()
 				return nil, fmt.Errorf("credential unavailable")

@@ -18,17 +18,74 @@ import (
 	"crypto/sha256"
 	"encoding/base64"
 	"fmt"
+	"strings"
 
 	"github.com/spring-ai-alibaba/aistio/internal/secretcrypto"
 )
 
-// vaultKey derives a 32-byte AES key from VAULT_MASTER_KEY or jwt-secret.
-func vaultKey(master, jwtSecret string) []byte {
-	src := master
-	if src == "" {
-		src = jwtSecret
+// vaultKey derives a 32-byte AES key from BUILDER_VAULT_MASTER_KEY.
+// For backward compatibility in unit tests that pass explicit test keys,
+// if master is non-empty it derives from master; if master is empty it returns nil
+// so new writes never silently fall back to jwtSecret.
+func vaultKey(master, _ string) []byte {
+	if strings.TrimSpace(master) == "" {
+		return nil
 	}
-	return secretcrypto.DeriveKey(src)
+	return secretcrypto.DeriveKey(strings.TrimSpace(master))
+}
+
+func newVaultKeyRing(master, jwtSecret string) *secretcrypto.KeyRing {
+	return secretcrypto.NewKeyRing(master, jwtSecret)
+}
+
+func (s *Server) getKeyRing() *secretcrypto.KeyRing {
+	if s != nil && s.vaultKeyRing != nil {
+		return s.vaultKeyRing
+	}
+	if s != nil && len(s.vaultKey) > 0 {
+		// Unit tests that construct &Server{vaultKey: ...} directly.
+		kr := &secretcrypto.KeyRing{
+			PrimaryKeyID: secretcrypto.DefaultKeyID,
+			PrimaryKey:   s.vaultKey,
+			ExtraKeys:    make(map[string][]byte),
+		}
+		if strings.TrimSpace(s.cfg.JWTSecret) != "" {
+			kr.LegacyKey = secretcrypto.DeriveKey(strings.TrimSpace(s.cfg.JWTSecret))
+		}
+		return kr
+	}
+	if s != nil {
+		return newVaultKeyRing(s.cfg.VaultMasterKey, s.cfg.JWTSecret)
+	}
+	return newVaultKeyRing("", "")
+}
+
+func (s *Server) encryptSecret(plaintext string) ([]byte, error) {
+	return s.getKeyRing().Encrypt([]byte(plaintext), nil)
+}
+
+func (s *Server) decryptSecret(ciphertext []byte) (string, error) {
+	plain, err := s.getKeyRing().Decrypt(ciphertext, nil)
+	if err != nil {
+		return "", err
+	}
+	return string(plain), nil
+}
+
+func (s *Server) encryptSecretB64(plaintext string) (string, error) {
+	ct, err := s.encryptSecret(plaintext)
+	if err != nil {
+		return "", err
+	}
+	return encodeB64(ct), nil
+}
+
+func (s *Server) decryptSecretB64(encoded string) (string, error) {
+	raw, err := decodeB64(strings.TrimSpace(encoded))
+	if err != nil {
+		return "", err
+	}
+	return s.decryptSecret(raw)
 }
 
 func encryptAESGCM(key []byte, plaintext string) ([]byte, error) {

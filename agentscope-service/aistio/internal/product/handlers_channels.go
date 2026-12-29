@@ -27,7 +27,7 @@ import (
 )
 
 var channelSecretKeys = map[string]bool{
-	"appSecret": true, "clientSecret": true, "token": true, "botToken": true,
+	"appKey": true, "appSecret": true, "clientId": true, "clientSecret": true, "token": true, "botToken": true,
 	"webhookSecret": true, "signingSecret": true, "secret": true, "password": true,
 	"accessToken": true, "refreshToken": true, "apiKey": true, "webhookToken": true,
 	"encodingAesKey": true, "encryptKey": true, "verificationToken": true,
@@ -67,8 +67,9 @@ type channelRow struct {
 	DmScope        *string
 	DefaultAgentID *string
 	Disabled       bool
-	PropertiesJSON *string
-	BindingsJSON   *string
+	PropertiesJSON    *string
+	SecretsCiphertext []byte
+	BindingsJSON      *string
 	RuntimeStarted bool
 	RuntimeError   *string
 	CreatedAt      int64
@@ -76,7 +77,7 @@ type channelRow struct {
 }
 
 const channelSelect = `SELECT channel_id, owner_id, type, dm_scope, default_agent_id, disabled,
-	properties_json, bindings_json,
+	properties_json, secrets_ciphertext, bindings_json,
 	COALESCE(runtime_started, FALSE), runtime_error,
 	created_at, updated_at FROM channels`
 
@@ -84,7 +85,7 @@ func (s *Server) scanChannel(sc interface{ Scan(dest ...any) error }) (channelRo
 	var ch channelRow
 	err := sc.Scan(
 		&ch.ChannelID, &ch.OwnerID, &ch.Type, &ch.DmScope, &ch.DefaultAgentID, &ch.Disabled,
-		&ch.PropertiesJSON, &ch.BindingsJSON,
+		&ch.PropertiesJSON, &ch.SecretsCiphertext, &ch.BindingsJSON,
 		&ch.RuntimeStarted, &ch.RuntimeError,
 		&ch.CreatedAt, &ch.UpdatedAt,
 	)
@@ -221,7 +222,7 @@ func (s *Server) getChannel(c *gin.Context) {
 		writeErr(c, http.StatusNotFound, "Channel not found: "+c.Param("channelId"))
 		return
 	}
-	c.JSON(http.StatusOK, ch.detailJSON(true))
+	c.JSON(http.StatusOK, s.channelDetailJSON(ch, true))
 }
 
 type channelUpsertReq struct {
@@ -728,17 +729,21 @@ func (s *Server) createChannel(c *gin.Context) {
 		dmScope = &s
 	}
 	now := nowMillis()
-	props := mergeChannelProperties(nil, incomingProps)
+	props, secretsCT, encErr := s.splitEncryptChannelProperties(incomingProps)
+	if encErr != nil {
+		writeTextErr(c, http.StatusInternalServerError, encErr.Error())
+		return
+	}
 	bindings := "[]"
 	if req.Bindings != nil {
 		bindings = mustJSON(req.Bindings)
 	}
 	_, err := s.db.Pool.Exec(c.Request.Context(),
 		`INSERT INTO channels (channel_id, owner_id, type, dm_scope, default_agent_id, disabled,
-		 properties_json, bindings_json, created_at, updated_at)
-		 VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$9)`,
+		 properties_json, secrets_ciphertext, bindings_json, created_at, updated_at)
+		 VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$10)`,
 		channelID, owner, typ, nullStrPtrVal(dmScope), nullStrPtrVal(req.DefaultAgentID),
-		disabled, nullStr(props), bindings, now)
+		disabled, nullStr(props), secretsCT, bindings, now)
 	if err != nil {
 		if strings.Contains(err.Error(), "duplicate") || strings.Contains(err.Error(), "unique") {
 			writeTextErr(c, http.StatusConflict, "Channel already exists: "+channelID)
@@ -750,7 +755,7 @@ func (s *Server) createChannel(c *gin.Context) {
 	_ = s.syncAgentBindingsFromChannel(c.Request.Context(), owner, channelID, bindings)
 	ch, _ := s.loadChannel(c.Request.Context(), channelID)
 	s.recordAuditFromContext(c, s.ResolveAuditActorID(c, currentUserID(c)), "channel.create", "channel", channelID, "success", "api", map[string]any{"channelId": channelID, "type": ch.Type, "defaultAgentId": deref(ch.DefaultAgentID), "properties": maskChannelProperties(parseJSONRaw(deref(ch.PropertiesJSON)))})
-	c.JSON(http.StatusOK, ch.detailJSON(true))
+	c.JSON(http.StatusOK, s.channelDetailJSON(ch, true))
 }
 
 func nullStrPtrVal(p *string) any {
@@ -787,7 +792,7 @@ func (s *Server) updateChannel(c *gin.Context) {
 			return
 		}
 	}
-	existingProps := normalizeAllowUnboundDmInput(propsAsMap(parseJSONRaw(deref(ch.PropertiesJSON))))
+	existingProps := normalizeAllowUnboundDmInput(s.decryptChannelPropertiesMap(ch))
 	incomingProps := normalizeAllowUnboundDmInput(propsAsMap(req.Properties))
 	mergedProps := normalizeDingTalkProperties(typ, mergeChannelPropertiesMap(existingProps, incomingProps))
 	if missing, err := validateChannelProperties(typ, mergedProps, existingProps, true); err != nil {
@@ -834,8 +839,14 @@ func (s *Server) updateChannel(c *gin.Context) {
 		disabled = *req.Disabled
 	}
 	props := deref(ch.PropertiesJSON)
+	secretsCT := ch.SecretsCiphertext
 	if req.Properties != nil || typ != ch.Type {
-		props = mustJSON(mergedProps)
+		var encErr error
+		props, secretsCT, encErr = s.splitEncryptChannelProperties(mergedProps)
+		if encErr != nil {
+			writeErr(c, http.StatusInternalServerError, encErr.Error())
+			return
+		}
 	}
 	bindings := deref(ch.BindingsJSON)
 	if req.Bindings != nil {
@@ -845,15 +856,15 @@ func (s *Server) updateChannel(c *gin.Context) {
 	var updateSQL string
 	if disabled {
 		updateSQL = `UPDATE channels SET type=$1, dm_scope=$2, default_agent_id=$3, disabled=$4,
-		 properties_json=$5, bindings_json=$6, runtime_started=FALSE, runtime_error=NULL,
-		 runtime_updated_at=$7, updated_at=$7 WHERE channel_id=$8`
+		 properties_json=$5, secrets_ciphertext=$6, bindings_json=$7, runtime_started=FALSE, runtime_error=NULL,
+		 runtime_updated_at=$8, updated_at=$8 WHERE channel_id=$9`
 	} else {
 		updateSQL = `UPDATE channels SET type=$1, dm_scope=$2, default_agent_id=$3, disabled=$4,
-		 properties_json=$5, bindings_json=$6, updated_at=$7 WHERE channel_id=$8`
+		 properties_json=$5, secrets_ciphertext=$6, bindings_json=$7, updated_at=$8 WHERE channel_id=$9`
 	}
 	_, err = s.db.Pool.Exec(c.Request.Context(), updateSQL,
 		typ, nullStrPtrVal(dmScope), nullStrPtrVal(defaultAgent), disabled,
-		nullStr(props), bindings, now, channelID)
+		nullStr(props), secretsCT, bindings, now, channelID)
 	if err != nil {
 		writeErr(c, http.StatusInternalServerError, err.Error())
 		return
@@ -863,7 +874,7 @@ func (s *Server) updateChannel(c *gin.Context) {
 	}
 	out, _ := s.loadChannel(c.Request.Context(), channelID)
 	s.recordAuditFromContext(c, s.ResolveAuditActorID(c, currentUserID(c)), "channel.update", "channel", channelID, "success", "api", map[string]any{"channelId": channelID, "type": out.Type, "defaultAgentId": deref(out.DefaultAgentID), "properties": maskChannelProperties(parseJSONRaw(deref(out.PropertiesJSON)))})
-	c.JSON(http.StatusOK, out.detailJSON(true))
+	c.JSON(http.StatusOK, s.channelDetailJSON(out, true))
 }
 
 func (s *Server) deleteChannel(c *gin.Context) {

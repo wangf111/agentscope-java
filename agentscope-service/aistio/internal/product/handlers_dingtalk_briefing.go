@@ -197,7 +197,7 @@ func (s *Server) encryptBriefingSecret(plain string) (string, error) {
 	if trimmed == "" {
 		return "", nil
 	}
-	ct, err := encryptAESGCM(s.effectiveBriefingVaultKey(), trimmed)
+	ct, err := s.encryptSecret(trimmed)
 	if err != nil {
 		return "", err
 	}
@@ -213,7 +213,7 @@ func (s *Server) decryptBriefingSecret(enc string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	return decryptAESGCM(s.effectiveBriefingVaultKey(), raw)
+	return s.decryptSecret(raw)
 }
 
 // ValidateDingTalkWebhookURL strictly restricts custom group robot webhooks

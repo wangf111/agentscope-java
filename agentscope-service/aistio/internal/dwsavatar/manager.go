@@ -89,9 +89,14 @@ func (m *Manager) EnsureDirs(ownerUserID string) (UserDirs, error) {
 	return EnsureUserDirs(m.baseDir, ownerUserID)
 }
 
+// CreateEphemeralDirs creates a temporary 0700/0600 directory pair that is deleted immediately after use.
+func (m *Manager) CreateEphemeralDirs(ownerUserID string) (UserDirs, func(), error) {
+	return CreateEphemeralUserDirs(m.baseDir, ownerUserID)
+}
+
 // StartDeviceLogin begins or replaces an active device login session for one employee.
 func (m *Manager) StartDeviceLogin(ctx context.Context, ownerUserID, profile string, onComplete func(AuthStatusResult, UserDirs, error)) (DeviceLoginInfo, error) {
-	dirs, err := m.EnsureDirs(ownerUserID)
+	dirs, cleanupDirs, err := m.CreateEphemeralDirs(ownerUserID)
 	if err != nil {
 		return DeviceLoginInfo{}, err
 	}
@@ -111,6 +116,7 @@ func (m *Manager) StartDeviceLogin(ctx context.Context, ownerUserID, profile str
 
 	proc, err := m.runner.StartDeviceLogin(ctx, dirs, profile)
 	if err != nil {
+		cleanupDirs()
 		return DeviceLoginInfo{}, err
 	}
 
@@ -134,6 +140,7 @@ func (m *Manager) StartDeviceLogin(ctx context.Context, ownerUserID, profile str
 	}
 
 	go func() {
+		defer cleanupDirs()
 		waitErr := <-proc.Done
 		if m.loginStoppedOnPurpose(ownerUserID, sess) {
 			return
@@ -200,6 +207,11 @@ func (m *Manager) GetLoginSession(ownerUserID string) *LoginSessionSnapshot {
 
 // StartListeners starts both O2O and @me raw event consume loops with exponential backoff (1s..30s).
 func (m *Manager) StartListeners(ownerUserID, profile string, dirs UserDirs, onEvent func(InboundEvent), onHeartbeat func()) {
+	m.StartListenersWithCleanup(ownerUserID, profile, dirs, nil, onEvent, onHeartbeat)
+}
+
+// StartListenersWithCleanup starts O2O and @me event loops and invokes cleanup (e.g. deleting ephemeral temp dirs) when stopped.
+func (m *Manager) StartListenersWithCleanup(ownerUserID, profile string, dirs UserDirs, cleanup func(), onEvent func(InboundEvent), onHeartbeat func()) {
 	m.StopOwnerListeners(ownerUserID)
 	lctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})
@@ -209,7 +221,12 @@ func (m *Manager) StartListeners(ownerUserID, profile string, dirs UserDirs, onE
 	m.mu.Unlock()
 
 	go func() {
-		defer close(done)
+		defer func() {
+			if cleanup != nil {
+				cleanup()
+			}
+			close(done)
+		}()
 		var wg sync.WaitGroup
 		for _, evKey := range []string{EventKeyO2OAll, EventKeyAtMe} {
 			key := evKey

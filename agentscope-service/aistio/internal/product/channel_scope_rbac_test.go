@@ -11,6 +11,9 @@ import (
 )
 
 func channelScopeRouter(s *Server) *gin.Engine {
+	if s.vaultKeyRing == nil && len(s.vaultKey) == 0 {
+		s.vaultKeyRing = newVaultKeyRing("test-channel-rbac-vault-master-key", s.cfg.JWTSecret)
+	}
 	gin.SetMode(gin.TestMode)
 	r := gin.New()
 	r.Use(func(c *gin.Context) {

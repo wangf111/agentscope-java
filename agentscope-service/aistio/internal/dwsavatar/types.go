@@ -92,6 +92,47 @@ func EnsureUserDirs(baseDir, ownerUserID string) (UserDirs, error) {
 	}, nil
 }
 
+// CreateEphemeralUserDirs creates a strictly isolated temporary 0700 directory pair
+// (with 0600 restored credential files) for a single DWS CLI invocation or listener lifecycle.
+// The caller must invoke the returned cleanup function immediately after use.
+func CreateEphemeralUserDirs(baseDir, ownerUserID string) (UserDirs, func(), error) {
+	owner := strings.TrimSpace(ownerUserID)
+	if owner == "" {
+		return UserDirs{}, func() {}, fmt.Errorf("owner user id is required")
+	}
+	base := strings.TrimSpace(baseDir)
+	if base == "" {
+		base = filepath.Join(os.TempDir(), "aistio-dws-avatar")
+	}
+	if err := os.MkdirAll(base, 0o700); err != nil {
+		return UserDirs{}, func() {}, fmt.Errorf("mkdir base %s: %w", base, err)
+	}
+	_ = os.Chmod(base, 0o700)
+	root, err := os.MkdirTemp(base, "ephemeral-"+SafeOwnerHash(owner)+"-")
+	if err != nil {
+		return UserDirs{}, func() {}, fmt.Errorf("mkdtemp: %w", err)
+	}
+	_ = os.Chmod(root, 0o700)
+	cfgDir := filepath.Join(root, "config")
+	kcDir := filepath.Join(root, "keychain")
+	for _, dir := range []string{cfgDir, kcDir} {
+		if err := os.MkdirAll(dir, 0o700); err != nil {
+			_ = os.RemoveAll(root)
+			return UserDirs{}, func() {}, fmt.Errorf("mkdir %s: %w", dir, err)
+		}
+		_ = os.Chmod(dir, 0o700)
+	}
+	dirs := UserDirs{
+		RootDir:     root,
+		ConfigDir:   cfgDir,
+		KeychainDir: kcDir,
+	}
+	cleanup := func() {
+		_ = os.RemoveAll(root)
+	}
+	return dirs, cleanup, nil
+}
+
 // RemoveUserDirs deletes the physical isolated directories for one user on unbind.
 func RemoveUserDirs(dirs UserDirs) error {
 	if strings.TrimSpace(dirs.RootDir) == "" {

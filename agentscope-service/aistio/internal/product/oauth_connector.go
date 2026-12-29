@@ -170,7 +170,7 @@ func oauthLoopback(host string) bool {
 }
 func (s *Server) decodeOAuth(v oauthConnection) (oauthSettings, error) {
 	var cfg oauthSettings
-	raw, err := decryptAESGCM(s.vaultKey, v.Ciphertext)
+	raw, err := s.decryptSecret(v.Ciphertext)
 	if err != nil {
 		return cfg, err
 	}
@@ -264,7 +264,7 @@ func (s *Server) createOAuthConnection(c *gin.Context) {
 		writeErr(c, 400, err.Error())
 		return
 	}
-	ciphertext, err := encryptAESGCM(s.vaultKey, mustJSON(req.oauthSettings))
+	ciphertext, err := s.encryptSecret(mustJSON(req.oauthSettings))
 	if err != nil {
 		writeErr(c, 500, "Cannot encrypt OAuth configuration")
 		return
@@ -325,7 +325,7 @@ func (s *Server) updateOAuthConnection(c *gin.Context) {
 		writeErr(c, 400, err.Error())
 		return
 	}
-	ct, err := encryptAESGCM(s.vaultKey, mustJSON(req.oauthSettings))
+	ct, err := s.encryptSecret(mustJSON(req.oauthSettings))
 	if err != nil {
 		writeErr(c, 500, "Cannot encrypt OAuth configuration")
 		return
@@ -415,7 +415,7 @@ func (s *Server) startOAuth(c *gin.Context) {
 	if v.Provider == "github" {
 		redirect = origin + oauthCallbackPrefix + "github"
 	}
-	ct, err := encryptAESGCM(s.vaultKey, mustJSON(oauthFlowRequest{cfg, redirect, verifier}))
+	ct, err := s.encryptSecret(mustJSON(oauthFlowRequest{cfg, redirect, verifier}))
 	if err != nil {
 		writeErr(c, 500, "Cannot start OAuth")
 		return

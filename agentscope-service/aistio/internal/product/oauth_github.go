@@ -60,7 +60,7 @@ func (s *Server) loadGitHubApp(ctx context.Context) (githubAppSettings, int64, e
 	if err != nil {
 		return a, 0, err
 	}
-	raw, err := decryptAESGCM(s.vaultKey, ciphertext)
+	raw, err := s.decryptSecret(ciphertext)
 	if err == nil {
 		err = json.Unmarshal([]byte(raw), &a)
 	}
@@ -137,7 +137,7 @@ func (s *Server) githubAppSave(c *gin.Context) {
 		writeErr(c, 400, "Re-enter the secret when changing the client ID")
 		return
 	}
-	ct, err := encryptAESGCM(s.vaultKey, mustJSON(req.githubAppSettings))
+	ct, err := s.encryptSecret(mustJSON(req.githubAppSettings))
 	if err != nil {
 		writeErr(c, 500, "Cannot encrypt GitHub application")
 		return
@@ -178,7 +178,7 @@ func (s *Server) createGitHubConnection(c *gin.Context, req oauthConnectionReque
 		return
 	}
 	// Never copy administrator secrets into the editable connection definition.
-	ct, err := encryptAESGCM(s.vaultKey, "{}")
+	ct, err := s.encryptSecret("{}")
 	if err != nil {
 		writeErr(c, 500, "Cannot create GitHub connection")
 		return
