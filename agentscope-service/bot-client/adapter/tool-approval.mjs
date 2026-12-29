@@ -1,17 +1,11 @@
+import { resolveControlPlaneBase } from "./control-plane-base.mjs";
 // M2 审批框架：adapter 路由与数据面内部评估代理。
 // 所有工具调用均经 resolveOwner 按会话真实用户鉴权，绝不信任模型参数里的用户身份。
 import { internalTokenMatches } from "./bot-management.mjs";
 
 export const TOOL_APPROVAL_EVALUATE_PATH = "/internal/bot-management/tool-approval/evaluate";
 
-function controlPlaneBase() {
-  return String(
-    process.env.AISTIO_CONTROL_URL ||
-      process.env.CONTROL_BASE ||
-      process.env.JAVA_BASE ||
-      "http://127.0.0.1:28080",
-  ).replace(/\/+$/, "");
-}
+const controlPlaneBase = () => resolveControlPlaneBase();
 
 function internalToken() {
   return String(

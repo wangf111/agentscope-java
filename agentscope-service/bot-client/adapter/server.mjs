@@ -1,3 +1,4 @@
+import { resolveControlPlaneBase, resolveGatewayBase, resolveAdapterPort, resolveAdapterBase } from "./control-plane-base.mjs";
 import http from "node:http";
 import fs from "node:fs";
 import path from "node:path";
@@ -154,7 +155,7 @@ const dingtalkBriefingControl = createDingtalkBriefingControlClient();
 const dwsAvatarControl = createDwsAvatarControlClient();
 const DATA_DIR = process.env.BOT_DATA_DIR || path.join(ROOT, "data");
 const desktopReleases = createDesktopReleaseManager({ dataDir: DATA_DIR });
-const PORT = Number(process.env.BOT_ADAPTER_PORT || 52775);
+const PORT = resolveAdapterPort();
 const ADMIN_USER = process.env.JAVA_ADMIN_USERNAME || "admin";
 const ADMIN_PASSWORD = process.env.JAVA_ADMIN_PASSWORD || "admin";
 
@@ -349,7 +350,7 @@ const primaryBotService = createPrimaryBotService({
 });
 
 async function lookupControlSessionForBotManagement(sessionId) {
-  const base = String(process.env.JAVA_CONTROL_BASE || process.env.PLAZA_CONTROL_BASE || "http://localhost:8081").replace(/\/+$/, "");
+  const base = resolveControlPlaneBase();
   const token = process.env.BUILDER_INTERNAL_TOKEN || "";
   if (!token) return null;
   const response = await fetch(`${base}/api/internal/sessions/${encodeURIComponent(sessionId)}/available-bots`, {
@@ -815,7 +816,7 @@ async function proxyMcpAppResolve(req, res, user, runtimeSessionId, search, tool
   let contentType = null;
   try {
     const upstream = await fetch(
-      `${process.env.JAVA_BASE || "http://localhost:28080"}/api/sessions/${encodeURIComponent(runtimeSessionId)}/mcp-apps/resolve${search}`,
+      `${resolveGatewayBase()}/api/sessions/${encodeURIComponent(runtimeSessionId)}/mcp-apps/resolve${search}`,
       {
         method: "GET",
         headers: {
@@ -840,7 +841,7 @@ async function proxyMcpAppResolve(req, res, user, runtimeSessionId, search, tool
 }
 
 async function proxyJava(req, res, user, pathname, search = "", optionalResource = false) {
-  const upstream = await fetch(`${process.env.JAVA_BASE || "http://localhost:28080"}${pathname}${search}`, {
+  const upstream = await fetch(`${resolveGatewayBase()}${pathname}${search}`, {
     method: req.method,
     headers: {
       Authorization: `Bearer ${user.token}`,
@@ -979,7 +980,7 @@ async function handle(req, res) {
   const method = req.method || "GET";
 
   if (method === "GET" && pathname === "/health") {
-    json(res, 200, { ok: true, pg_plaza: Boolean(plazaDb), java: process.env.JAVA_BASE || "http://localhost:28080" });
+    json(res, 200, { ok: true, pg_plaza: Boolean(plazaDb), java: resolveGatewayBase() });
     return;
   }
 
@@ -1003,7 +1004,6 @@ async function handle(req, res) {
     return;
   }
   if (pathname === MAIN_BOT_TOOL_EXECUTE_PATH && method === "POST") {
-    const selfPort = Number(process.env.BOT_ADAPTER_PORT || process.env.ADAPTER_PORT || process.env.PORT || 52775);
     await handleInternalMainBotToolExecute({
       req,
       res,
@@ -1013,7 +1013,7 @@ async function handle(req, res) {
       store,
       resolvePrimaryBotId: resolvePersistedPrimaryBotId,
       getUserToken: (uid) => usersById.get(String(uid))?.token || "",
-      adapterBaseUrl: `http://127.0.0.1:${selfPort}`,
+      adapterBaseUrl: resolveAdapterBase(req),
     });
     return;
   }

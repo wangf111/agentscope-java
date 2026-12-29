@@ -1,4 +1,5 @@
-const BASE = process.env.BOT_ADAPTER || "http://127.0.0.1:52775";
+import { resolveSelftestAdapterBase } from "./control-plane-base.mjs";
+const BASE = resolveSelftestAdapterBase();
 
 async function req(path, { method = "GET", token, body, form } = {}) {
   const headers = {};

@@ -1,3 +1,4 @@
+import { resolvePublicBase } from "./control-plane-base.mjs";
 import { randomUUID } from "node:crypto";
 import fs from "node:fs";
 
@@ -106,7 +107,7 @@ export function loadUmsConfig() {
     authorizationUri: process.env.OAUTH2_UMS_AUTHORIZATION_URI || DEFAULT_AUTH_URI,
     tokenUri: process.env.OAUTH2_UMS_TOKEN_URI || DEFAULT_TOKEN_URI,
     profileUri: process.env.OAUTH2_UMS_USER_INFO_URI || DEFAULT_PROFILE_URI,
-    publicBase: (process.env.BOT_PUBLIC_BASE || "http://localhost:52774").replace(/\/$/, ""),
+    publicBase: resolvePublicBase(),
   };
   const explicitFile = String(process.env.SSO_CONFIG_FILE || "").trim();
   if ((!config.clientId || !config.clientSecret) && explicitFile && fs.existsSync(explicitFile)) {

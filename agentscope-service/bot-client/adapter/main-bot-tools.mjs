@@ -1,3 +1,4 @@
+import { resolveAdapterBase } from "./control-plane-base.mjs";
 // 主 Bot 统一管理工具内部执行器（POST /internal/main-bot-tools/execute）
 // 1. 强制 X-Builder-Internal-Token 常量时间鉴权
 // 2. 经 resolveOwner 按会话解析真实用户，禁止派活子会话，禁止非本人主 Bot
@@ -1535,7 +1536,7 @@ export async function handleInternalMainBotToolExecute({
     return true;
   }
 
-  const bff = createBffCaller(adapterBaseUrl, userToken);
+  const bff = createBffCaller(adapterBaseUrl || resolveAdapterBase(req), userToken);
   try {
     const result = await handler({ bff, args, userId, agentId, sessionId });
     json(res, 200, compactToolResult(toolName, result));

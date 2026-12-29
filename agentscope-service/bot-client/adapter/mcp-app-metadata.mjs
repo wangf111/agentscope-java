@@ -1,3 +1,4 @@
+import { resolveGatewayBase } from "./control-plane-base.mjs";
 import { createHash } from "node:crypto";
 
 // MCP App metadata lives on the MCP server's tool definition (_meta.ui.resourceUri or
@@ -68,7 +69,7 @@ export function catalogMcpAppUri(catalog, toolName) {
 
 export function createMcpAppMetadataEnricher({
   fetchImpl = (...args) => fetch(...args),
-  baseUrl = () => process.env.JAVA_BASE || "http://localhost:28080",
+  baseUrl = () => resolveGatewayBase(),
   now = () => Date.now(),
   ttlMs = 30000,
   failureTtlMs = 5000,

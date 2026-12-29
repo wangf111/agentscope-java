@@ -1,3 +1,4 @@
+import { resolveControlPlaneBase } from "./control-plane-base.mjs";
 // M3 安全凭证表单卡片：adapter 路由与自动续跑代理。
 // 严禁将凭证请求体写入聊天消息、事件流、本地 store 或日志。
 import { internalTokenMatches } from "./bot-management.mjs";
@@ -8,14 +9,7 @@ export const CONNECTOR_TEST_INTERNAL_PATH = "/internal/bot-management/connectors
 // In-memory metadata-only index by userId+agentId (NEVER stores tokens or credential values).
 const formsByUserAgent = new Map();
 
-function controlPlaneBase() {
-  return String(
-    process.env.AISTIO_CONTROL_URL ||
-      process.env.CONTROL_BASE ||
-      process.env.JAVA_BASE ||
-      "http://127.0.0.1:28080",
-  ).replace(/\/+$/, "");
-}
+const controlPlaneBase = () => resolveControlPlaneBase();
 
 function internalToken() {
   return String(
