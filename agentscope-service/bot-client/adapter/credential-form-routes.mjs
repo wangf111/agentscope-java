@@ -67,6 +67,8 @@ function trackFormMetadata(userId, agentId, meta) {
     credentialRef: meta.credentialRef || "",
     expiresAt: meta.expiresAt || "",
     autoContinuation: meta.autoContinuation || null,
+    sessionId: meta.sessionId || "",
+    agentId: meta.agentId || "",
   });
   formsByUserAgent.set(key, next.slice(-20));
 }
@@ -82,6 +84,19 @@ function updateTrackedForm(userId, formId, patch) {
     });
     if (touched) formsByUserAgent.set(key, next);
   }
+}
+
+function findTrackedForm(userId, formId) {
+  for (const [key, list] of formsByUserAgent.entries()) {
+    if (!key.startsWith(userId + ":")) continue;
+    const hit = list.find((item) => item.formId === formId);
+    if (hit) return hit;
+  }
+  return null;
+}
+
+function resumeWanted(data) {
+  return data?.targetType === "personal_connector" || data?.targetType === "global_connector";
 }
 
 async function forwardControlForm(method, cpPath, userId, body, extraHeaders = {}) {
@@ -219,7 +234,7 @@ export async function handleInternalCredentialFormRoute({
       agentId: owner.agentId || body.agentId || "",
     });
     if (status >= 200 && status < 300 && data?.formId) {
-      trackFormMetadata(owner.userId, owner.agentId, data);
+      trackFormMetadata(owner.userId, owner.agentId, { ...data, sessionId, agentId: owner.agentId || "" });
     }
     json(res, status, data);
     return true;
@@ -264,6 +279,7 @@ export async function handleCredentialFormBrowserRoute({
   json,
   getUserToken,
   getAdminToken,
+  continueInSession,
 }) {
   if (!pathname.startsWith("/bot-plaza/credential-forms")) {
     return false;
@@ -283,7 +299,25 @@ export async function handleCredentialFormBrowserRoute({
     if (agentId) {
       for (const item of formsByUserAgent.get(userId + ":" + agentId) || []) byId.set(item.formId, item);
     }
-    json(res, 200, { items: Array.from(byId.values()) });
+    // 以控制面状态为准：同一目标新建卡片会把旧的 pending 卡片置为 cancelled，避免前端对已失效卡片再次 open（409）。
+    const items = [];
+    for (const item of byId.values()) {
+      let next = item;
+      if (item.status === "pending") {
+        try {
+          const st = await forwardControlForm("GET", "/api/internal/credential-forms/" + encodeURIComponent(item.formId) + "/status", userId);
+          if (st.status === 200 && st.data?.status && st.data.status !== "pending") {
+            next = { ...item, status: st.data.status };
+            updateTrackedForm(userId, item.formId, { status: st.data.status });
+          } else if (st.status === 404) {
+            next = { ...item, status: "expired" };
+          }
+        } catch {}
+      }
+      if (next.status === "cancelled" || next.status === "expired" || next.status === "failed") continue;
+      items.push(next);
+    }
+    json(res, 200, { items });
     return true;
   }
 
@@ -364,13 +398,27 @@ export async function handleCredentialFormBrowserRoute({
           autoContinuation = await runConnectorConnectivityTest(data.targetId, userId, getUserToken, getAdminToken, String(req.headers.authorization || ""));
         }
       }
+      let agentContinued = false;
+      if (typeof continueInSession === "function" && resumeWanted(data)) {
+        const tracked = findTrackedForm(userId, formId);
+        try {
+          agentContinued = await continueInSession(user, tracked?.sessionId || "", {
+            formId,
+            targetName: data.targetName || tracked?.targetName || "",
+            credentialRef: data.credentialRef || "",
+            targetId: data.targetId || "",
+          });
+        } catch {
+          agentContinued = false;
+        }
+      }
       updateTrackedForm(userId, formId, {
         status: "saved",
         credentialRef: data.credentialRef || "",
         targetId: data.targetId || "",
         autoContinuation,
       });
-      json(res, status, { ...data, autoContinuation });
+      json(res, status, { ...data, autoContinuation, agentContinued });
       return true;
     }
     json(res, status, data);

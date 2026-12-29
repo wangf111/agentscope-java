@@ -52,6 +52,7 @@ export async function handleInternalToolApprovalEvaluate({
   json,
   botManagementService,
   store,
+  resolvePrimaryBotId,
 }) {
   const provided = String(req.headers["x-builder-internal-token"] || "");
   if (!internalTokenMatches(provided, internalToken())) {
@@ -87,7 +88,15 @@ export async function handleInternalToolApprovalEvaluate({
   let isMainBot = false;
   if (userId && agentId && store) {
     const primaryMap = store.state?.primaryBots || {};
-    const primaryId = String(primaryMap[userId] || "").trim();
+    let primaryId = String(primaryMap[userId] || "").trim();
+    if (!primaryId && typeof resolvePrimaryBotId === "function") {
+      // 主 Bot 登记以控制面 plaza KV（user_primary_bot）为权威来源，adapter 本地 store 可能没有该映射。
+      try {
+        primaryId = String((await resolvePrimaryBotId(userId)) || "").trim();
+      } catch {
+        primaryId = "";
+      }
+    }
     if (primaryId) {
       isMainBot = primaryId === agentId;
     } else {

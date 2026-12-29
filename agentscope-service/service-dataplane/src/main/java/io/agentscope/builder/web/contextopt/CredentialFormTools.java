@@ -143,7 +143,7 @@ public final class CredentialFormTools {
         }
         String displayName = safeTrim(name).isEmpty() ? "华大知识库" : safeTrim(name);
         Map<String, Object> draft = new LinkedHashMap<>();
-        draft.put("templateId", "bgi-knowledge-base");
+        draft.put("templateId", "bgi-kb-mcp");
         draft.put("serverName", "bgi-knowledge-base");
         if (!safeTrim(tokenUrl).isEmpty()) {
             draft.put("tokenUrl", safeTrim(tokenUrl));

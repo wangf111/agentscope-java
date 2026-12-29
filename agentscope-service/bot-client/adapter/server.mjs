@@ -404,7 +404,9 @@ async function sessionPolluted(token, sessionId) {
     return events.some((item) => {
       if (item.eventType !== "user.message" || !isInternalTurn(item.content)) return false;
       // Delegation wake is an internal trigger inside the original 1:1 chat, not a scoped pollution.
-      return !String(item.content || "").includes("[DELEGATION_WAKE]");
+      const text = String(item.content || "");
+      // 凭证卡片保存后的续跑同样是原会话内的内部触发，不应让会话被判定为污染而另开会话。
+      return !text.includes("[DELEGATION_WAKE]") && !text.includes("[CREDENTIAL_FORM_SAVED]");
     });
   } catch {
     return false;
@@ -939,6 +941,37 @@ async function loginSsoUser(profile) {
   return login;
 }
 
+// M2/M3：读取控制面 plaza KV 中登记的用户个人主 Bot（user_primary_bot）。
+async function resolvePersistedPrimaryBotId(userId) {
+  if (!plazaDb || !userId) return "";
+  const kv = await plazaDb.listKV("user_primary_bot");
+  const items = kv?.items && typeof kv.items === "object" ? kv.items : kv;
+  let value = items?.[String(userId)];
+  if (typeof value === "string" && value.trim().startsWith("{")) {
+    try { value = JSON.parse(value); } catch {}
+  }
+  const id = typeof value === "string" ? value : value?.primary_bot_id;
+  return String(id || "");
+}
+
+// M3：凭证卡片保存后，向原会话发送一条内部续跑消息（前端隐藏），由智能体调用 test_global_connector 并在同一会话汇报结果。
+async function continueCredentialFormInSession(user, sessionId, info) {
+  const sid = String(sessionId || "").trim();
+  if (!sid || !user?.token) return false;
+  const entries = Object.values(store.state.sessions || {});
+  const mapped = entries.find((item) => item && (item.sessionId === sid || item.runtimeSessionId === sid));
+  if (!mapped?.chatId) return false;
+  const parts = [
+    "[CREDENTIAL_FORM_SAVED] 用户已通过安全凭证卡片保存「" + String(info?.targetName || "连接器") + "」的凭证。",
+    "form_id=" + String(info?.formId || ""),
+    "credential_ref=" + String(info?.credentialRef || ""),
+  ];
+  if (info?.targetId) parts.push("connector_id=" + String(info.targetId));
+  parts.push("请调用 test_global_connector 测试该连接器连通性，并在本会话中向用户汇报脱敏后的结果。不要索要或复述任何密钥。");
+  await sendTurn(user.token, mapped.chatId, parts.join(" "));
+  return true;
+}
+
 async function handle(req, res) {
   const url = new URL(req.url, `http://${req.headers.host}`);
   const { pathname } = url;
@@ -960,6 +993,15 @@ async function handle(req, res) {
       readJson,
       json,
     });
+    return;
+  }
+
+  // 数据面内部调用（X-Builder-Internal-Token 鉴权），必须在浏览器登录校验之前处理。
+  if (pathname === TOOL_APPROVAL_EVALUATE_PATH && method === "POST") {
+    await handleInternalToolApprovalEvaluate({ req, res, readBody: readJson, json, botManagementService, store, resolvePrimaryBotId: resolvePersistedPrimaryBotId });
+    return;
+  }
+  if (await handleInternalCredentialFormRoute({ req, res, pathname, method, url, readBody: readJson, json, botManagementService, store, getUserToken: (uid) => usersById.get(String(uid))?.token || "", getAdminToken: () => getAistioAdminToken() })) {
     return;
   }
 
@@ -1290,7 +1332,7 @@ async function handle(req, res) {
   if (await handleBotPortalRoute({ req, res, url, pathname, method, user, plazaDb, json, fail, readJson, requireRole, assertVisibleBot })) {
     return;
   }
-  if (await handleCredentialFormBrowserRoute({ req, res, pathname, method, url, user, readBody: readJson, json, getUserToken: (uid) => usersById.get(String(uid))?.token || "", getAdminToken: () => getAistioAdminToken() })) {
+  if (await handleCredentialFormBrowserRoute({ req, res, pathname, method, url, user, readBody: readJson, json, getUserToken: (uid) => usersById.get(String(uid))?.token || "", getAdminToken: () => getAistioAdminToken(), continueInSession: continueCredentialFormInSession })) {
     return;
   }
 

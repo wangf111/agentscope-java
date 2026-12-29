@@ -481,7 +481,7 @@ func (s *Server) internalSubmitCredentialForm(c *gin.Context) {
 		}
 		tplID := strings.TrimSpace(fmt.Sprint(draft["templateId"]))
 		if tplID == "" || tplID == "<nil>" {
-			tplID = "bgi-knowledge-base"
+			tplID = "bgi-kb-mcp"
 		}
 		serverName := strings.TrimSpace(fmt.Sprint(draft["serverName"]))
 		if serverName == "" || serverName == "<nil>" {

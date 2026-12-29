@@ -243,7 +243,7 @@ export function deltaFrom(previous, next) {
 
 export function isInternalTurn(text) {
   const value = String(text || "");
-  return value.includes("你正在工作群「") || value.includes("请互相介绍并同步当前任务。") || value.includes("[DELEGATION_WAKE]");
+  return value.includes("你正在工作群「") || value.includes("请互相介绍并同步当前任务。") || value.includes("[DELEGATION_WAKE]") || value.includes("[CREDENTIAL_FORM_SAVED]");
 }
 
 
@@ -377,7 +377,9 @@ export function eventsToMessages(events, { includeInternal = false } = {}) {
       flushAssistant();
       closed = false;
       const internal = !includeInternal && isInternalTurn(event.content);
-      const wakeOnly = internal && String(event.content || "").includes("[DELEGATION_WAKE]");
+      const marker = String(event.content || "");
+      // 委派唤醒与凭证卡片保存后的续跑都要隐藏内部触发消息本身，但保留随后智能体的回复。
+      const wakeOnly = internal && (marker.includes("[DELEGATION_WAKE]") || marker.includes("[CREDENTIAL_FORM_SAVED]"));
       skipInternal = internal && !wakeOnly;
       if (internal) continue;
       messages.push({
