@@ -18,6 +18,83 @@ export function containsSuspectedSecret(val) {
   return false;
 }
 
+
+export const MAX_RESULT_CHARS = 2000;
+export const MAX_LIST_ITEMS = 20;
+
+const SENSITIVE_KEY_RE =
+  /(secret|token|pat|password|passwd|apikey|api_key|appkey|app_key|appsecret|app_secret|clientid|client_id|clientsecret|client_secret|webhook|authorization|credential|ciphertext|private_key)/i;
+
+function sanitizeValue(val, depth = 0) {
+  if (val == null || typeof val === "boolean" || typeof val === "number") return val;
+  if (typeof val === "string") {
+    if (SUSPECTED_SECRET_RE.test(val)) return "[REDACTED]";
+    return val.length > 220 ? val.slice(0, 220) + "…" : val;
+  }
+  if (depth >= 4) return "[…]";
+  if (Array.isArray(val)) {
+    const sliced = val.slice(0, MAX_LIST_ITEMS).map((item) => sanitizeValue(item, depth + 1));
+    return sliced;
+  }
+  if (typeof val === "object") {
+    const out = {};
+    for (const [k, v] of Object.entries(val)) {
+      if (SENSITIVE_KEY_RE.test(k)) continue;
+      if (v === undefined || v === null || v === "") continue;
+      if (depth === 0 && k === "result" && typeof v === "object") {
+        // Drop raw BFF dumps at top-level; keep only compact id/name/status if present
+        const slim = {};
+        for (const keep of ["id", "agent_id", "channel_id", "connectorId", "name", "status", "mode", "enabled", "disabled", "ok"]) {
+          if (v[keep] !== undefined && v[keep] !== null && v[keep] !== "") slim[keep] = sanitizeValue(v[keep], depth + 1);
+        }
+        if (Object.keys(slim).length > 0) out.detail = slim;
+        continue;
+      }
+      out[k] = sanitizeValue(v, depth + 1);
+    }
+    return out;
+  }
+  return String(val).slice(0, 120);
+}
+
+export function compactToolResult(toolName, raw) {
+  const base = raw && typeof raw === "object" ? sanitizeValue(raw, 0) : { ok: true, value: sanitizeValue(raw, 0) };
+  if (typeof base.ok !== "boolean") base.ok = true;
+  // Annotate truncation for any capped list
+  if (raw && typeof raw === "object") {
+    for (const [k, v] of Object.entries(raw)) {
+      if (Array.isArray(v) && v.length > MAX_LIST_ITEMS) {
+        base.total = base.total ?? v.length;
+        base.returned = MAX_LIST_ITEMS;
+        base.truncated = true;
+      }
+    }
+  }
+  let serialized = JSON.stringify(base);
+  if (serialized.length <= MAX_RESULT_CHARS) return base;
+
+  // Hard cap: shrink arrays progressively then keep essential scalar fields
+  const slim = { ok: base.ok, tool: toolName };
+  for (const [k, v] of Object.entries(base)) {
+    if (k === "ok") continue;
+    if (Array.isArray(v)) {
+      slim[k] = v.slice(0, 5);
+      slim.total = base.total ?? v.length;
+      slim.truncated = true;
+    } else if (typeof v !== "object") {
+      slim[k] = v;
+    }
+  }
+  serialized = JSON.stringify(slim);
+  if (serialized.length <= MAX_RESULT_CHARS) return slim;
+  return {
+    ok: base.ok,
+    tool: toolName,
+    truncated: true,
+    summary: serialized.slice(0, MAX_RESULT_CHARS - 120) + "…",
+  };
+}
+
 function internalToken() {
   return String(
     process.env.BUILDER_INTERNAL_TOKEN ||
@@ -1052,7 +1129,7 @@ export async function handleInternalMainBotToolExecute({
   const bff = createBffCaller(adapterBaseUrl, userToken);
   try {
     const result = await handler({ bff, args, userId, agentId, sessionId });
-    json(res, 200, result);
+    json(res, 200, compactToolResult(toolName, result));
   } catch (err) {
     json(res, err?.status || 500, { ok: false, error: err?.message || "执行失败" });
   }

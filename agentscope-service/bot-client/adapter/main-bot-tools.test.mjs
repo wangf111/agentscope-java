@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import http from "node:http";
-import { handleInternalMainBotToolExecute, containsSuspectedSecret } from "./main-bot-tools.mjs";
+import { handleInternalMainBotToolExecute, containsSuspectedSecret, compactToolResult, MAX_RESULT_CHARS, MAX_LIST_ITEMS } from "./main-bot-tools.mjs";
 
 function mockRes() {
   const out = { status: 0, body: null };
@@ -98,4 +98,25 @@ test("handleInternalMainBotToolExecute dispatches Category A rename_bot & delete
   } finally {
     srv.close();
   }
+});
+
+test("compactToolResult enforces length cap, pagination truncation, and strips all sensitive fields", () => {
+  const hugeItems = Array.from({ length: 80 }, (_, i) => ({
+    id: "id-" + i,
+    name: "项目-" + i + "-" + "x".repeat(120),
+    appSecret: "super-secret-" + i,
+    api_key: "sk-1234567890abcdef",
+    nested: { subject_token: "pm_pat_abcdef123456", webhookUrl: "https://oapi.dingtalk.com/robot/send?access_token=abc" },
+  }));
+  const out = compactToolResult("list_global_connectors", {
+    ok: true,
+    items: hugeItems,
+    result: { id: "r1", hugeDump: "z".repeat(15000), clientSecret: "top-secret" },
+  });
+  const json = JSON.stringify(out);
+  assert.equal(out.ok, true);
+  assert.equal(out.truncated, true);
+  assert.ok(out.items.length <= MAX_LIST_ITEMS);
+  assert.ok(json.length <= MAX_RESULT_CHARS, "expected <= " + MAX_RESULT_CHARS + " got " + json.length);
+  assert.doesNotMatch(json, /super-secret|top-secret|pm_pat_|sk-123456|webhookUrl|appSecret|clientSecret/i);
 });

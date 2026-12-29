@@ -6,7 +6,7 @@ import java.util.LinkedHashMap;
 import java.util.Map;
 
 /**
- * Category C (Part 1): Enterprise channels, Bot channels & DingTalk group targets (12 tools).
+ * Category C (Part 1): Enterprise channels, Bot channels &amp; DingTalk group targets (12 tools).
  * App Key / App Secret / Webhook / Sign Secret are never accepted here; use request_credential.
  */
 public final class MainBotChannelTools {

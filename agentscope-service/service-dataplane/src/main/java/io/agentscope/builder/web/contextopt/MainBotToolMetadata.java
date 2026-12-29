@@ -8,7 +8,7 @@ import java.util.Optional;
 import java.util.Set;
 
 /**
- * Immutable metadata registry for main-Bot management & page-action tools.
+ * Immutable metadata registry for main-Bot management &amp; page-action tools.
  * Drives pre-execution RBAC, hard-boundary enforcement, approval UI display,
  * and scenario-based tool routing.
  */

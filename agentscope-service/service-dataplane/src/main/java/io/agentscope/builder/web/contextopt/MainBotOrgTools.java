@@ -6,8 +6,8 @@ import java.util.LinkedHashMap;
 import java.util.Map;
 
 /**
- * Category A: Bot & Session Organization tools (26 tools; with create_bot = 27 total).
- * All calls route through adapter resolveOwner with main-Bot-only & UI-identical RBAC.
+ * Category A: Bot &amp; Session Organization tools (26 tools; with create_bot = 27 total).
+ * All calls route through adapter resolveOwner with main-Bot-only &amp; UI-identical RBAC.
  */
 public final class MainBotOrgTools {
 
