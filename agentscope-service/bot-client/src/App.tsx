@@ -18,7 +18,6 @@ import { stripInjectedMemoryContext } from "./memory-text";
 import { isCompressCommand, formatCompressFeedback, type CompressFeedback } from "./compressCommand";
 import { VisualSchedulePicker } from "./VisualSchedulePicker";
 import { buildCronFromVisual, defaultVisualSchedule, describeScheduleHuman, formatBeijingDateTime, type VisualScheduleConfig } from "./scheduleCron";
-import { progressModeLabel } from "./components/DingTalkProgressFields";
 import { ConnectorMarketplaceView } from "./ConnectorMarketplaceView";
 import { BotPlazaPortalView } from "./BotPlazaPortalView";
 import { EnterpriseRolesView } from "./EnterpriseRolesView";
@@ -37,6 +36,7 @@ import {
   type UpdateCheckResult,
 } from "./DesktopSettingsModal";
 import { BotConnectorsSection } from "./BotConnectorsSection";
+import { BotImChannelsSection } from "./BotImChannelsSection";
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { api, clearToken, getToken, setToken } from "./api";
 import bgiSsoLogo from "./assets/bgi-sso-logo.png";
@@ -2627,6 +2627,8 @@ function Detail({
               {view.kind === "bot" ? (
                 <BotConnectorsSection
                   agentId={view.agentId}
+                  primaryBotId={home?.primary_bot_id || ""}
+                  detail={detail}
                   mcpServers={mcpServers}
                   setMcpServers={setMcpServers}
                   mcpName={mcpName}
@@ -2645,49 +2647,19 @@ function Detail({
               )}
             </div>
             <div className="block">
-              <h3>外部通道与群路由</h3>
-              <div className="muted">企业钉钉机器人凭据、群聊 @Bot 开关与按群路由已收口至平台级「通道中心」统一维护。</div>
-              <div className="bot-ch-readonly">
-                {(channels || []).length === 0 ? (
-                  <div className="bot-ch-item">
-                    <div className="cc-hint">当前 Bot 尚未关联外部钉钉通道或专项群路由。</div>
-                  </div>
-                ) : (
-                  (channels || []).map((ch: any) => {
-                    const props = ch.properties || {};
-                    const isDefault = view.kind === "bot" && ch.default_agent_id === view.agentId;
-                    const mappedGroups = Object.entries(props.groupBindings || {})
-                      .filter(([, aid]) => view.kind === "bot" && aid === view.agentId)
-                      .map(([cid]) => cid);
-                    return (
-                      <div key={ch.channel_id} className="bot-ch-item">
-                        <div className="bot-ch-item-head">
-                          <span>{ch.channel_id}</span>
-                          <span className={`cc-badge ${ch.disabled !== false ? "cc-badge--amber" : "cc-badge--green"}`}>
-                            {ch.disabled !== false ? "已停用" : "运行中"}
-                          </span>
-                        </div>
-                        <div className="sched-target-pills">
-                          {isDefault ? <span className="cc-badge cc-badge--blue">默认接待 Bot</span> : null}
-                          {props.allowGroupChat ? <span className="cc-badge cc-badge--green">群聊 @Bot</span> : null}
-                          {props.allowUnboundGroup ? <span className="cc-badge cc-badge--blue">免绑定群聊</span> : null}
-                          <span className="cc-badge">进度：{progressModeLabel(props.progressFeedback)}</span>
-                        </div>
-                        {mappedGroups.length > 0 ? (
-                          <div className="cc-hint">专项路由群：{mappedGroups.join("、")}</div>
-                        ) : null}
-                      </div>
-                    );
-                  })
-                )}
-                <button
-                  type="button"
-                  className="soft-btn"
-                  onClick={() => onOpen({ kind: "channel-center", initialTab: "channels" })}
-                >
-                  前往通道中心管理
-                </button>
-              </div>
+              {view.kind === "bot" ? (
+                <BotImChannelsSection
+                  agentId={view.agentId}
+                  channels={channels || []}
+                  groupTargets={groupTargets || []}
+                  onOpenChannelCenter={() => onOpen({ kind: "channel-center", initialTab: "channels" })}
+                />
+              ) : (
+                <>
+                  <h3>IM 通道</h3>
+                  <div className="muted">打开一个 Bot 后可查看绑定到该 Bot 的 IM 通道。</div>
+                </>
+              )}
             </div>
             <div className="block">
               <h3>建议</h3>

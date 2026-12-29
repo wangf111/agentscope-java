@@ -175,26 +175,63 @@ public class HarnessAgentBuildService {
         }
     }
 
+    /** Result of building or reusing a managed {@link HarnessAgent} for one turn. */
+    public record BuiltAgent(HarnessAgent agent, boolean ephemeral) {}
+
     /** Resolves (and caches) the {@link HarnessAgent} for a managed-session turn. */
     public HarnessAgent getOrBuildAgent(ManagedSessionDto session, SessionAgentBuildSpec spec) {
+        return getOrBuildAgentForTurn(session, spec, null).agent();
+    }
+
+    /**
+     * Resolves a {@link HarnessAgent} for a turn scoped to {@code turnCallerUserId}. When personal
+     * connectors are injected for a private Bot, caching is bypassed so each turn builds a fresh
+     * ephemeral instance that can never be reused by another caller.
+     */
+    public BuiltAgent getOrBuildAgentForTurn(
+            ManagedSessionDto session, SessionAgentBuildSpec spec, String turnCallerUserId) {
         SessionResolveResult resolved = resolveSession(session);
         String connectorOwnerId =
                 RuntimeConnectorSupport.resolveConnectorOwnerId(session, resolved);
+        String callerUserId =
+                RuntimeConnectorSupport.resolveCallerUserId(resolved, turnCallerUserId);
         ControlPlaneClient.AgentConnectorsRuntimeResult connectorsRuntime =
                 controlPlaneClient != null
                         ? controlPlaneClient.fetchAgentConnectorsRuntime(
-                                connectorOwnerId, session.agentId())
+                                connectorOwnerId, session.agentId(), callerUserId)
                         : ControlPlaneClient.AgentConnectorsRuntimeResult.empty();
+        if (!connectorsRuntime.safeServers().isEmpty()) {
+            List<String> connectorNames =
+                    connectorsRuntime.safeServers().stream()
+                            .map(McpServerSpec::name)
+                            .filter(n -> n != null && !n.isBlank())
+                            .toList();
+            log.info(
+                    "Resolved runtime connectors: sessionId={}, agentId={}, personalInjected={},"
+                            + " connectors={}",
+                    session.id(),
+                    session.agentId(),
+                    connectorsRuntime.personalInjected(),
+                    connectorNames);
+        }
         String prefix =
                 session.ownerId() + "/" + session.agentId() + "/session/" + session.id() + "/";
         String cacheKey =
                 prefix
                         + materializationFingerprint(
                                 resolved, spec, connectorsRuntime.safeRevision());
+        if (connectorsRuntime.personalInjected()) {
+            closeCachedAgents(k -> k.startsWith(prefix));
+            String ephemeralKey = cacheKey + "/ephemeral/" + java.util.UUID.randomUUID();
+            HarnessAgent fresh = build(session, spec, resolved, connectorsRuntime, ephemeralKey);
+            return new BuiltAgent(fresh, true);
+        }
         closeCachedAgents(k -> k.startsWith(prefix) && !k.equals(cacheKey));
         if (degradedInstances.remove(cacheKey)) closeCachedAgents(cacheKey::equals);
-        return agentCache.computeIfAbsent(
-                cacheKey, k -> build(session, spec, resolved, connectorsRuntime, k));
+        HarnessAgent cached =
+                agentCache.computeIfAbsent(
+                        cacheKey, k -> build(session, spec, resolved, connectorsRuntime, k));
+        return new BuiltAgent(cached, false);
     }
 
     /** Includes resource revisions so credential rotation and environment edits affect the next turn. */
@@ -338,7 +375,7 @@ public class HarnessAgentBuildService {
         return sharedWorkspacePaths.resolveSessionDataPath(session.ownerId(), session.id());
     }
 
-    private HarnessAgent build(
+    protected HarnessAgent build(
             ManagedSessionDto session,
             SessionAgentBuildSpec spec,
             SessionResolveResult preResolved,

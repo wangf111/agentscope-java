@@ -1,8 +1,20 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { api } from "./api";
+import {
+  buildConnectorRows,
+  connectorCardHint,
+  type ConnectorHintDetail,
+  connectorCardView,
+  connectorChoices,
+  legacyConnectorCount,
+  manageView,
+  type ConnectorRow,
+} from "./botSideCards";
 
 export function BotConnectorsSection({
   agentId,
+  primaryBotId,
+  detail,
   mcpServers,
   setMcpServers,
   mcpName,
@@ -14,6 +26,8 @@ export function BotConnectorsSection({
   onOpenConnectorCenter,
 }: {
   agentId: string;
+  primaryBotId?: string;
+  detail?: ConnectorHintDetail;
   mcpServers: any[];
   setMcpServers: (next: any[]) => void;
   mcpName: string;
@@ -27,7 +41,11 @@ export function BotConnectorsSection({
   // Global connector inheritance & allowlist policy
   const [policy, setPolicy] = useState<any | null>(null);
   const [policyLoading, setPolicyLoading] = useState(true);
-  const [allowlistEditing, setAllowlistEditing] = useState(false);
+  const [manageOpen, setManageOpen] = useState(false);
+  const [draftMode, setDraftMode] = useState<"inherit_all" | "allowlist">("inherit_all");
+  const [menuKey, setMenuKey] = useState("");
+  const menuButtonRefs = useRef<Record<string, HTMLButtonElement | null>>({});
+  const [legacyAddOpen, setLegacyAddOpen] = useState(false);
   const [selectedAllowedIds, setSelectedAllowedIds] = useState<string[]>([]);
   const [policySaving, setPolicySaving] = useState(false);
 
@@ -37,7 +55,6 @@ export function BotConnectorsSection({
   const [templates, setTemplates] = useState<any[]>([]);
   const [connError, setConnError] = useState("");
   const [connNotice, setConnNotice] = useState("");
-  const [legacySectionOpen, setLegacySectionOpen] = useState(false);
   const [addOpen, setAddOpen] = useState(false);
   const [selectedTplId, setSelectedTplId] = useState("");
   const [serverName, setServerName] = useState("");
@@ -88,7 +105,8 @@ export function BotConnectorsSection({
   }
 
   useEffect(() => {
-    setAllowlistEditing(false);
+    setManageOpen(false);
+    setMenuKey("");
     setAddOpen(false);
     setEditingId("");
     setConfirmUnbindId("");
@@ -103,26 +121,6 @@ export function BotConnectorsSection({
     : [];
   const policyMode: "inherit_all" | "allowlist" =
     policy?.mode === "allowlist" ? "allowlist" : "inherit_all";
-  const isPublicBot = Boolean(policy?.isPublicBot);
-
-  function openAllowlistEditor() {
-    if (policyMode === "allowlist") {
-      setSelectedAllowedIds(
-        Array.isArray(policy?.allowedConnectorIds) ? policy.allowedConnectorIds : [],
-      );
-    } else {
-      setSelectedAllowedIds(availableGlobals.map((g) => g.connectorId));
-    }
-    setAllowlistEditing(true);
-  }
-
-  function toggleAllowedId(connectorId: string) {
-    setSelectedAllowedIds((prev) =>
-      prev.includes(connectorId)
-        ? prev.filter((id) => id !== connectorId)
-        : [...prev, connectorId],
-    );
-  }
 
   async function savePolicy(mode: "inherit_all" | "allowlist", allowedIds: string[]) {
     if (!canManage) return;
@@ -138,11 +136,12 @@ export function BotConnectorsSection({
       setSelectedAllowedIds(
         Array.isArray(updated?.allowedConnectorIds) ? updated.allowedConnectorIds : [],
       );
-      setAllowlistEditing(false);
+      setManageOpen(false);
+    setMenuKey("");
       setConnNotice(
         mode === "allowlist"
-          ? `已启用白名单模式，当前允许 ${allowedIds.length} 个全局连接器`
-          : "已切回默认模式：继承全部已启用的全局连接器",
+          ? `已保存：只使用指定的 ${allowedIds.length} 个连接器`
+          : "已保存：全部继承",
       );
     } catch (e: any) {
       setConnError(e?.message || "保存连接器范围策略失败");
@@ -308,342 +307,354 @@ export function BotConnectorsSection({
     }
   }
 
-  const legacyTotal = bindings.length + mcpServers.length;
+  // 「⋯」菜单：Esc 关闭，并把焦点还给触发按钮。
+  useEffect(() => {
+    if (!menuKey) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== "Escape") return;
+      event.stopPropagation();
+      const trigger = menuButtonRefs.current[menuKey];
+      setMenuKey("");
+      trigger?.focus();
+    };
+    document.addEventListener("keydown", onKeyDown);
+    return () => document.removeEventListener("keydown", onKeyDown);
+  }, [menuKey]);
 
-  return (
-    <div className="bc-wrap">
-      <div className="bc-head">
-        <h3>连接器（MCP）</h3>
-        {onOpenConnectorCenter ? (
-          <button type="button" className="bc-link-btn" onClick={onOpenConnectorCenter}>
-            前往连接器中心管理
-          </button>
-        ) : null}
-      </div>
+  const rows = buildConnectorRows({
+    effectiveGlobalConnectors: effectiveGlobals,
+    bindings,
+    mcpServers,
+  });
+  const choices = connectorChoices(availableGlobals);
+  const cardView = connectorCardView(rows);
+  const legacyTotal = legacyConnectorCount(bindings, mcpServers);
+  const manage = manageView({
+    canManage,
+    open: manageOpen,
+    choiceCount: choices.length,
+    draftMode,
+    selectedCount: selectedAllowedIds.length,
+    saving: policySaving,
+  });
 
-      {connError ? <div className="error">{connError}</div> : null}
-      {connNotice ? <div className="notice">{connNotice}</div> : null}
+  function openManage() {
+    setDraftMode(policyMode);
+    setSelectedAllowedIds(
+      policyMode === "allowlist"
+        ? (Array.isArray(policy?.allowedConnectorIds) ? policy.allowedConnectorIds : [])
+        : availableGlobals.map((g) => g.connectorId),
+    );
+    setManageOpen(true);
+  }
 
-      <div className="bc-policy-card">
-        <div className="bc-policy-head">
-          <div className="bc-policy-title">
-            {policyMode === "allowlist"
-              ? `仅允许指定连接器（白名单 · 当前生效 ${effectiveGlobals.length} 个）`
-              : `已继承全部全局连接器（当前生效 ${effectiveGlobals.length} 个）`}
-          </div>
-          <span className={`bc-mode-pill ${policyMode === "allowlist" ? "bc-mode-allowlist" : "bc-mode-inherit"}`}>
-            {policyMode === "allowlist" ? "白名单" : "默认继承"}
-          </span>
-        </div>
+  function toggleAllowedId(connectorId: string) {
+    setSelectedAllowedIds((prev) =>
+      prev.includes(connectorId)
+        ? prev.filter((id) => id !== connectorId)
+        : [...prev, connectorId],
+    );
+  }
 
-        {isPublicBot ? (
-          <div className="bc-public-note">
-            公共空间 Bot 仅继承企业公共连接器，个人连接器在个人 Bot 中生效
-          </div>
-        ) : null}
+  const note = connectorCardHint({ policy, agentId, primaryBotId, detail });
 
-        {policyLoading ? (
-          <div className="muted">正在加载生效连接器…</div>
-        ) : effectiveGlobals.length === 0 ? (
-          <div className="muted">
-            {policyMode === "allowlist"
-              ? "当前白名单未勾选任何已启用的全局连接器。"
-              : "暂无已启用的全局连接器，可在「连接器中心」一键开启。"}
-          </div>
-        ) : (
-          <ul className="bc-global-list">
-            {effectiveGlobals.map((item) => (
-              <li key={item.connectorId} className="bc-global-item">
-                <span className="bc-dot-active" aria-hidden="true" />
-                <span className="bc-global-name">{item.displayName || item.templateName || item.serverName}</span>
-                <span className={`gc-scope-badge ${item.scope === "org" ? "gc-scope-org" : "gc-scope-personal"}`}>
-                  {item.scope === "org" ? "企业公共" : "个人"}
-                </span>
-              </li>
-            ))}
-          </ul>
-        )}
-
-        {canManage && !allowlistEditing ? (
-          <div className="bc-policy-actions">
-            {policyMode === "inherit_all" ? (
-              <button
-                type="button"
-                className="cm-btn cm-btn-sm"
-                onClick={openAllowlistEditor}
-              >
-                按需限制范围（白名单）
-              </button>
+  function renderLegacyActions(row: ConnectorRow) {
+    if (!canManage || !row.legacy) return null;
+    const b = row.raw;
+    const open = menuKey === row.key;
+    return (
+      <div className="bsc-menu-wrap">
+        <button
+          type="button"
+          className="bsc-more-btn"
+          aria-label={"更多操作：" + row.name}
+          aria-haspopup="menu"
+          aria-expanded={open}
+          ref={(el) => {
+            menuButtonRefs.current[row.key] = el;
+          }}
+          onClick={() => setMenuKey(open ? "" : row.key)}
+        >
+          ⋯
+        </button>
+        {open ? (
+          <div className="bsc-menu" role="menu" aria-label={row.name + " 的操作"}>
+            {row.legacyKind === "binding" ? (
+              <>
+                <button type="button" role="menuitem" className="bsc-menu-item" disabled={busy} onClick={() => { setMenuKey(""); void handleToggle(b); }}>
+                  {b.enabled ? "停用" : "启用"}
+                </button>
+                <button type="button" role="menuitem" className="bsc-menu-item" onClick={() => { setMenuKey(""); startEdit(b); }}>
+                  编辑参数
+                </button>
+                <button type="button" role="menuitem" className="bsc-menu-item bsc-menu-danger" onClick={() => { setMenuKey(""); setConfirmUnbindId(b.bindingId); }}>
+                  解绑
+                </button>
+              </>
             ) : (
               <>
                 <button
                   type="button"
-                  className="cm-btn cm-btn-sm"
-                  onClick={openAllowlistEditor}
+                  role="menuitem"
+                  className="bsc-menu-item"
+                  onClick={() => {
+                    setMenuKey("");
+                    setEditingLegacyName(b.name);
+                    setEditingLegacyUrl(b.url || "");
+                  }}
                 >
-                  调整白名单
+                  编辑 URL
                 </button>
-                <button
-                  type="button"
-                  className="cm-btn cm-btn-sm"
-                  disabled={policySaving}
-                  onClick={() => void savePolicy("inherit_all", [])}
-                >
-                  切回继承全部
+                <button type="button" role="menuitem" className="bsc-menu-item bsc-menu-danger" onClick={() => { setMenuKey(""); setConfirmDeleteLegacy(b.name); }}>
+                  删除
                 </button>
               </>
             )}
           </div>
         ) : null}
+      </div>
+    );
+  }
 
-        {canManage && allowlistEditing ? (
-          <div className="bc-allowlist-editor">
-            <div className="bc-allowlist-hint">勾选允许此 Bot 调用的全局连接器子集：</div>
-            {availableGlobals.length === 0 ? (
-              <div className="muted">当前无可勾选的已启用全局连接器。</div>
-            ) : (
-              <div className="bc-allowlist-checks">
-                {availableGlobals.map((item) => {
-                  const checked = selectedAllowedIds.includes(item.connectorId);
-                  return (
-                    <label key={item.connectorId} className="bc-check-row">
-                      <input
-                        type="checkbox"
-                        checked={checked}
-                        onChange={() => toggleAllowedId(item.connectorId)}
-                      />
-                      <span className="bc-check-name">{item.displayName || item.templateName || item.serverName}</span>
-                      <span className={`gc-scope-badge ${item.scope === "org" ? "gc-scope-org" : "gc-scope-personal"}`}>
-                        {item.scope === "org" ? "企业公共" : "个人"}
-                      </span>
-                    </label>
-                  );
-                })}
-              </div>
-            )}
-            <div className="bc-policy-actions">
-              <button
-                type="button"
-                className="cm-btn cm-btn-sm cm-btn-primary"
-                disabled={policySaving}
-                onClick={() => void savePolicy("allowlist", selectedAllowedIds)}
-              >
-                {policySaving ? "保存中…" : "保存白名单"}
-              </button>
-              <button
-                type="button"
-                className="cm-btn cm-btn-sm"
-                disabled={policySaving}
-                onClick={() => void savePolicy("inherit_all", [])}
-              >
-                切回继承全部
-              </button>
-              <button
-                type="button"
-                className="cm-btn cm-btn-sm"
-                disabled={policySaving}
-                onClick={() => setAllowlistEditing(false)}
-              >
-                取消
-              </button>
-            </div>
+  function renderLegacyEditor(row: ConnectorRow) {
+    const b = row.raw;
+    if (row.legacyKind === "binding" && editingId === b.bindingId) {
+      return (
+        <div className="config-form bsc-inline-form">
+          {(b.template?.paramsSchema || []).map((field: any) => (
+            <input
+              key={field.key}
+              className="field"
+              name={"legacy-edit-" + field.key}
+              autoComplete={field.secret ? "new-password" : "off"}
+              type={field.secret ? "password" : "text"}
+              value={editValues[field.key] ?? ""}
+              onChange={(e) => setEditValues({ ...editValues, [field.key]: e.target.value })}
+              placeholder={field.secret ? "留空保持不变" : (field.label || field.key)}
+              aria-label={field.label || field.key}
+            />
+          ))}
+          <div className="bsc-inline-actions">
+            <button type="button" className="cm-btn cm-btn-sm cm-btn-primary" disabled={busy} onClick={() => void handleSaveEdit(b)}>保存</button>
+            <button type="button" className="cm-btn cm-btn-sm" onClick={() => setEditingId("")}>取消</button>
           </div>
+        </div>
+      );
+    }
+    if (row.legacyKind === "binding" && confirmUnbindId === b.bindingId) {
+      return (
+        <div className="bsc-inline-actions" role="group" aria-label="确认解绑">
+          <span className="bsc-confirm-text">解绑「{b.serverName}」？</span>
+          <button type="button" className="cm-btn cm-btn-sm cm-btn-danger" disabled={busy} onClick={() => void handleUnbind(b)}>确认解绑</button>
+          <button type="button" className="cm-btn cm-btn-sm" onClick={() => setConfirmUnbindId("")}>取消</button>
+        </div>
+      );
+    }
+    if (row.legacyKind === "manual" && editingLegacyName === b.name) {
+      return (
+        <div className="config-form bsc-inline-form">
+          <input
+            className="field"
+            name="legacy-manual-mcp-url"
+            autoComplete="off"
+            value={editingLegacyUrl}
+            onChange={(e) => setEditingLegacyUrl(e.target.value)}
+            aria-label="MCP URL"
+          />
+          <div className="bsc-inline-actions">
+            <button type="button" className="cm-btn cm-btn-sm cm-btn-primary" onClick={() => void handleLegacySaveUrl(b.name)}>保存</button>
+            <button type="button" className="cm-btn cm-btn-sm" onClick={() => setEditingLegacyName("")}>取消</button>
+          </div>
+        </div>
+      );
+    }
+    if (row.legacyKind === "manual" && confirmDeleteLegacy === b.name) {
+      return (
+        <div className="bsc-inline-actions" role="group" aria-label="确认删除">
+          <span className="bsc-confirm-text">删除「{b.name}」？</span>
+          <button type="button" className="cm-btn cm-btn-sm cm-btn-danger" onClick={() => void handleLegacyDelete(b.name)}>确认删除</button>
+          <button type="button" className="cm-btn cm-btn-sm" onClick={() => setConfirmDeleteLegacy("")}>取消</button>
+        </div>
+      );
+    }
+    if (row.legacyKind === "manual" && b.url) {
+      return <div className="bsc-row-sub">{b.url}</div>;
+    }
+    return null;
+  }
+
+  return (
+    <div className="bc-wrap bsc-card">
+      <div className="bc-head bsc-head">
+        <h3>连接器 · {policyLoading ? "…" : cardView.titleCount}</h3>
+        {manage.showManageButton ? (
+          <button
+            type="button"
+            className="bsc-manage-btn"
+            aria-expanded={manageOpen}
+            onClick={() => (manageOpen ? setManageOpen(false) : openManage())}
+          >
+            {manageOpen ? "收起" : "管理"}
+          </button>
         ) : null}
       </div>
 
-      {/* Collapsible legacy section for backward compatibility */}
-      <div className="bc-legacy-box">
-        <button
-          type="button"
-          className="bc-legacy-toggle"
-          onClick={() => setLegacySectionOpen((v) => !v)}
-        >
-          {legacySectionOpen ? "▼" : "▶"} 历史 Bot 专属/手动 MCP（兼容旧配置，共 {legacyTotal} 项）
-        </button>
+      {connError ? <div className="error" role="alert" aria-live="assertive">{connError}</div> : null}
+      {connNotice ? <div className="notice" role="status" aria-live="polite">{connNotice}</div> : null}
 
-        {legacySectionOpen ? (
-          <div className="bc-legacy-body">
-            {canManage ? (
-              <div className="bc-legacy-top-act">
-                <button type="button" className="cm-btn cm-btn-sm" onClick={() => setAddOpen((v) => !v)}>
-                  {addOpen ? "收起添加" : "+ 添加 Bot 专属绑定"}
-                </button>
+      {manageOpen && canManage ? (
+        <div className="bsc-manage" role="group" aria-label="连接器管理">
+          {manage.noChoices ? (
+            <div className="bsc-note">当前没有可选的连接器，请先到连接器中心启用。</div>
+          ) : (
+            <>
+              <div className="bsc-mode-choice" role="radiogroup" aria-label="连接器使用范围">
+                <label className="bsc-radio">
+                  <input type="radio" name={"bsc-mode-" + agentId} checked={draftMode === "inherit_all"} onChange={() => setDraftMode("inherit_all")} />
+                  <span>全部继承</span>
+                </label>
+                <label className="bsc-radio">
+                  <input type="radio" name={"bsc-mode-" + agentId} checked={draftMode === "allowlist"} onChange={() => setDraftMode("allowlist")} />
+                  <span>只用指定的</span>
+                </label>
               </div>
-            ) : null}
-
-            {addOpen && canManage && selectedTpl ? (
-              <div className="config-form">
-                <select
-                  className="field"
-                  value={selectedTplId}
-                  onChange={(e) => {
-                    setSelectedTplId(e.target.value);
-                    setAddValues({});
-                  }}
-                >
-                  {templates.map((t) => (
-                    <option key={t.templateId} value={t.templateId}>
-                      {t.name}（{t.transport}）
-                    </option>
-                  ))}
-                </select>
-                <input
-                  className="field"
-                  value={serverName}
-                  onChange={(e) => setServerName(e.target.value)}
-                  placeholder="服务标识（可选）"
-                />
-                {(selectedTpl.paramsSchema || []).map((field: any) => (
-                  <input
-                    key={field.key}
-                    className="field"
-                    type={field.secret ? "password" : "text"}
-                    value={addValues[field.key] || ""}
-                    onChange={(e) => setAddValues({ ...addValues, [field.key]: e.target.value })}
-                    placeholder={field.placeholder || field.label || field.key}
-                  />
-                ))}
-                <button type="button" className="cm-btn cm-btn-sm cm-btn-primary" disabled={busy} onClick={() => void handleConnect()}>
-                  {busy ? "保存中…" : "确认添加"}
-                </button>
-              </div>
-            ) : null}
-
-            {bindings.map((b) => (
-              <div key={b.bindingId} className="bc-binding-card">
-                <div className="bc-binding-head">
-                  <strong>{b.serverName}</strong>
-                  <span className={`bc-status-tag ${b.enabled ? "on" : "off"}`}>{b.enabled ? "已启用" : "已停用"}</span>
-                </div>
-                <div className="muted">模板：{b.templateName || b.templateId}</div>
-                {canManage ? (
-                  <div className="bc-binding-actions">
-                    <button type="button" className="cm-btn cm-btn-sm" disabled={busy} onClick={() => void handleToggle(b)}>
-                      {b.enabled ? "关闭" : "启用"}
-                    </button>
-                    <button type="button" className="cm-btn cm-btn-sm" onClick={() => startEdit(b)}>
-                      编辑参数
-                    </button>
-                    {confirmUnbindId === b.bindingId ? (
-                      <>
-                        <button type="button" className="cm-btn cm-btn-sm cm-btn-danger" disabled={busy} onClick={() => void handleUnbind(b)}>
-                          确认解绑
-                        </button>
-                        <button type="button" className="cm-btn cm-btn-sm" onClick={() => setConfirmUnbindId("")}>
-                          取消
-                        </button>
-                      </>
-                    ) : (
-                      <button type="button" className="cm-btn cm-btn-sm" onClick={() => setConfirmUnbindId(b.bindingId)}>
-                        解绑
-                      </button>
-                    )}
-                  </div>
-                ) : null}
-                {editingId === b.bindingId ? (
-                  <div className="config-form">
-                    {(b.template?.paramsSchema || []).map((field: any) => (
+              {draftMode === "allowlist" ? (
+                <div className="bsc-checks">
+                  {choices.map((choice) => (
+                    <label key={choice.connectorId} className="bsc-check-row">
                       <input
-                        key={field.key}
-                        className="field"
-                        type={field.secret ? "password" : "text"}
-                        value={editValues[field.key] ?? ""}
-                        onChange={(e) => setEditValues({ ...editValues, [field.key]: e.target.value })}
-                        placeholder={field.secret ? "留空保持不变" : (field.label || field.key)}
+                        type="checkbox"
+                        checked={selectedAllowedIds.includes(choice.connectorId)}
+                        onChange={() => toggleAllowedId(choice.connectorId)}
                       />
-                    ))}
-                    <div className="bc-binding-actions">
-                      <button type="button" className="cm-btn cm-btn-sm cm-btn-primary" disabled={busy} onClick={() => void handleSaveEdit(b)}>
-                        保存
-                      </button>
-                      <button type="button" className="cm-btn cm-btn-sm" onClick={() => setEditingId("")}>
-                        取消
-                      </button>
-                    </div>
-                  </div>
-                ) : null}
-              </div>
-            ))}
-
-            {mcpServers.map((s) => (
-              <div key={s.name} className="bc-binding-card">
-                <div className="bc-binding-head">
-                  <strong>{s.name}</strong>
-                  <span className="muted">手动 MCP</span>
+                      <span className="bsc-check-name">{choice.name}</span>
+                      <span className="bsc-tag">{choice.sourceLabel}</span>
+                    </label>
+                  ))}
                 </div>
-                {editingLegacyName === s.name ? (
-                  <div className="config-form">
-                    <input
-                      className="field"
-                      value={editingLegacyUrl}
-                      onChange={(e) => setEditingLegacyUrl(e.target.value)}
-                    />
-                    <div className="bc-binding-actions">
-                      <button type="button" className="cm-btn cm-btn-sm cm-btn-primary" onClick={() => void handleLegacySaveUrl(s.name)}>
-                        保存
-                      </button>
-                      <button type="button" className="cm-btn cm-btn-sm" onClick={() => setEditingLegacyName("")}>
-                        取消
-                      </button>
-                    </div>
-                  </div>
-                ) : (
-                  <div className="muted">{s.url}</div>
-                )}
-                {canManage ? (
-                  <div className="bc-binding-actions">
-                    <button
-                      type="button"
-                      className="cm-btn cm-btn-sm"
-                      onClick={() => {
-                        setEditingLegacyName(s.name);
-                        setEditingLegacyUrl(s.url || "");
-                      }}
-                    >
-                      编辑 URL
-                    </button>
-                    {confirmDeleteLegacy === s.name ? (
-                      <>
-                        <button type="button" className="cm-btn cm-btn-sm cm-btn-danger" onClick={() => void handleLegacyDelete(s.name)}>
-                          确认删除
-                        </button>
-                        <button type="button" className="cm-btn cm-btn-sm" onClick={() => setConfirmDeleteLegacy("")}>
-                          取消
-                        </button>
-                      </>
-                    ) : (
-                      <button type="button" className="cm-btn cm-btn-sm" onClick={() => setConfirmDeleteLegacy(s.name)}>
-                        删除
-                      </button>
-                    )}
-                  </div>
-                ) : null}
+              ) : null}
+              {manage.emptySelectionHint ? (
+                <div className="bsc-hint-warn" role="status">至少勾选 1 个连接器后才能保存。</div>
+              ) : null}
+              <div className="bsc-manage-actions">
+                <button
+                  type="button"
+                  className="cm-btn cm-btn-sm cm-btn-primary"
+                  disabled={manage.saveDisabled}
+                  onClick={() => void savePolicy(draftMode, selectedAllowedIds)}
+                >
+                  {policySaving ? "保存中…" : "保存"}
+                </button>
+                <button type="button" className="cm-btn cm-btn-sm" disabled={policySaving} onClick={() => setManageOpen(false)}>
+                  取消
+                </button>
               </div>
-            ))}
+            </>
+          )}
+        </div>
+      ) : null}
 
-            {canManage ? (
+      {policyLoading ? (
+        <div className="bsc-note">正在加载连接器…</div>
+      ) : (
+        <>
+      {cardView.showZeroState ? (
+        <div className="bsc-empty">
+          <span className="bsc-note">这个 Bot 还没有可用的连接器。</span>
+          {onOpenConnectorCenter ? (
+            <button type="button" className="cm-btn cm-btn-sm" onClick={onOpenConnectorCenter}>
+              去连接器中心添加
+            </button>
+          ) : null}
+        </div>
+      ) : null}
+      {cardView.showList ? (
+        <ul className="bsc-list">
+          {rows.map((row) => (
+            <li key={row.key} className="bsc-row">
+              <div className="bsc-row-main">
+                <span className="bsc-row-name" title={row.name}>{row.name}</span>
+                <span className={"bsc-tag bsc-tag--" + row.source}>{row.sourceLabel}</span>
+                {row.legacy ? <span className="bsc-tag bsc-tag--legacy">旧配置</span> : null}
+                <span
+                  className={"bsc-status bsc-status--" + (row.status === "启用" ? "on" : row.status === "停用" ? "off" : "error")}
+                  title={row.statusDetail}
+                >
+                  {row.status}
+                </span>
+                {renderLegacyActions(row)}
+              </div>
+              {renderLegacyEditor(row)}
+            </li>
+          ))}
+        </ul>
+      ) : null}
+        </>
+      )}
+
+      {!policyLoading && cardView.titleCount > 0 && note ? <div className="bsc-note">{note}</div> : null}
+
+      {legacyTotal > 0 && canManage ? (
+        <div className="bsc-legacy-add">
+          <button type="button" className="bsc-text-btn" aria-expanded={legacyAddOpen} onClick={() => setLegacyAddOpen((v) => !v)}>
+            {legacyAddOpen ? "收起旧配置添加" : "添加旧配置"}
+          </button>
+          {legacyAddOpen ? (
+            <div className="bsc-legacy-forms">
+              {selectedTpl ? (
+                <div className="config-form">
+                  <select
+                    className="field"
+                    value={selectedTplId}
+                    aria-label="Bot 专属连接器模板"
+                    onChange={(e) => {
+                      setSelectedTplId(e.target.value);
+                      setAddValues({});
+                    }}
+                  >
+                    {templates.map((t) => (
+                      <option key={t.templateId} value={t.templateId}>
+                        {t.name}（{t.transport}）
+                      </option>
+                    ))}
+                  </select>
+                  <input
+                    className="field"
+                    name="legacy-binding-server-name"
+                    autoComplete="off"
+                    value={serverName}
+                    onChange={(e) => setServerName(e.target.value)}
+                    placeholder="服务标识（可选）"
+                  />
+                  {(selectedTpl.paramsSchema || []).map((field: any) => (
+                    <input
+                      key={field.key}
+                      className="field"
+                      name={"legacy-binding-" + field.key}
+                      autoComplete={field.secret ? "new-password" : "off"}
+                      type={field.secret ? "password" : "text"}
+                      value={addValues[field.key] || ""}
+                      onChange={(e) => setAddValues({ ...addValues, [field.key]: e.target.value })}
+                      placeholder={field.placeholder || field.label || field.key}
+                    />
+                  ))}
+                  <button type="button" className="cm-btn cm-btn-sm" disabled={busy} onClick={() => void handleConnect()}>
+                    {busy ? "保存中…" : "添加 Bot 专属绑定"}
+                  </button>
+                </div>
+              ) : null}
               <div className="config-form">
-                <input
-                  className="field"
-                  value={mcpName}
-                  onChange={(e) => setMcpName(e.target.value)}
-                  placeholder="手动 MCP 名称"
-                />
-                <input
-                  className="field"
-                  value={mcpUrl}
-                  onChange={(e) => setMcpUrl(e.target.value)}
-                  placeholder="https://..."
-                />
+                <input className="field" name="legacy-manual-mcp-name" autoComplete="off" value={mcpName} onChange={(e) => setMcpName(e.target.value)} placeholder="手动 MCP 名称" />
+                <input className="field" name="legacy-manual-mcp-new-url" autoComplete="off" value={mcpUrl} onChange={(e) => setMcpUrl(e.target.value)} placeholder="https://…" />
                 <button type="button" className="cm-btn cm-btn-sm" onClick={() => void handleLegacyAdd()}>
                   添加手动 MCP
                 </button>
-                {mcpError ? <div className="error">{mcpError}</div> : null}
+                {mcpError ? <div className="error" role="alert" aria-live="assertive">{mcpError}</div> : null}
               </div>
-            ) : null}
-          </div>
-        ) : null}
-      </div>
+            </div>
+          ) : null}
+        </div>
+      ) : null}
     </div>
   );
 }

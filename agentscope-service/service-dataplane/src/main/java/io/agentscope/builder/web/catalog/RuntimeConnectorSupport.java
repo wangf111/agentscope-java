@@ -23,6 +23,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
 import javax.crypto.Mac;
 import javax.crypto.spec.SecretKeySpec;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -42,6 +43,42 @@ public class RuntimeConnectorSupport {
     static final String ENV_INTERNAL_TOKEN = "BUILDER_INTERNAL_TOKEN";
 
     private final ControlPlaneClient controlPlaneClient;
+    private final ConcurrentHashMap<String, String> activeTurnCallers = new ConcurrentHashMap<>();
+
+    public void bindTurnCaller(String sessionId, String turnCallerUserId) {
+        if (sessionId == null || sessionId.isBlank()) {
+            return;
+        }
+        if (turnCallerUserId == null) {
+            activeTurnCallers.remove(sessionId);
+        } else {
+            activeTurnCallers.put(sessionId, turnCallerUserId);
+        }
+    }
+
+    public void clearTurnCaller(String sessionId) {
+        if (sessionId != null && !sessionId.isBlank()) {
+            activeTurnCallers.remove(sessionId);
+        }
+    }
+
+    /**
+     * Resolves the effective real caller user ID for a turn. An explicit non-null per-turn caller
+     * (including empty string for an unbound channel speaker) takes precedence over the session
+     * fallback from control-plane resolution.
+     */
+    public static String resolveCallerUserId(
+            SessionResolveResult resolved, String turnCallerUserId) {
+        if (turnCallerUserId != null) {
+            return turnCallerUserId.trim();
+        }
+        if (resolved != null
+                && resolved.callerUserId() != null
+                && !resolved.callerUserId().isBlank()) {
+            return resolved.callerUserId().trim();
+        }
+        return "";
+    }
 
     @Autowired
     public RuntimeConnectorSupport(
@@ -96,8 +133,16 @@ public class RuntimeConnectorSupport {
         if (agentId == null || agentId.isBlank() || ownerId == null || ownerId.isBlank()) {
             return snapshot;
         }
+        String sessionId = resolved.session().id();
+        String callerUserId =
+                resolveCallerUserId(
+                        resolved, sessionId != null ? activeTurnCallers.get(sessionId) : null);
         ControlPlaneClient.AgentConnectorsRuntimeResult runtime =
-                controlPlaneClient.fetchAgentConnectorsRuntime(ownerId, agentId);
+                controlPlaneClient.fetchAgentConnectorsRuntime(ownerId, agentId, callerUserId);
+        if (runtime == null && callerUserId != null) {
+            // Only occurs with unit-test mocks that stub the legacy 2-arg overload.
+            runtime = controlPlaneClient.fetchAgentConnectorsRuntime(ownerId, agentId);
+        }
         List<McpServerSpec> enabledServers = runtime != null ? runtime.safeServers() : List.of();
         if (enabledServers.isEmpty()) {
             return snapshot;

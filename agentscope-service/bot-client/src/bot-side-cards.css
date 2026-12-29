@@ -1,0 +1,119 @@
+/* Bot detail side cards: connectors and IM channels */
+.bsc-card { display: flex; flex-direction: column; gap: var(--sp-2); min-width: 0; }
+.bsc-head { display: flex; align-items: center; justify-content: space-between; gap: var(--sp-2); }
+.bsc-head h3 { margin: 0; }
+.bsc-manage-btn,
+.bsc-text-btn {
+  appearance: none;
+  border: 0;
+  background: transparent;
+  color: var(--accent-text);
+  font: inherit;
+  font-size: 13px;
+  padding: 4px 6px;
+  border-radius: var(--r-control);
+  cursor: pointer;
+}
+.bsc-manage-btn:hover,
+.bsc-text-btn:hover { background: var(--accent-soft); }
+.bsc-note { font-size: 12px; line-height: 18px; color: var(--text-2); }
+.bsc-empty { display: flex; flex-direction: column; align-items: flex-start; gap: var(--sp-2); }
+.bsc-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; }
+.bsc-row { padding: 8px 0; border-top: 1px solid var(--line); min-width: 0; }
+.bsc-row:first-child { border-top: 0; padding-top: 2px; }
+.bsc-row-main { display: flex; align-items: center; gap: 6px; min-width: 0; flex-wrap: wrap; }
+.bsc-row-name {
+  flex: 1 1 80px;
+  min-width: 0;
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.bsc-row-sub { margin-top: 2px; font-size: 12px; color: var(--text-2); overflow-wrap: anywhere; }
+.bsc-tag {
+  flex: none;
+  font-size: 11px;
+  line-height: 16px;
+  padding: 1px 6px;
+  border-radius: var(--r-pill);
+  background: var(--surface-2);
+  color: var(--text-2);
+  white-space: nowrap;
+}
+.bsc-tag--personal { background: #eef6ff; color: #0066cc; }
+.bsc-tag--bot { background: #f2f2f7; color: #3a3a3c; }
+.bsc-tag--legacy { background: #fff4e5; color: #8a4b08; }
+.bsc-status { flex: none; font-size: 12px; white-space: nowrap; }
+.bsc-status--on { color: var(--success-text, #1f8a3b); }
+.bsc-status--off { color: var(--text-2); }
+.bsc-status--error { color: var(--danger-text, #b42318); }
+.bsc-status--paused { color: #8a4b08; }
+.bsc-menu-wrap { position: relative; flex: none; }
+.bsc-more-btn {
+  appearance: none;
+  border: 0;
+  background: transparent;
+  color: var(--text-2);
+  width: 28px;
+  height: 28px;
+  border-radius: var(--r-control);
+  cursor: pointer;
+  font-size: 16px;
+  line-height: 1;
+}
+.bsc-more-btn:hover { background: var(--surface-2); color: var(--text); }
+.bsc-menu {
+  position: absolute;
+  right: 0;
+  top: calc(100% + 4px);
+  z-index: 20;
+  min-width: 120px;
+  padding: 4px;
+  background: #fff;
+  border: 1px solid var(--line);
+  border-radius: var(--r-field);
+  box-shadow: var(--shadow-popover, 0 8px 24px rgba(0,0,0,0.08));
+  display: flex;
+  flex-direction: column;
+}
+.bsc-menu-item {
+  appearance: none;
+  border: 0;
+  background: transparent;
+  text-align: left;
+  font: inherit;
+  font-size: 13px;
+  padding: 6px 8px;
+  border-radius: var(--r-control);
+  cursor: pointer;
+  color: var(--text);
+}
+.bsc-menu-item:hover { background: var(--surface-2); }
+.bsc-menu-danger { color: var(--danger-text, #b42318); }
+.bsc-inline-form { margin-top: 8px; }
+.bsc-inline-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
+.bsc-confirm-text { font-size: 12px; color: var(--text-2); }
+.bsc-manage {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+  padding: var(--sp-2);
+  border: 1px solid var(--line);
+  border-radius: var(--r-field);
+  background: var(--surface-2);
+}
+.bsc-mode-choice { display: flex; flex-wrap: wrap; gap: var(--sp-3, 12px); }
+.bsc-radio, .bsc-check-row { display: flex; align-items: center; gap: 6px; font-size: 13px; min-width: 0; }
+.bsc-checks { display: flex; flex-direction: column; gap: 6px; }
+.bsc-check-name { min-width: 0; overflow-wrap: anywhere; }
+.bsc-hint-warn { font-size: 12px; color: #8a4b08; }
+.bsc-manage-actions { display: flex; gap: 6px; flex-wrap: wrap; }
+.bsc-legacy-add { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; }
+.bsc-legacy-forms { width: 100%; display: flex; flex-direction: column; gap: 8px; }
+.bsc-manage-btn:focus-visible,
+.bsc-text-btn:focus-visible,
+.bsc-more-btn:focus-visible,
+.bsc-menu-item:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }

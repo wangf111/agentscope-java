@@ -37,4 +37,32 @@ public record SessionResolveResult(
         List<Map<String, Object>> vaultCredentials,
         List<Map<String, Object>> memoryMounts,
         Map<String, Object> teamContext,
-        Map<String, Object> executionContext) {}
+        Map<String, Object> executionContext,
+        String callerUserId) {
+    public SessionResolveResult(
+            ManagedSessionDto session,
+            Map<String, Object> agentSnapshot,
+            String workspacePath,
+            String workspaceId,
+            Integer workspaceVersion,
+            Map<String, String> definitionFiles,
+            EnvironmentDto environment,
+            List<Map<String, Object>> vaultCredentials,
+            List<Map<String, Object>> memoryMounts,
+            Map<String, Object> teamContext,
+            Map<String, Object> executionContext) {
+        this(
+                session,
+                agentSnapshot,
+                workspacePath,
+                workspaceId,
+                workspaceVersion,
+                definitionFiles,
+                environment,
+                vaultCredentials,
+                memoryMounts,
+                teamContext,
+                executionContext,
+                null);
+    }
+}

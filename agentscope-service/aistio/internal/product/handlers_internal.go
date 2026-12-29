@@ -220,6 +220,7 @@ func (s *Server) internalResolveSession(c *gin.Context) {
 		"environment":      env.toJSON(),
 		"vaultCredentials": creds,
 		"memoryMounts":     mounts,
+		"callerUserId":     s.resolveSessionCallerUserID(c.Request.Context(), sess),
 	}
 	if s.teamContextLookup != nil {
 		if tc := s.teamContextLookup(c.Request.Context(), sess.SessionID); len(tc) > 0 {
@@ -1012,4 +1013,105 @@ func (s *Server) internalChannelRuntimeReport(c *gin.Context) {
 			item.Started, errVal, now, id)
 	}
 	c.Status(http.StatusNoContent)
+}
+
+// resolveSessionCallerUserID determines the real human caller user_id for a session across
+// delegation, scheduled automations, DingTalk channels, and Web/App chats. Fail-closed ("").
+func (s *Server) resolveSessionCallerUserID(ctx context.Context, sess sessionRow) string {
+	if s == nil || s.db == nil || s.db.Pool == nil {
+		return ""
+	}
+	// 1. delegate_to_bot scoped session: always trace back to the originating human caller.
+	if s.pgTableExists(ctx, "cp.bot_delegation_steps") && s.pgTableExists(ctx, "cp.bot_delegations") {
+		var originUser string
+		if err := s.db.Pool.QueryRow(ctx,
+			`SELECT d.user_id
+			   FROM cp.bot_delegation_steps st
+			   JOIN cp.bot_delegations d ON d.id = st.delegation_id
+			  WHERE st.scope_session_id = $1
+			  ORDER BY st.created_at DESC
+			  LIMIT 1`,
+			sess.SessionID,
+		).Scan(&originUser); err == nil {
+			if isValidHumanCaller(originUser) {
+				return strings.TrimSpace(originUser)
+			}
+			return ""
+		}
+	}
+
+	ext := ""
+	if sess.ExternalKey != nil {
+		ext = strings.TrimSpace(*sess.ExternalKey)
+	}
+
+	// 2. Scheduled tasks (automations) & agent tasks.
+	taskID := ""
+	if strings.HasPrefix(ext, "agent-task|") {
+		taskID = strings.TrimSpace(strings.TrimPrefix(ext, "agent-task|"))
+	} else if s.pgTableExists(ctx, "rt.agent_tasks") {
+		_ = s.db.Pool.QueryRow(ctx,
+			`SELECT id::text FROM rt.agent_tasks WHERE session_id = $1 LIMIT 1`,
+			sess.SessionID,
+		).Scan(&taskID)
+		taskID = strings.TrimSpace(taskID)
+	}
+	if taskID != "" {
+		if s.pgTableExists(ctx, "rt.automation_runs") && s.pgTableExists(ctx, "rt.automations") {
+			var createdByType, createdByRef string
+			err := s.db.Pool.QueryRow(ctx,
+				`SELECT COALESCE(a.created_by_type, ''), COALESCE(a.created_by_ref, '')
+				   FROM rt.automation_runs ar
+				   JOIN rt.automations a ON a.id = ar.automation_id
+				  WHERE ar.agent_task_id::text = $1
+				  ORDER BY ar.created_at DESC
+				  LIMIT 1`,
+				taskID,
+			).Scan(&createdByType, &createdByRef)
+			if err == nil {
+				if strings.EqualFold(strings.TrimSpace(createdByType), "human") && isValidHumanCaller(createdByRef) {
+					return strings.TrimSpace(createdByRef)
+				}
+				// Legacy automation without human creator -> fail-closed.
+				return ""
+			}
+		}
+		if s.pgTableExists(ctx, "rt.agent_tasks") {
+			var humanRef string
+			if err := s.db.Pool.QueryRow(ctx,
+				`SELECT COALESCE(accountable_human_ref, '') FROM rt.agent_tasks WHERE id::text = $1 LIMIT 1`,
+				taskID,
+			).Scan(&humanRef); err == nil && isValidHumanCaller(humanRef) {
+				return strings.TrimSpace(humanRef)
+			}
+		}
+		return ""
+	}
+
+	// 3. DingTalk channel sessions.
+	if strings.HasPrefix(ext, "verified-channel:") {
+		parts := strings.Split(ext, ":")
+		if len(parts) >= 3 && isValidHumanCaller(parts[2]) {
+			return strings.TrimSpace(parts[2])
+		}
+		return ""
+	}
+	if strings.HasPrefix(ext, "unbound-channel:") {
+		parts := strings.Split(ext, ":")
+		if len(parts) >= 3 {
+			return s.resolveDingTalkCallerUserID(ctx, parts[1], parts[2], parts[2])
+		}
+		return ""
+	}
+	if (strings.HasPrefix(ext, "channel:") && strings.Contains(ext, ":group:")) || strings.Contains(ext, "|group|") {
+		// Shared group session: caller is determined per-turn from speaker, never statically.
+		return ""
+	}
+
+	// 4. Web/App chat session.
+	uid := s.resolveSessionHumanUserID(ctx, sess)
+	if isValidHumanCaller(uid) {
+		return strings.TrimSpace(uid)
+	}
+	return ""
 }
