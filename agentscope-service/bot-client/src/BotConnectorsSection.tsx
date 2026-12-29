@@ -1,7 +1,8 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { api } from "./api";
 import {
   buildConnectorRows,
+  connectorCardView,
   connectorChoices,
   legacyConnectorCount,
   manageView,
@@ -37,6 +38,7 @@ export function BotConnectorsSection({
   const [manageOpen, setManageOpen] = useState(false);
   const [draftMode, setDraftMode] = useState<"inherit_all" | "allowlist">("inherit_all");
   const [menuKey, setMenuKey] = useState("");
+  const menuButtonRefs = useRef<Record<string, HTMLButtonElement | null>>({});
   const [legacyAddOpen, setLegacyAddOpen] = useState(false);
   const [selectedAllowedIds, setSelectedAllowedIds] = useState<string[]>([]);
   const [policySaving, setPolicySaving] = useState(false);
@@ -300,12 +302,27 @@ export function BotConnectorsSection({
     }
   }
 
+  // 「⋯」菜单：Esc 关闭，并把焦点还给触发按钮。
+  useEffect(() => {
+    if (!menuKey) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== "Escape") return;
+      event.stopPropagation();
+      const trigger = menuButtonRefs.current[menuKey];
+      setMenuKey("");
+      trigger?.focus();
+    };
+    document.addEventListener("keydown", onKeyDown);
+    return () => document.removeEventListener("keydown", onKeyDown);
+  }, [menuKey]);
+
   const rows = buildConnectorRows({
     effectiveGlobalConnectors: effectiveGlobals,
     bindings,
     mcpServers,
   });
   const choices = connectorChoices(availableGlobals);
+  const cardView = connectorCardView(rows);
   const legacyTotal = legacyConnectorCount(bindings, mcpServers);
   const manage = manageView({
     canManage,
@@ -352,6 +369,9 @@ export function BotConnectorsSection({
           aria-label={"更多操作：" + row.name}
           aria-haspopup="menu"
           aria-expanded={open}
+          ref={(el) => {
+            menuButtonRefs.current[row.key] = el;
+          }}
           onClick={() => setMenuKey(open ? "" : row.key)}
         >
           ⋯
@@ -404,6 +424,8 @@ export function BotConnectorsSection({
             <input
               key={field.key}
               className="field"
+              name={"legacy-edit-" + field.key}
+              autoComplete={field.secret ? "new-password" : "off"}
               type={field.secret ? "password" : "text"}
               value={editValues[field.key] ?? ""}
               onChange={(e) => setEditValues({ ...editValues, [field.key]: e.target.value })}
@@ -432,6 +454,8 @@ export function BotConnectorsSection({
         <div className="config-form bsc-inline-form">
           <input
             className="field"
+            name="legacy-manual-mcp-url"
+            autoComplete="off"
             value={editingLegacyUrl}
             onChange={(e) => setEditingLegacyUrl(e.target.value)}
             aria-label="MCP URL"
@@ -461,7 +485,7 @@ export function BotConnectorsSection({
   return (
     <div className="bc-wrap bsc-card">
       <div className="bc-head bsc-head">
-        <h3>连接器 · {policyLoading ? "…" : rows.length}</h3>
+        <h3>连接器 · {policyLoading ? "…" : cardView.titleCount}</h3>
         {manage.showManageButton ? (
           <button
             type="button"
@@ -474,8 +498,8 @@ export function BotConnectorsSection({
         ) : null}
       </div>
 
-      {connError ? <div className="error">{connError}</div> : null}
-      {connNotice ? <div className="notice">{connNotice}</div> : null}
+      {connError ? <div className="error" role="alert" aria-live="assertive">{connError}</div> : null}
+      {connNotice ? <div className="notice" role="status" aria-live="polite">{connNotice}</div> : null}
 
       {manageOpen && canManage ? (
         <div className="bsc-manage" role="group" aria-label="连接器管理">
@@ -531,7 +555,9 @@ export function BotConnectorsSection({
 
       {policyLoading ? (
         <div className="bsc-note">正在加载连接器…</div>
-      ) : rows.length === 0 ? (
+      ) : (
+        <>
+      {cardView.showZeroState ? (
         <div className="bsc-empty">
           <span className="bsc-note">这个 Bot 还没有可用的连接器。</span>
           {onOpenConnectorCenter ? (
@@ -540,7 +566,8 @@ export function BotConnectorsSection({
             </button>
           ) : null}
         </div>
-      ) : (
+      ) : null}
+      {cardView.showList ? (
         <ul className="bsc-list">
           {rows.map((row) => (
             <li key={row.key} className="bsc-row">
@@ -560,9 +587,11 @@ export function BotConnectorsSection({
             </li>
           ))}
         </ul>
+      ) : null}
+        </>
       )}
 
-      {!policyLoading && rows.length > 0 ? <div className="bsc-note">{note}</div> : null}
+      {!policyLoading && cardView.titleCount > 0 ? <div className="bsc-note">{note}</div> : null}
 
       {legacyTotal > 0 && canManage ? (
         <div className="bsc-legacy-add">
@@ -590,6 +619,8 @@ export function BotConnectorsSection({
                   </select>
                   <input
                     className="field"
+                    name="legacy-binding-server-name"
+                    autoComplete="off"
                     value={serverName}
                     onChange={(e) => setServerName(e.target.value)}
                     placeholder="服务标识（可选）"
@@ -598,6 +629,8 @@ export function BotConnectorsSection({
                     <input
                       key={field.key}
                       className="field"
+                      name={"legacy-binding-" + field.key}
+                      autoComplete={field.secret ? "new-password" : "off"}
                       type={field.secret ? "password" : "text"}
                       value={addValues[field.key] || ""}
                       onChange={(e) => setAddValues({ ...addValues, [field.key]: e.target.value })}
@@ -610,12 +643,12 @@ export function BotConnectorsSection({
                 </div>
               ) : null}
               <div className="config-form">
-                <input className="field" value={mcpName} onChange={(e) => setMcpName(e.target.value)} placeholder="手动 MCP 名称" />
-                <input className="field" value={mcpUrl} onChange={(e) => setMcpUrl(e.target.value)} placeholder="https://..." />
+                <input className="field" name="legacy-manual-mcp-name" autoComplete="off" value={mcpName} onChange={(e) => setMcpName(e.target.value)} placeholder="手动 MCP 名称" />
+                <input className="field" name="legacy-manual-mcp-new-url" autoComplete="off" value={mcpUrl} onChange={(e) => setMcpUrl(e.target.value)} placeholder="https://…" />
                 <button type="button" className="cm-btn cm-btn-sm" onClick={() => void handleLegacyAdd()}>
                   添加手动 MCP
                 </button>
-                {mcpError ? <div className="error">{mcpError}</div> : null}
+                {mcpError ? <div className="error" role="alert" aria-live="assertive">{mcpError}</div> : null}
               </div>
             </div>
           ) : null}

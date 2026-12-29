@@ -3,7 +3,9 @@ import assert from "node:assert/strict";
 import {
   buildConnectorRows,
   buildImChannelRows,
+  connectorCardView,
   connectorChoices,
+  effectiveConnectorCount,
   dwsAvatarStatus,
   groupDisplayName,
   manageView,
@@ -106,4 +108,82 @@ test("IM count is zero when nothing is bound to this bot", () => {
     dwsRoutes: [{ id: "r", name: "x", enabled: true, targetAgentId: "bot-b" }],
   });
   assert.equal(rows.length, 0);
+});
+
+test("disabled legacy binding is listed as 停用 but not counted in the title", () => {
+  const rows = buildConnectorRows({
+    effectiveGlobalConnectors: [
+      { connectorId: "g1", displayName: "QA企业知识库", scope: "org", enabled: true },
+      { connectorId: "g2", displayName: "QA企业搜索", scope: "org", enabled: true },
+      { connectorId: "g3", displayName: "QA企业文档检索", scope: "org", enabled: true },
+    ],
+    bindings: [{ bindingId: "b1", serverName: "qa-legacy-binding", enabled: false }],
+    mcpServers: [{ name: "qa-legacy-manual", url: "https://example.test/mcp" }],
+  });
+  assert.equal(rows.length, 5);
+  assert.equal(rows[3].status, "停用");
+  assert.equal(rows[3].effective, false);
+  assert.equal(effectiveConnectorCount(rows), 4);
+  assert.equal(connectorCardView(rows).titleCount, 4);
+  assert.equal(connectorCardView(rows).showZeroState, false);
+});
+
+test("disabled legacy manual MCP is not counted; manual MCP without URL is still loaded and counted", () => {
+  const rows = buildConnectorRows({
+    effectiveGlobalConnectors: [{ connectorId: "g1", displayName: "企业检索", scope: "org", enabled: true }],
+    bindings: [],
+    mcpServers: [
+      { name: "off-manual", url: "https://example.test/mcp", enabled: false },
+      { name: "no-url-manual", url: "" },
+    ],
+  });
+  assert.equal(rows[1].status, "停用");
+  assert.equal(rows[1].effective, false);
+  assert.equal(rows[2].status, "异常");
+  assert.equal(rows[2].effective, true);
+  assert.equal(effectiveConnectorCount(rows), 2);
+});
+
+test("abnormal states follow runtime: test error still counts, disabled connector never counts", () => {
+  const rows = buildConnectorRows({
+    effectiveGlobalConnectors: [
+      { connectorId: "g1", displayName: "测试失败", scope: "org", enabled: true, lastTestStatus: "error", lastTestMessage: "timeout" },
+      { connectorId: "p1", displayName: "个人失败", scope: "personal", enabled: true, lastTestStatus: "failed" },
+      { connectorId: "g2", displayName: "未测试", scope: "org", enabled: true, lastTestStatus: "" },
+      { connectorId: "g3", displayName: "已停用", scope: "org", enabled: false },
+    ],
+    bindings: [{ bindingId: "b1", serverName: "legacy-on", enabled: true }],
+    mcpServers: [],
+  });
+  assert.deepEqual(rows.map((r) => r.status), ["异常", "异常", "启用", "停用", "启用"]);
+  assert.deepEqual(rows.map((r) => r.effective), [true, true, true, false, true]);
+  assert.equal(effectiveConnectorCount(rows), 4);
+});
+
+test("allowlist result from policy is counted as returned; title and list share the same count", () => {
+  // policy 接口在 allowlist 模式下只返回白名单内且启用的连接器
+  const rows = buildConnectorRows({
+    effectiveGlobalConnectors: [{ connectorId: "g2", displayName: "QA企业搜索", scope: "org", enabled: true }],
+    bindings: [{ bindingId: "b1", serverName: "legacy-off", enabled: false }],
+    mcpServers: [],
+  });
+  const view = connectorCardView(rows);
+  assert.equal(view.titleCount, 1);
+  assert.equal(view.showList, true);
+  assert.equal(view.showZeroState, false);
+});
+
+test("all disabled shows the zero state while disabled legacy rows stay visible", () => {
+  const rows = buildConnectorRows({
+    effectiveGlobalConnectors: [],
+    bindings: [{ bindingId: "b1", serverName: "qa-legacy-binding", enabled: false }],
+    mcpServers: [{ name: "off-manual", url: "https://example.test/mcp", enabled: false }],
+  });
+  const view = connectorCardView(rows);
+  assert.equal(view.titleCount, 0);
+  assert.equal(view.showZeroState, true);
+  assert.equal(view.showList, true);
+
+  const empty = connectorCardView(buildConnectorRows({ effectiveGlobalConnectors: [], bindings: [], mcpServers: [] }));
+  assert.deepEqual(empty, { titleCount: 0, showZeroState: true, showList: false });
 });

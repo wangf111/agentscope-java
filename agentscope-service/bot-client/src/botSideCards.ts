@@ -12,6 +12,8 @@ export type ConnectorRow = {
   legacyKind?: "binding" | "manual";
   status: ConnectorStatus;
   statusDetail?: string;
+  /** 是否计入标题 N：与运行时实际加载口径一致。 */
+  effective: boolean;
   raw: any;
 };
 
@@ -48,6 +50,49 @@ export function globalConnectorStatus(item: any): { status: ConnectorStatus; det
   return { status: "启用" };
 }
 
+/**
+ * 运行时口径（控制面 resolveRuntimeConnectors）：
+ * - 全局/个人连接器：候选集只含 enabled 的连接器（loadCandidateGlobalConnectorsForBot → onlyEnabled=true），
+ *   再按 Bot policy 过滤（inherit_all 全部；allowlist 只留白名单）。policy 接口返回的
+ *   effectiveGlobalConnectors 就是这一结果。连通性测试失败（lastTestStatus=error）不影响加载，仍计入。
+ * - 旧 Bot 专属绑定：只加载 enabled 的（loadBotConnectorBindings(..., true)）。
+ * - 旧手动 MCP：保存在 Bot 定义 mcpServers 中，数据面原样并入运行时，没有 enabled 开关；
+ *   仅当数据里显式 enabled=false 时视为不生效。URL 为空只标「异常」，仍会被加载，计入。
+ */
+export function legacyBindingEffective(binding: any): boolean {
+  return Boolean(binding) && binding.enabled !== false;
+}
+
+export function legacyManualMcpEffective(server: any): boolean {
+  return Boolean(server) && server.enabled !== false;
+}
+
+export function globalConnectorEffective(item: any): boolean {
+  return Boolean(item) && item.enabled !== false;
+}
+
+export function isConnectorRowEffective(row: Pick<ConnectorRow, "effective">): boolean {
+  return row.effective === true;
+}
+
+/** 标题「连接器 · N」的 N：只计生效的行，列表与标题共用。 */
+export function effectiveConnectorCount(rows: ConnectorRow[]): number {
+  return rows.filter(isConnectorRowEffective).length;
+}
+
+export type ConnectorCardView = {
+  titleCount: number;
+  /** 生效数为 0 时显示一行提示和「去连接器中心添加」。 */
+  showZeroState: boolean;
+  /** 列表展示全部行（含停用的旧配置，如实标注「停用」），便于重新启用。 */
+  showList: boolean;
+};
+
+export function connectorCardView(rows: ConnectorRow[]): ConnectorCardView {
+  const titleCount = effectiveConnectorCount(rows);
+  return { titleCount, showZeroState: titleCount === 0, showList: rows.length > 0 };
+}
+
 export function buildConnectorRows(input: {
   effectiveGlobalConnectors?: any[] | null;
   bindings?: any[] | null;
@@ -66,6 +111,7 @@ export function buildConnectorRows(input: {
       legacy: false,
       status: st.status,
       statusDetail: st.detail,
+      effective: globalConnectorEffective(item),
       raw: item,
     });
   }
@@ -79,6 +125,7 @@ export function buildConnectorRows(input: {
       legacy: true,
       legacyKind: "binding",
       status: b.enabled === false ? "停用" : "启用",
+      effective: legacyBindingEffective(b),
       raw: b,
     });
   }
@@ -92,8 +139,9 @@ export function buildConnectorRows(input: {
       sourceLabel: "Bot 专属",
       legacy: true,
       legacyKind: "manual",
-      status: url ? "启用" : "异常",
-      statusDetail: url ? undefined : "未配置 MCP URL",
+      status: s.enabled === false ? "停用" : url ? "启用" : "异常",
+      statusDetail: s.enabled === false ? undefined : url ? undefined : "未配置 MCP URL",
+      effective: legacyManualMcpEffective(s),
       raw: s,
     });
   }
