@@ -2252,68 +2252,6 @@ img { display: block; }
   }
 }
 
-/* P1-01: Grouped primary navigation in left sidebar */
-.side-nav-groups {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  padding: 4px 10px 8px;
-  border-bottom: 1px solid var(--border);
-  flex: none;
-}
-.side-nav-section {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-}
-.side-nav-label {
-  font-size: 11px;
-  font-weight: 600;
-  color: var(--muted);
-  padding: 2px 8px 3px;
-  letter-spacing: 0.02em;
-}
-.side-nav-item {
-  appearance: none;
-  border: none;
-  background: transparent;
-  color: var(--text);
-  font-size: 13px;
-  font-weight: 500;
-  text-align: left;
-  padding: 6px 8px;
-  border-radius: 8px;
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  cursor: pointer;
-  transition: background-color 0.14s ease, color 0.14s ease;
-}
-.side-nav-item:hover {
-  background: rgba(15, 23, 42, 0.05);
-}
-.side-nav-item.active {
-  background: rgba(0, 122, 255, 0.12);
-  color: var(--accent, #007aff);
-  font-weight: 600;
-}
-.side-nav-dot {
-  font-size: 12px;
-  width: 16px;
-  text-align: center;
-  opacity: 0.8;
-}
-.user-menu-group-label {
-  font-size: 11px;
-  font-weight: 600;
-  color: var(--muted);
-  padding: 6px 10px 3px;
-}
-.user-menu-divider {
-  height: 1px;
-  background: var(--border);
-  margin: 4px 6px;
-}
 .sheet-item.danger {
   color: #dc2626;
   font-weight: 600;

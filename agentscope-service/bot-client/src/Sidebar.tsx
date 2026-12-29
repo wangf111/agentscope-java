@@ -5,9 +5,9 @@ import { stripMarkdownForPreview } from "./markdownBlocks";
 import { groupAvatarLayout, groupFaces } from "./groupAvatar";
 import { placeContextMenu } from "./menuPosition";
 import { listedSidebarBots } from "./sidebarList";
+import { SidebarFooter } from "./SidebarFooter";
 import {
   canManageBots,
-  canManageRoles,
   primaryEnterpriseRole,
   primaryRoleLabel,
 } from "./enterpriseRoles";
@@ -150,7 +150,6 @@ export function Sidebar({
 }) {
   const primary = home?.bots?.find((bot: any) => bot.agent_id === home.primary_bot_id);
   const allowManageBots = canManageBots(home?.user);
-  const allowManageRoles = canManageRoles(home?.user);
   const userPrimaryRole = primaryEnterpriseRole(home?.user);
   const userPrimaryRoleLabel = primaryRoleLabel(home?.user);
   const [query, setQuery] = useState("");
@@ -169,7 +168,6 @@ export function Sidebar({
   const [avatarColor, setAvatarColor] = useState(AVATAR_COLORS[7]);
   const [creating, setCreating] = useState(false);
   const [createError, setCreateError] = useState("");
-  const [userMenu, setUserMenu] = useState(false);
   const [menu, setMenu] = useState<MenuState | null>(null);
   const menuRef = useRef<HTMLDivElement | null>(null);
   const [renamingId, setRenamingId] = useState("");
@@ -558,70 +556,6 @@ export function Sidebar({
         <button className="icon-btn" onClick={() => setSearching(true)} title="搜索" aria-label="搜索会话">⌕</button>
         <button className="icon-btn" onClick={openCreate} title="创建新 Bot" aria-label="创建新 Bot">＋</button>
       </div>
-      <nav className="side-nav-groups" aria-label="主导航">
-        <div className="side-nav-section">
-          <div className="side-nav-label">工作台</div>
-          <button
-            type="button"
-            className={`side-nav-item${view.kind === "plaza" ? " active" : ""}`}
-            onClick={onPlaza}
-          >
-            <span className="side-nav-dot" aria-hidden="true">❖</span>
-            <span>Bot 广场</span>
-          </button>
-          <button
-            type="button"
-            className={`side-nav-item${view.kind === "connectors" ? " active" : ""}`}
-            onClick={onConnectors}
-          >
-            <span className="side-nav-dot" aria-hidden="true">⌘</span>
-            <span>连接器中心</span>
-          </button>
-          {onChannelCenter ? (
-            <button
-              type="button"
-              className={`side-nav-item${view.kind === "channel-center" ? " active" : ""}`}
-              onClick={onChannelCenter}
-            >
-              <span className="side-nav-dot" aria-hidden="true">◎</span>
-              <span>通道中心</span>
-            </button>
-          ) : null}
-        </div>
-        <div className="side-nav-section">
-          <div className="side-nav-label">知识与效率</div>
-          {onUserMemory ? (
-            <button
-              type="button"
-              className={`side-nav-item${view.kind === "user-memory" ? " active" : ""}`}
-              onClick={onUserMemory}
-            >
-              <span className="side-nav-dot" aria-hidden="true">◈</span>
-              <span>我的记忆</span>
-            </button>
-          ) : null}
-          {onTemplateCenter ? (
-            <button
-              type="button"
-              className={`side-nav-item${view.kind === "template-center" ? " active" : ""}`}
-              onClick={onTemplateCenter}
-            >
-              <span className="side-nav-dot" aria-hidden="true">▤</span>
-              <span>模板中心</span>
-            </button>
-          ) : null}
-          {onSharedKb ? (
-            <button
-              type="button"
-              className={`side-nav-item${view.kind === "shared-kb" ? " active" : ""}`}
-              onClick={onSharedKb}
-            >
-              <span className="side-nav-dot" aria-hidden="true">▣</span>
-              <span>共享资料库</span>
-            </button>
-          ) : null}
-        </div>
-      </nav>
       {createOpen ? (
         <div className="sheet-mask" onClick={() => setCreateOpen(false)}>
           <div className="sheet create-bot" role="dialog" aria-modal="true" aria-label="创建新 Bot" onClick={(event) => event.stopPropagation()}>
@@ -932,69 +866,35 @@ export function Sidebar({
           );
         })}
       </div>
-      <div className="side-bottom">
-        {onDesktopSettings ? (
-          <button type="button" className="desktop-entry-btn" onClick={onDesktopSettings}>
-            <span className="desktop-entry-dot" />
-            <span className="desktop-entry-label">桌面设置与更新</span>
-            <span className="desktop-entry-tag">桌面端</span>
-          </button>
-        ) : null}
-        {userMenu ? (
-          <div className="user-menu" role="menu" aria-label="账号与系统设置">
-            <div className="user-menu-group-label">个人设置</div>
-            {onModelConfig ? (
-              <button type="button" className="sheet-item" onClick={() => { setUserMenu(false); onModelConfig(); }}>模型配置</button>
-            ) : null}
-            {onUsage ? (
-              <button type="button" className="sheet-item" onClick={() => { setUserMenu(false); onUsage(); }}>用量统计</button>
-            ) : null}
-            <button
-              type="button"
-              className="sheet-item"
-              onClick={async () => {
-                const hidden = (home?.sidebar || []).filter((item: any) => item.hidden);
-                for (const item of hidden) {
-                  await api.updateSidebar({ item_type: item.item_type, item_id: item.item_id, hidden: false });
-                }
-                setUserMenu(false);
-                await onRefresh();
-              }}
-            >
-              显示已隐藏会话
-            </button>
-            {(allowManageRoles && (onQuotaAudit || onAdminRoles || onDesktopReleases)) ? (
-              <>
-                <div className="user-menu-divider" />
-                <div className="user-menu-group-label">管理后台</div>
-                {onQuotaAudit ? (
-                  <button type="button" className="sheet-item" onClick={() => { setUserMenu(false); onQuotaAudit(); }}>配额与审计</button>
-                ) : null}
-                {onAdminRoles ? (
-                  <button type="button" className="sheet-item" onClick={() => { setUserMenu(false); onAdminRoles(); }}>成员与角色管理</button>
-                ) : null}
-                {onDesktopReleases ? (
-                  <button type="button" className="sheet-item" onClick={() => { setUserMenu(false); onDesktopReleases(); }}>客户端发版</button>
-                ) : null}
-              </>
-            ) : null}
-            <div className="user-menu-divider" />
-            <button type="button" className="sheet-item danger" onClick={onLogout}>退出登录</button>
-          </div>
-        ) : null}
-        <button className="user-chip user-btn" onClick={() => setUserMenu((value) => !value)}>
-          <Avatar name={home?.user?.display_name || "我"} />
-          <span className="user-card-meta">
-            <span className="user-card-name-row">
-              <span className="user-card-name">{home?.user?.display_name || home?.user?.username || "我"}</span>
-              <span className={`role-badge role-badge--${userPrimaryRole}`}>{userPrimaryRoleLabel}</span>
-            </span>
-            {home?.user?.employee_no ? (
-              <span className="user-card-empno">工号 {home.user.employee_no}</span>
-            ) : null}
-          </span>
-        </button>
-      </div>
+      <SidebarFooter
+        user={home?.user}
+        currentView={view.kind}
+        actions={{
+          plaza: onPlaza,
+          connectors: onConnectors,
+          "channel-center": onChannelCenter,
+          "user-memory": onUserMemory,
+          "template-center": onTemplateCenter,
+          "shared-kb": onSharedKb,
+          "model-config": onModelConfig,
+          usage: onUsage,
+          "quota-audit": onQuotaAudit,
+          "admin-roles": onAdminRoles,
+          "desktop-releases": onDesktopReleases,
+        }}
+        avatar={<Avatar name={home?.user?.display_name || "我"} />}
+        role={userPrimaryRole}
+        roleLabel={userPrimaryRoleLabel}
+        onShowHidden={async () => {
+          const hidden = (home?.sidebar || []).filter((item: any) => item.hidden);
+          for (const item of hidden) {
+            await api.updateSidebar({ item_type: item.item_type, item_id: item.item_id, hidden: false });
+          }
+          await onRefresh();
+        }}
+        onLogout={onLogout}
+        onDesktopSettings={onDesktopSettings}
+      />
       {menu ? (
         <div
           ref={menuRef}

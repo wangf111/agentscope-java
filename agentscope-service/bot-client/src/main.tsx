@@ -11,6 +11,7 @@ import "./desktop-releases.css";
 import "./floating-question-popover.css";
 import "./enterprise-roles.css";
 import "./quota-audit.css";
+import "./sidebar-apps.css";
 import "./templates-kb.css";
 import App from "./App";
 
