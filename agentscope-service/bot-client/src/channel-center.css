@@ -197,7 +197,7 @@
 
 .cc-input:focus,
 .cc-select:focus {
-  outline: none;
+  outline-color: var(--accent, #007aff);
   border-color: #007aff;
   box-shadow: 0 0 0 3px rgba(0, 122, 255, 0.14);
 }
@@ -370,7 +370,7 @@
   font-size: 12px;
   font-weight: 500;
   cursor: pointer;
-  transition: all 0.14s ease;
+  transition: background-color 0.14s ease, border-color 0.14s ease, color 0.14s ease, box-shadow 0.14s ease;
 }
 
 .vsp-pill.active {

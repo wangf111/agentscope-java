@@ -52,6 +52,7 @@ import org.springframework.scheduling.annotation.EnableScheduling;
             "io.agentscope.builder.web.contextopt",
             "io.agentscope.builder.web.coord",
             "io.agentscope.builder.web.managed",
+            "io.agentscope.builder.web.modelcfg",
             "io.agentscope.builder.web.persistence",
             "io.agentscope.builder.web.share",
             "io.agentscope.builder.web.toolbus",

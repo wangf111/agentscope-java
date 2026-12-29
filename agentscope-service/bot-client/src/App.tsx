@@ -202,7 +202,7 @@ function BotBubble({
 function Avatar({ name, url, large }: { name: string; url?: string; large?: boolean }) {
   return (
     <div className={`avatar${large ? " lg" : ""}`}>
-      {url ? <img src={url} alt={name} /> : initials(name)}
+      {url ? <img src={url} alt={name} width={large ? 56 : 36} height={large ? 56 : 36} /> : initials(name)}
     </div>
   );
 }
@@ -625,8 +625,8 @@ function CredentialSetup({ onSaved }: { onSaved: () => void }) {
             <option key={value} value={value}>{item.label}</option>
           ))}
         </select>
-        <input value={baseUrl} onChange={(e) => setBaseUrl(e.target.value)} placeholder="Base URL" />
-        <input value={apiKey} onChange={(e) => setApiKey(e.target.value)} placeholder="API Key" type="password" />
+        <input name="base_url" autoComplete="off" value={baseUrl} onChange={(e) => setBaseUrl(e.target.value)} placeholder="Base URL" />
+        <input name="api_key" autoComplete="off" value={apiKey} onChange={(e) => setApiKey(e.target.value)} placeholder="API Key" type="password" />
         <button
           className="chip"
           onClick={async () => {
@@ -719,11 +719,11 @@ function Login({ onDone, initialError = "", onDesktopSettings }: { onDone: () =>
       <form className="login-card" onSubmit={submit}>
         <h1>Bot 广场</h1>
         <p>{registering ? "注册后会自动创建你的主 Bot。" : "登录后进入主 Bot、广场和工作群。"}</p>
-        <input value={username} onChange={(e) => setUsername(e.target.value)} placeholder="用户名" />
+        <input name="username" autoComplete="username" value={username} onChange={(e) => setUsername(e.target.value)} placeholder="用户名" />
         {registering ? (
-          <input value={displayName} onChange={(e) => setDisplayName(e.target.value)} placeholder="显示名" />
+          <input name="display_name" autoComplete="name" value={displayName} onChange={(e) => setDisplayName(e.target.value)} placeholder="显示名" />
         ) : null}
-        <input type="password" value={password} onChange={(e) => setPassword(e.target.value)} placeholder="密码" />
+        <input name="password" type="password" autoComplete={registering ? "new-password" : "current-password"} value={password} onChange={(e) => setPassword(e.target.value)} placeholder="密码" />
         {error ? <div className="error">{error}</div> : null}
         <button type="submit">{registering ? "注册并进入" : "登录"}</button>
         {!registering ? (
@@ -737,7 +737,7 @@ function Login({ onDone, initialError = "", onDesktopSettings }: { onDone: () =>
                 window.location.href = "/bot-plaza/auth/sso/start";
               }}
             >
-              <img src={bgiSsoLogo} alt="" className="sso-entry__logo" />
+              <img src={bgiSsoLogo} alt="" className="sso-entry__logo" width={24} height={24} />
             </button>
           </div>
         ) : null}
@@ -808,13 +808,13 @@ function Plaza({
     <div className="plaza">
       <h2>Bot 广场</h2>
       <p className="muted">订阅后即可在左侧打开对话。也可以按模板创建自己的 Bot。</p>
-      {error ? <div className="error" style={{ marginBottom: 12 }}>{error}</div> : null}
-      <div className="row-actions" style={{ marginBottom: 16 }}>
+      {error ? <div className="error u-mb-12">{error}</div> : null}
+      <div className="row-actions u-mb-16">
         <input value={query} onChange={(e) => setQuery(e.target.value)} placeholder="搜索已上架 Bot" />
         <button className="chip" onClick={() => run(load)}>搜索</button>
       </div>
       {(home?.user?.roles || []).some((role: string) => ["publisher", "admin", "owner"].includes(role)) ? (
-        <div className="row-actions" style={{ marginBottom: 16 }}>
+        <div className="row-actions u-mb-16">
           {(home?.bots || []).map((bot: any) => (
             <button
               className="chip"
@@ -829,7 +829,7 @@ function Plaza({
           ))}
         </div>
       ) : null}
-      <div className="row-actions" style={{ marginBottom: 20 }}>
+      <div className="row-actions u-mb-20">
         {templates.map((tpl) => (
           <button
             className="chip"
@@ -848,7 +848,7 @@ function Plaza({
         <div className="block">
           <h3>待审核</h3>
           {reviews.map((item) => (
-            <div key={item.id} className="card" style={{ marginBottom: 8 }}>
+            <div key={item.id} className="card u-mb-8">
               <strong>{item.name}</strong>
               <div className="row-actions">
                 <button className="chip" onClick={() => run(async () => { await api.review(item.id, "approve"); await load(); })}>通过</button>
@@ -1383,7 +1383,8 @@ function BotChat({
             }}
           />
         ) : (
-          <strong
+          <h1
+            className="chat-top-title"
             title="双击修改名称"
             onDoubleClick={() => {
               setRenameValue(detail?.name || "");
@@ -1391,11 +1392,11 @@ function BotChat({
             }}
           >
             {detail?.name || "Bot"}
-          </strong>
+          </h1>
         )}
       </div>
       <DelegationPanel agentId={agentId} />
-      {!detail?.session_id ? <div className="error" style={{ padding: "0 28px" }}>还没有可用会话，请先保存模型凭证。</div> : null}
+      {!detail?.session_id ? <div className="error u-px-28">还没有可用会话，请先保存模型凭证。</div> : null}
       <div className="messages" ref={stick.ref} onScroll={stick.onScroll}>
         <div className="messages-inner" ref={stick.innerRef}>
         {messages.length ? (() => {
@@ -1626,7 +1627,7 @@ function BotChat({
       ) : null}
       <div className="composer">
         <div className="plus-wrap">
-          <button className="icon-btn" onClick={() => setPlusOpen((value) => !value)} title="更多">＋</button>
+          <button type="button" className="icon-btn" onClick={() => setPlusOpen((value) => !value)} title="更多" aria-label="更多操作">＋</button>
           {plusOpen ? (
             <div className="plus-menu">
               <button onClick={() => { fileRef.current?.click(); setPlusOpen(false); }}>添加附件</button>
@@ -1679,7 +1680,7 @@ function BotChat({
             {interrupting ? "…" : "■"}
           </button>
         ) : (
-          <button className="send" onClick={send}>➤</button>
+          <button type="button" className="send" onClick={send} title="发送消息" aria-label="发送消息">➤</button>
         )}
       </div>
     </>
@@ -2022,7 +2023,7 @@ function GroupChat({ groupId, home }: { groupId: string; home: any }) {
             if (e.key === "Enter") void handleSend();
           }}
         />
-        <button type="button" className="send" onClick={() => void handleSend()}>➤</button>
+        <button type="button" className="send" onClick={() => void handleSend()} title="发送消息" aria-label="发送消息">➤</button>
       </div>
     </>
   );
@@ -2278,7 +2279,7 @@ function Detail({
   return (
     <aside className="detail">
       <div className="detail-top">
-        <button className="icon-btn mobile-only" onClick={onClose} title="关闭详情">×</button>
+        <button type="button" className="icon-btn mobile-only" onClick={onClose} title="关闭详情" aria-label="关闭详情">×</button>
         <span />
       </div>
       <div className="primary-bot">
@@ -2748,7 +2749,7 @@ function Detail({
               </div>
             ) : null}
             {(detail?.skills || []).length ? (
-              <div className="muted" style={{ marginTop: 12 }}>已装配技能：{(detail?.skills || []).join("、")}</div>
+              <div className="muted u-mt-12">已装配技能：{(detail?.skills || []).join("、")}</div>
             ) : null}
           </div>
         ) : null}
@@ -2758,11 +2759,11 @@ function Detail({
               <h3>偏好与纠错</h3>
               <div className="muted">{detail?.preference || "还没有记下偏好。"}</div>
               <input
-                className="field"
+                className="field u-full-my-8"
+                name="bot_preference"
                 value={preference}
                 onChange={(e) => setPreference(e.target.value)}
                 placeholder="希望 Bot 记住的偏好或纠错"
-                style={{ width: "100%", margin: "8px 0" }}
               />
               <button
                 className="soft-btn"
@@ -2779,11 +2780,11 @@ function Detail({
             <div className="block">
               <h3>沟通规则</h3>
               <input
-                className="field"
+                className="field u-full-my-8"
+                name="bot_rules"
                 value={rules}
                 onChange={(e) => setRules(e.target.value)}
                 placeholder="例如：始终先给结论"
-                style={{ width: "100%", margin: "8px 0" }}
               />
               <button
                 className="soft-btn"
@@ -2820,7 +2821,7 @@ function Detail({
         {tab === "成员" ? (
           <div className="block">
             {(group?.members || []).map((member: any) => (
-              <div className="member" key={`${member.member_type}-${member.member_id}`} style={{ marginBottom: 8 }}>
+              <div className="member u-mb-8" key={`${member.member_type}-${member.member_id}`}>
                 <Avatar
                   name={member.display_name || member.member_id}
                   url={home?.bots?.find((bot: any) => bot.agent_id === member.member_id)?.avatar_url}

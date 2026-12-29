@@ -60,7 +60,7 @@ img { display: block; }
 }
 .login-card input::placeholder { color: var(--text-3); }
 .login-card input:focus {
-  outline: none;
+  outline-color: var(--accent, #007aff);
   border-color: var(--accent);
   box-shadow: var(--focus-ring);
 }
@@ -771,7 +771,7 @@ img { display: block; }
 }
 .composer input::placeholder { color: var(--text-3); }
 .composer input:focus-visible {
-  outline: none;
+  outline-color: var(--accent, #007aff);
   box-shadow: none;
   border-color: transparent;
 }
@@ -2392,3 +2392,27 @@ img { display: block; }
 .schedule-create-toggle {
   align-self: flex-start;
 }
+
+/* P2-01 & P2-04: Semantic heading & utility classes replacing inline style */
+.chat-title {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 600;
+  line-height: 1.3;
+  color: var(--text);
+}
+.u-mb-8 { margin-bottom: 8px; }
+.u-mb-12 { margin-bottom: 12px; }
+.u-mb-16 { margin-bottom: 16px; }
+.u-mb-20 { margin-bottom: 20px; }
+.u-mt-12 { margin-top: 12px; }
+.u-px-28 { padding: 0 28px; }
+.u-full-my-8 { width: 100%; margin: 8px 0; }
+.avatar-swatch-0 { background: #007aff; }
+.avatar-swatch-1 { background: #34c759; }
+.avatar-swatch-2 { background: #ff9500; }
+.avatar-swatch-3 { background: #af52de; }
+.avatar-swatch-4 { background: #ff2d55; }
+.avatar-swatch-5 { background: #5856d6; }
+
+.chat-top-title { margin: 0; font-size: 16px; font-weight: 600; line-height: 1.3; }

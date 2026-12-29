@@ -63,7 +63,7 @@ function colorAvatar(name: string, color: string): string {
 function Avatar({ name, url, large }: { name: string; url?: string; large?: boolean }) {
   return (
     <div className={`avatar${large ? " lg" : ""}`}>
-      {url ? <img src={url} alt={name} /> : initials(name)}
+      {url ? <img src={url} alt={name} width={36} height={36} /> : initials(name)}
     </div>
   );
 }
@@ -81,7 +81,7 @@ export function GroupAvatar({
     <div className={`group-avatar layout-${layout}${large ? " lg" : ""}`} title="群聊">
       {(shown.length ? shown : [{ name: "群" }]).map((face, index) => (
         <div className="group-avatar-face" key={`${face.name}-${index}`}>
-          {face.url ? <img src={face.url} alt={face.name} /> : initials(face.name)}
+          {face.url ? <img src={face.url} alt={face.name} width={20} height={20} /> : initials(face.name)}
         </div>
       ))}
     </div>
@@ -213,6 +213,21 @@ export function Sidebar({
       setCreateError(err instanceof Error ? err.message : "模板加载失败");
     }
   }
+
+
+  useEffect(() => {
+    if (!createOpen && !groupOpen && !searching) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        setCreateOpen(false);
+        setGroupOpen(false);
+        setSearching(false);
+        setQuery("");
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [createOpen, groupOpen, searching]);
 
   async function createBot() {
     if (!templateId || !botName.trim()) return;
@@ -609,25 +624,26 @@ export function Sidebar({
       </nav>
       {createOpen ? (
         <div className="sheet-mask" onClick={() => setCreateOpen(false)}>
-          <div className="sheet create-bot" onClick={(event) => event.stopPropagation()}>
+          <div className="sheet create-bot" role="dialog" aria-modal="true" aria-label="创建新 Bot" onClick={(event) => event.stopPropagation()}>
             <div className="sheet-head">
               <strong>创建新 Bot</strong>
-              <button className="ghost" onClick={() => setCreateOpen(false)}>×</button>
+              <button type="button" className="ghost" aria-label="关闭弹窗" onClick={() => setCreateOpen(false)}>×</button>
             </div>
             {!allowManageBots ? (
               <div className="private-bot-hint">个人私有 Bot：仅本人可见与使用，不会进入企业公共广场。</div>
             ) : null}
             {createError ? <div className="error">{createError}</div> : null}
-            <div className="create-preview" style={{ background: avatarColor }}>{(botName || "B").slice(0, 1)}</div>
+            <div className={`create-preview avatar-swatch-${Math.max(0, AVATAR_COLORS.indexOf(avatarColor))}`}>{(botName || "B").slice(0, 1)}</div>
             <label className="muted">名称</label>
             <input className="field" value={botName} onChange={(e) => setBotName(e.target.value)} placeholder="给你的 Bot 起个名字" />
             <label className="muted">头像</label>
             <div className="color-row">
-              {AVATAR_COLORS.map((color) => (
+              {AVATAR_COLORS.map((color, idx) => (
                 <button
+                  type="button"
                   key={color}
-                  className={`color-dot${avatarColor === color ? " active" : ""}`}
-                  style={{ background: color }}
+                  aria-label={`选择头像颜色 ${idx + 1}`}
+                  className={`color-dot avatar-swatch-${idx}${avatarColor === color ? " active" : ""}`}
                   onClick={() => setAvatarColor(color)}
                 />
               ))}
@@ -648,10 +664,10 @@ export function Sidebar({
       ) : null}
       {groupOpen ? (
         <div className="sheet-mask" onClick={() => setGroupOpen(false)}>
-          <div className="sheet create-bot" onClick={(event) => event.stopPropagation()}>
+          <div className="sheet create-bot" role="dialog" aria-modal="true" aria-label="创建群聊" onClick={(event) => event.stopPropagation()}>
             <div className="sheet-head">
               <strong>创建群聊</strong>
-              <button className="ghost" onClick={() => setGroupOpen(false)}>×</button>
+              <button type="button" className="ghost" aria-label="关闭弹窗" onClick={() => setGroupOpen(false)}>×</button>
             </div>
             <label className="muted">群名称</label>
             <input className="field" value={groupName} onChange={(e) => setGroupName(e.target.value)} />
@@ -697,7 +713,7 @@ export function Sidebar({
       ) : null}
       {searching ? (
         <div className="sheet-mask" onClick={() => { setSearching(false); setQuery(""); }}>
-          <div className="sheet search-sheet" onClick={(event) => event.stopPropagation()}>
+          <div className="sheet search-sheet" role="dialog" aria-modal="true" aria-label="搜索会话" onClick={(event) => event.stopPropagation()}>
             <input
               className="field"
               autoFocus

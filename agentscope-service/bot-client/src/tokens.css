@@ -119,7 +119,7 @@
 }
 
 :where(input, select, textarea):focus-visible {
-  outline: none;
+  outline-color: var(--accent, #007aff);
   border-color: var(--focus);
   box-shadow: var(--focus-ring);
 }

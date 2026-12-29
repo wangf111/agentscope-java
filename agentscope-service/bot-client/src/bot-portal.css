@@ -269,7 +269,7 @@
 .bp-input:focus,
 .bp-select:focus,
 .bp-textarea:focus {
-  outline: none;
+  outline-color: var(--accent, #007aff);
   border-color: var(--accent);
 }
 
