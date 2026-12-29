@@ -144,6 +144,7 @@ import { handleBotCommMcpRequest } from "./bot-comm-mcp.mjs";
 import { createPrimaryBotService } from "./primary-bot.mjs";
 import { CREATE_BOT_PATH, createBotManagementService, handleBotManagementRequest } from "./bot-management.mjs";
 import { TOOL_APPROVAL_EVALUATE_PATH, handleInternalToolApprovalEvaluate, handleToolApprovalBrowserRoute } from "./tool-approval.mjs";
+import { MAIN_BOT_TOOL_EXECUTE_PATH, handleInternalMainBotToolExecute } from "./main-bot-tools.mjs";
 import { handleInternalCredentialFormRoute, handleCredentialFormBrowserRoute } from "./credential-form-routes.mjs";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -999,6 +1000,21 @@ async function handle(req, res) {
   // 数据面内部调用（X-Builder-Internal-Token 鉴权），必须在浏览器登录校验之前处理。
   if (pathname === TOOL_APPROVAL_EVALUATE_PATH && method === "POST") {
     await handleInternalToolApprovalEvaluate({ req, res, readBody: readJson, json, botManagementService, store, resolvePrimaryBotId: resolvePersistedPrimaryBotId });
+    return;
+  }
+  if (pathname === MAIN_BOT_TOOL_EXECUTE_PATH && method === "POST") {
+    const selfPort = Number(process.env.ADAPTER_PORT || process.env.PORT || 52775);
+    await handleInternalMainBotToolExecute({
+      req,
+      res,
+      readBody: readJson,
+      json,
+      botManagementService,
+      store,
+      resolvePrimaryBotId: resolvePersistedPrimaryBotId,
+      getUserToken: (uid) => usersById.get(String(uid))?.token || "",
+      adapterBaseUrl: `http://127.0.0.1:${selfPort}`,
+    });
     return;
   }
   if (await handleInternalCredentialFormRoute({ req, res, pathname, method, url, readBody: readJson, json, botManagementService, store, getUserToken: (uid) => usersById.get(String(uid))?.token || "", getAdminToken: () => getAistioAdminToken() })) {

@@ -158,6 +158,13 @@ public class HarnessAgentBuildService {
     private io.agentscope.builder.web.contextopt.BotManagementProperties botManagementProperties;
     private io.agentscope.builder.web.contextopt.BotManagementClient botManagementClient;
     private io.agentscope.builder.web.contextopt.CredentialFormClient credentialFormClient;
+    private io.agentscope.builder.web.contextopt.MainBotToolClient mainBotToolClient;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setMainBotToolClient(
+            io.agentscope.builder.web.contextopt.MainBotToolClient client) {
+        this.mainBotToolClient = client;
+    }
 
     /** Optional conversational create_bot tool (registered only when enabled). */
     @org.springframework.beans.factory.annotation.Autowired(required = false)
@@ -580,6 +587,7 @@ public class HarnessAgentBuildService {
         if (botManagementEnabled()) {
             b.middleware(
                     new io.agentscope.builder.web.contextopt.BotManagementGuidanceMiddleware());
+            b.middleware(new io.agentscope.builder.web.contextopt.MainBotToolRoutingMiddleware());
         }
         if (agentStateStore != null && managedEventLog != null) {
             b.middleware(
@@ -622,6 +630,12 @@ public class HarnessAgentBuildService {
                             .registerTool(
                                     new io.agentscope.builder.web.contextopt.CredentialFormTools(
                                             credentialFormClient, session.id()));
+                }
+                if (mainBotToolClient != null && mainBotToolClient.isEnabled()) {
+                    agent.getToolkit()
+                            .registerTool(
+                                    new io.agentscope.builder.web.contextopt.MainBotOrgTools(
+                                            mainBotToolClient, session.id()));
                 }
             }
             if (webResearchTools != null && webResearchTools.isEnabled()) {

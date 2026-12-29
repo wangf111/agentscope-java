@@ -220,6 +220,247 @@ public final class MainBotToolMetadata {
                         false,
                         "any",
                         "personal"));
+        // Category A: Bot & Session Organization
+        register(
+                m,
+                new Entry(
+                        "set_primary_bot",
+                        "设为主 Bot",
+                        "bot",
+                        DefaultApproval.AUTO_REVIEW,
+                        false,
+                        "any",
+                        "personal"));
+        register(
+                m,
+                new Entry(
+                        "get_bot_detail",
+                        "查看 Bot 详情",
+                        "bot",
+                        DefaultApproval.NEVER_ASK,
+                        false,
+                        "any",
+                        "personal"));
+        register(
+                m,
+                new Entry(
+                        "search_conversations",
+                        "搜索会话",
+                        "bot",
+                        DefaultApproval.NEVER_ASK,
+                        false,
+                        "any",
+                        "personal"));
+        register(
+                m,
+                new Entry(
+                        "update_bot_rules",
+                        "更新 Bot 沟通规则",
+                        "bot",
+                        DefaultApproval.AUTO_REVIEW,
+                        false,
+                        "owner",
+                        "personal"));
+        register(
+                m,
+                new Entry(
+                        "add_bot_preference",
+                        "记录 Bot 偏好与纠错",
+                        "bot",
+                        DefaultApproval.AUTO_REVIEW,
+                        false,
+                        "owner",
+                        "personal"));
+        register(
+                m,
+                new Entry(
+                        "create_sidebar_folder",
+                        "创建侧栏分组",
+                        "bot",
+                        DefaultApproval.NEVER_ASK,
+                        false,
+                        "any",
+                        "personal"));
+        register(
+                m,
+                new Entry(
+                        "rename_sidebar_folder",
+                        "重命名侧栏分组",
+                        "bot",
+                        DefaultApproval.NEVER_ASK,
+                        false,
+                        "any",
+                        "personal"));
+        register(
+                m,
+                new Entry(
+                        "reorder_sidebar_folder",
+                        "调整侧栏分组顺序",
+                        "bot",
+                        DefaultApproval.NEVER_ASK,
+                        false,
+                        "any",
+                        "personal"));
+        register(
+                m,
+                new Entry(
+                        "delete_sidebar_folder",
+                        "删除侧栏分组",
+                        "bot",
+                        DefaultApproval.AUTO_REVIEW,
+                        true,
+                        "any",
+                        "personal"));
+        register(
+                m,
+                new Entry(
+                        "move_conversation_to_folder",
+                        "移动会话到分组",
+                        "bot",
+                        DefaultApproval.NEVER_ASK,
+                        false,
+                        "any",
+                        "personal"));
+        register(
+                m,
+                new Entry(
+                        "pin_conversation",
+                        "置顶/取消置顶会话",
+                        "bot",
+                        DefaultApproval.NEVER_ASK,
+                        false,
+                        "any",
+                        "personal"));
+        register(
+                m,
+                new Entry(
+                        "hide_conversation",
+                        "隐藏会话",
+                        "bot",
+                        DefaultApproval.NEVER_ASK,
+                        false,
+                        "any",
+                        "personal"));
+        register(
+                m,
+                new Entry(
+                        "show_hidden_conversations",
+                        "显示已隐藏会话",
+                        "bot",
+                        DefaultApproval.NEVER_ASK,
+                        false,
+                        "any",
+                        "personal"));
+        register(
+                m,
+                new Entry(
+                        "mark_conversation_unread",
+                        "标为未读",
+                        "bot",
+                        DefaultApproval.NEVER_ASK,
+                        false,
+                        "any",
+                        "personal"));
+        register(
+                m,
+                new Entry(
+                        "create_group_chat",
+                        "创建工作群聊",
+                        "bot",
+                        DefaultApproval.AUTO_REVIEW,
+                        false,
+                        "any",
+                        "personal"));
+        register(
+                m,
+                new Entry(
+                        "rename_group_chat",
+                        "重命名工作群聊",
+                        "bot",
+                        DefaultApproval.AUTO_REVIEW,
+                        false,
+                        "owner",
+                        "personal"));
+        register(
+                m,
+                new Entry(
+                        "delete_group_chat",
+                        "删除工作群聊",
+                        "bot",
+                        DefaultApproval.ALWAYS_ASK,
+                        true,
+                        "owner",
+                        "personal"));
+        register(
+                m,
+                new Entry(
+                        "add_group_chat_members",
+                        "群聊拉入 Bot",
+                        "bot",
+                        DefaultApproval.AUTO_REVIEW,
+                        false,
+                        "owner",
+                        "personal"));
+        register(
+                m,
+                new Entry(
+                        "stop_group_chat",
+                        "停止群聊回复",
+                        "bot",
+                        DefaultApproval.NEVER_ASK,
+                        false,
+                        "any",
+                        "personal"));
+        register(
+                m,
+                new Entry(
+                        "send_group_chat_message",
+                        "群聊发送消息",
+                        "bot",
+                        DefaultApproval.AUTO_REVIEW,
+                        false,
+                        "any",
+                        "personal"));
+        register(
+                m,
+                new Entry(
+                        "start_bot_thread",
+                        "发起 Bot 互聊",
+                        "bot",
+                        DefaultApproval.AUTO_REVIEW,
+                        false,
+                        "any",
+                        "personal"));
+        register(
+                m,
+                new Entry(
+                        "delete_bot_thread",
+                        "删除 Bot 互聊记录",
+                        "bot",
+                        DefaultApproval.ALWAYS_ASK,
+                        true,
+                        "owner",
+                        "personal"));
+        register(
+                m,
+                new Entry(
+                        "cancel_delegation",
+                        "停止协作派活",
+                        "bot",
+                        DefaultApproval.NEVER_ASK,
+                        false,
+                        "any",
+                        "personal"));
+        register(
+                m,
+                new Entry(
+                        "list_bot_artifacts",
+                        "查看工作区产物",
+                        "bot",
+                        DefaultApproval.NEVER_ASK,
+                        false,
+                        "any",
+                        "personal"));
         REGISTRY = Collections.unmodifiableMap(m);
     }
 
