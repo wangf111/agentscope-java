@@ -13,18 +13,45 @@ import (
 func ensureDelegationRuntimeTables(t *testing.T, s *Server) {
 	t.Helper()
 	ctx := context.Background()
-	_, err := s.db.Pool.Exec(ctx, `CREATE TABLE IF NOT EXISTS rt.agents (
+	_, err := s.db.Pool.Exec(ctx, `CREATE SCHEMA IF NOT EXISTS rt`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Keep the stub aligned with the production rt.agents registry columns.
+	_, err = s.db.Pool.Exec(ctx, `CREATE TABLE IF NOT EXISTS rt.agents (
  id UUID PRIMARY KEY,
  tenant TEXT NOT NULL,
  namespace TEXT NOT NULL,
  agent_key TEXT NOT NULL,
  display_name TEXT NOT NULL,
  description TEXT,
+ owner_type TEXT,
+ owner_ref TEXT,
  status TEXT NOT NULL,
+ capabilities JSONB,
+ labels JSONB,
+ metadata JSONB,
+ version BIGINT NOT NULL DEFAULT 1,
+ created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+ updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
  archived_at TIMESTAMPTZ
 )`)
 	if err != nil {
 		t.Fatal(err)
+	}
+	for _, col := range []string{
+		"ALTER TABLE rt.agents ADD COLUMN IF NOT EXISTS owner_type TEXT",
+		"ALTER TABLE rt.agents ADD COLUMN IF NOT EXISTS owner_ref TEXT",
+		"ALTER TABLE rt.agents ADD COLUMN IF NOT EXISTS capabilities JSONB",
+		"ALTER TABLE rt.agents ADD COLUMN IF NOT EXISTS labels JSONB",
+		"ALTER TABLE rt.agents ADD COLUMN IF NOT EXISTS metadata JSONB",
+		"ALTER TABLE rt.agents ADD COLUMN IF NOT EXISTS version BIGINT NOT NULL DEFAULT 1",
+		"ALTER TABLE rt.agents ADD COLUMN IF NOT EXISTS created_at TIMESTAMPTZ NOT NULL DEFAULT now()",
+		"ALTER TABLE rt.agents ADD COLUMN IF NOT EXISTS updated_at TIMESTAMPTZ NOT NULL DEFAULT now()",
+	} {
+		if _, err = s.db.Pool.Exec(ctx, col); err != nil {
+			t.Fatal(err)
+		}
 	}
 	_, err = s.db.Pool.Exec(ctx, `CREATE TABLE IF NOT EXISTS rt.chat_conversations (
  id UUID PRIMARY KEY,

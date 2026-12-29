@@ -76,6 +76,7 @@ import {
   updateChannel,
 } from "./java.mjs";
 import { normalizeMcpAppResolveResponse } from "./mcp-app-resolve.mjs";
+import { createMcpAppMetadataEnricher } from "./mcp-app-metadata.mjs";
 import {
   buildCronAutomationBody,
   buildDingtalkCreateProperties,
@@ -118,6 +119,7 @@ import { sanitizeConnectorTemplateResponse, sanitizeConnectorSubmissionResponse 
 import {
   canManageBots,
   canReviewPortal,
+  hasEnterpriseRole,
   isLocalRegisterAllowed,
   matchesAdminBootstrap,
   normalizeEnterpriseRoles,
@@ -787,6 +789,8 @@ function chatInputHasUploads(body) {
   return blocks.some((block) => block && typeof block === "object" && block.type && block.type !== "text");
 }
 
+const enrichMcpAppMetadata = createMcpAppMetadataEnricher();
+
 async function runtimeSessionIdOf(user, sessionId) {
   const value = String(sessionId || "");
   if (value.startsWith("sess_")) return value;
@@ -801,26 +805,36 @@ async function runtimeSessionIdOf(user, sessionId) {
 
 
 async function proxyMcpAppResolve(req, res, user, runtimeSessionId, search, toolName) {
-  const upstream = await fetch(
-    `${process.env.JAVA_BASE || "http://localhost:28080"}/api/sessions/${encodeURIComponent(runtimeSessionId)}/mcp-apps/resolve${search}`,
-    {
-      method: "GET",
-      headers: {
-        Authorization: `Bearer ${user.token}`,
-        Accept: req.headers.accept || "application/json",
+  let status = 502;
+  let text = "";
+  let contentType = null;
+  try {
+    const upstream = await fetch(
+      `${process.env.JAVA_BASE || "http://localhost:28080"}/api/sessions/${encodeURIComponent(runtimeSessionId)}/mcp-apps/resolve${search}`,
+      {
+        method: "GET",
+        headers: {
+          Authorization: `Bearer ${user.token}`,
+          Accept: req.headers.accept || "application/json",
+        },
       },
-    },
-  );
-  const text = await upstream.text();
-  const normalized = normalizeMcpAppResolveResponse(upstream.status, text, toolName);
+    );
+    text = await upstream.text();
+    status = upstream.status;
+    contentType = upstream.headers.get("content-type");
+  } catch {
+    status = 502;
+    text = "";
+  }
+  const normalized = normalizeMcpAppResolveResponse(status, text, toolName);
   res.writeHead(normalized.status, {
-    "Content-Type": normalized.contentType || upstream.headers.get("content-type") || "application/json; charset=utf-8",
+    "Content-Type": normalized.contentType || contentType || "application/json; charset=utf-8",
     "Cache-Control": "no-store",
   });
   res.end(normalized.body);
 }
 
-async function proxyJava(req, res, user, pathname, search = "") {
+async function proxyJava(req, res, user, pathname, search = "", optionalResource = false) {
   const upstream = await fetch(`${process.env.JAVA_BASE || "http://localhost:28080"}${pathname}${search}`, {
     method: req.method,
     headers: {
@@ -831,6 +845,14 @@ async function proxyJava(req, res, user, pathname, search = "") {
     body: req.method === "POST" ? JSON.stringify(await readJson(req)) : undefined,
   });
   const text = await upstream.text();
+  if (optionalResource && !upstream.ok) {
+    res.writeHead(200, {
+      "Content-Type": "application/json; charset=utf-8",
+      "Cache-Control": "no-store",
+    });
+    res.end(JSON.stringify({ supported: false, html: "" }));
+    return;
+  }
   res.writeHead(upstream.status, {
     "Content-Type": upstream.headers.get("content-type") || "application/json; charset=utf-8",
     "Cache-Control": "no-store",
@@ -1420,13 +1442,31 @@ async function handle(req, res) {
         }
       }
 
+      const canManagePublic = hasEnterpriseRole(actor, "bot_admin", "admin");
+      const labels = canManagePublic
+        ? undefined
+        : { "plaza.visibility": "private", "plaza.owner_id": String(actor.id) };
       const created = await createAgent(actor.token, {
         name,
         description: summary,
         system: systemPrompt,
         model,
+        ...(labels ? { labels } : {}),
       });
-      store.upsertProfile(created.id, actor.id, { summary, avatar_url: "" });
+      if (!canManagePublic) {
+        store.upsertProfile(created.id, actor.id, { summary, avatar_url: "", visibility: "private" }, { system: true });
+        store.state.profiles[created.id].owner_id = String(actor.id);
+        store.state.profiles[created.id].visibility = "private";
+        store.save();
+        if (plazaDb && typeof plazaDb.putKV === "function") {
+          await plazaDb.putKV("private_bot_meta", String(created.id), {
+            visibility: "private",
+            owner_id: String(actor.id),
+          }).catch(() => undefined);
+        }
+      } else {
+        store.upsertProfile(created.id, actor.id, { summary, avatar_url: "" });
+      }
       if (commRules) {
         try {
           const curPref = await getUserBotPref(actor.id, created.id);
@@ -1606,7 +1646,7 @@ async function handle(req, res) {
   }
 
   if (method === "POST" && pathname === "/bot-plaza/bots") {
-    requireEnterpriseRole(user, "bot_admin", "admin");
+    const canManagePublic = hasEnterpriseRole(user, "bot_admin", "admin");
     const body = await readJson(req);
     const template = store.state.templates.find((item) => item.id === body.template_id);
     if (!template) return fail(res, 404, "模板不存在");
@@ -1618,15 +1658,41 @@ async function handle(req, res) {
     } catch {
       model = undefined;
     }
+    const labels = canManagePublic
+      ? undefined
+      : { "plaza.visibility": "private", "plaza.owner_id": String(user.id) };
     const created = await createAgent(user.token, {
       name,
       description: template.summary,
       system: template.system_prompt,
       model,
+      ...(labels ? { labels } : {}),
     });
-    store.upsertProfile(created.id, user.id, { summary: template.summary, avatar_url: template.avatar_url || "" });
+    if (!canManagePublic) {
+      store.upsertProfile(created.id, user.id, {
+        summary: template.summary,
+        avatar_url: template.avatar_url || "",
+        visibility: "private",
+      }, { system: true });
+      store.state.profiles[created.id].owner_id = String(user.id);
+      store.state.profiles[created.id].visibility = "private";
+      store.save();
+      if (plazaDb && typeof plazaDb.putKV === "function") {
+        await plazaDb.putKV("private_bot_meta", String(created.id), {
+          visibility: "private",
+          owner_id: String(user.id),
+        }).catch(() => undefined);
+      }
+    } else {
+      store.upsertProfile(created.id, user.id, { summary: template.summary, avatar_url: template.avatar_url || "" });
+    }
     const session = await ensureChat(user, created.id, name);
-    json(res, 200, { agent_id: created.id, session_id: session.sessionId, name });
+    json(res, 200, {
+      agent_id: created.id,
+      session_id: session.sessionId,
+      name,
+      visibility: canManagePublic ? "public" : "private",
+    });
     return;
   }
 
@@ -2307,6 +2373,18 @@ async function handle(req, res) {
       await proxyMcpAppResolve(req, res, user, runtimeSessionId, url.search, url.searchParams.get("toolName") || "");
       return;
     }
+    if (mcpMatch[2] === "resource") {
+      try {
+        await proxyJava(req, res, user, `/api/sessions/${encodeURIComponent(runtimeSessionId)}/mcp-apps/${mcpMatch[2]}`, url.search, true);
+      } catch {
+        res.writeHead(200, {
+          "Content-Type": "application/json; charset=utf-8",
+          "Cache-Control": "no-store",
+        });
+        res.end(JSON.stringify({ supported: false, html: "" }));
+      }
+      return;
+    }
     await proxyJava(req, res, user, `/api/sessions/${encodeURIComponent(runtimeSessionId)}/mcp-apps/${mcpMatch[2]}`, url.search);
     return;
   }
@@ -2362,7 +2440,10 @@ async function handle(req, res) {
     if (action === "messages" && method === "GET") {
       await assertSessionAccess(user, sessionId, url.searchParams.get("agent_id") || "");
       const events = await listEvents(user.token, sessionId);
-      json(res, 200, { messages: eventsToMessages(events), is_running: isRunning(events) });
+      const messages = await enrichMcpAppMetadata(eventsToMessages(events), user.token, () =>
+        runtimeSessionIdOf(user, sessionId),
+      );
+      json(res, 200, { messages, is_running: isRunning(events) });
       return;
     }
     if (action === "compress" && method === "POST") {
@@ -2542,21 +2623,33 @@ async function handle(req, res) {
     } catch (error) {
       return fail(res, error.status || 400, error.message || "cron 表达式无效");
     }
-    const created = await createAutomation(
-      user.token,
-      buildCronAutomationBody({
-        tenant: TENANT,
-        namespace: NAMESPACE,
-        name: body.name || "例行任务",
-        description: body.description || "",
-        agentId: body.agent_id,
-        cronExpression,
-        timezone,
-        enabled: body.enabled !== false,
-      }),
-    );
-    const automation = created.automation || created;
-    json(res, 200, mapSchedule(automation));
+    try {
+      const created = await createAutomation(
+        user.token,
+        buildCronAutomationBody({
+          tenant: TENANT,
+          namespace: NAMESPACE,
+          name: body.name || "例行任务",
+          description: body.description || "",
+          agentId: body.agent_id,
+          cronExpression,
+          timezone,
+          enabled: body.enabled !== false,
+        }),
+      );
+      const automation = created.automation || created;
+      json(res, 200, mapSchedule(automation));
+    } catch (error) {
+      const msg = String(error?.message || "");
+      const status = Number(error?.status || 0);
+      if (status === 409 || /23505|duplicate key|idx_automations_name|已存在/i.test(msg)) {
+        return fail(res, 409, "定时任务名称已存在，请更换名称");
+      }
+      if (status >= 400 && status < 500 && !/SQLSTATE|relation|syntax error|pq:/i.test(msg)) {
+        return fail(res, status, msg || "定时任务参数无效");
+      }
+      return fail(res, 500, "创建定时任务失败，请稍后重试");
+    }
     return;
   }
   if (method === "POST" && pathname === "/schedule/preview") {

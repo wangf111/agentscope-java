@@ -1592,3 +1592,52 @@
   flex-wrap: wrap;
   flex-shrink: 1;
 }
+
+/* P1-07: Prevent mobile horizontal overflow on connector tabs */
+.cm-tabs {
+  max-width: 100%;
+  overflow-x: auto;
+  flex-wrap: nowrap;
+  scrollbar-width: none;
+  -webkit-overflow-scrolling: touch;
+}
+.cm-tabs::-webkit-scrollbar {
+  display: none;
+}
+.cm-tab {
+  flex: 0 0 auto;
+  white-space: nowrap;
+}
+
+/* P1-02: Collapsible advanced protocol params */
+.gc-params-primary {
+  margin-bottom: 10px;
+}
+.gc-advanced-details {
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: #fafafa;
+  padding: 8px 12px;
+}
+.gc-advanced-summary {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--muted);
+  cursor: pointer;
+  user-select: none;
+}
+.gc-advanced-grid {
+  margin-top: 10px;
+}
+
+/* P1-08: Clean card metadata truncation */
+.cm-card, .cm-card-head, .cm-card-title-wrap, .cm-card-meta {
+  min-width: 0;
+}
+.cm-card-meta-line {
+  font-size: 12px;
+  color: var(--muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}

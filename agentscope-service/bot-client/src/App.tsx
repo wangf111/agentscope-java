@@ -93,6 +93,44 @@ function thinkingOf(content: unknown): string {
     .join("\n\n");
 }
 
+interface TurnErrorBlock {
+  type: "error";
+  category?: string;
+  code?: string;
+  message: string;
+  retryable?: boolean;
+}
+
+function errorBlocksOf(content: unknown): TurnErrorBlock[] {
+  if (!Array.isArray(content)) return [];
+  return content
+    .filter((block): block is TurnErrorBlock => Boolean(block && typeof block === "object" && (block as any).type === "error" && (block as any).message))
+    .map((block) => ({
+      type: "error",
+      category: block.category,
+      code: block.code,
+      message: String(block.message),
+      retryable: block.retryable !== false,
+    }));
+}
+
+function errorCategoryLabel(category?: string): string {
+  switch (category) {
+    case "auth":
+      return "模型鉴权异常";
+    case "rate_limit":
+      return "请求限流";
+    case "timeout":
+      return "响应超时";
+    case "network":
+      return "网络异常";
+    case "mcp":
+      return "连接器异常";
+    default:
+      return "回复失败";
+  }
+}
+
 function BotBubble({
   content,
   liveThinking,
@@ -100,6 +138,7 @@ function BotBubble({
   liveToolSteps,
   hideToolSteps,
   running,
+  onRetry,
 }: {
   content?: unknown;
   liveThinking?: string;
@@ -107,10 +146,12 @@ function BotBubble({
   liveToolSteps?: ToolStep[];
   hideToolSteps?: boolean;
   running?: boolean;
+  onRetry?: () => void;
 }) {
   const thinking = liveThinking ?? thinkingOf(content);
   const toolSteps = liveToolSteps ?? (hideToolSteps ? [] : toolStepsFromContent(content));
   const text = liveText ?? textOf(content);
+  const turnErrors = running ? [] : errorBlocksOf(content);
   const [open, setOpen] = useState(Boolean(running));
 
   useEffect(() => {
@@ -139,6 +180,21 @@ function BotBubble({
       ) : null}
       {toolSteps.length ? <ToolStepsCard steps={toolSteps} /> : null}
       {text ? <div className="bubble-text"><InlineMarkdown text={text} /></div> : null}
+      {turnErrors.map((err, idx) => (
+        <div key={`turn-err-${idx}`} className="turn-error-card" role="alert">
+          <div className="turn-error-head">
+            <span className="turn-error-badge">{errorCategoryLabel(err.category)}</span>
+          </div>
+          <div className="turn-error-msg">{err.message}</div>
+          {err.retryable && onRetry ? (
+            <div className="turn-error-actions">
+              <button type="button" className="turn-error-retry" onClick={onRetry}>
+                重试
+              </button>
+            </div>
+          ) : null}
+        </div>
+      ))}
     </div>
   );
 }
@@ -146,7 +202,7 @@ function BotBubble({
 function Avatar({ name, url, large }: { name: string; url?: string; large?: boolean }) {
   return (
     <div className={`avatar${large ? " lg" : ""}`}>
-      {url ? <img src={url} alt={name} /> : initials(name)}
+      {url ? <img src={url} alt={name} width={large ? 56 : 36} height={large ? 56 : 36} /> : initials(name)}
     </div>
   );
 }
@@ -324,8 +380,10 @@ export default function App() {
     );
   }
 
+  const showDetailDrawer = view.kind === "bot" || view.kind === "group";
+
   return (
-    <div className={`app${navOpen ? " nav-open" : ""}${detailOpen ? " detail-open" : ""}`}>
+    <div className={`app${navOpen ? " nav-open" : ""}${detailOpen && showDetailDrawer ? " detail-open" : ""}${showDetailDrawer ? "" : " no-detail"}`}>
       <Sidebar
         home={home}
         view={view}
@@ -387,9 +445,11 @@ export default function App() {
         onDesktopSettings={desktopBridge ? () => setDesktopSettingsOpen(true) : undefined}
       />
       <main className="chat">
-        <div className="mobile-bar">
-          <button className="chip" onClick={() => setNavOpen(true)}>会话</button>
-          <button className="chip" onClick={() => setDetailOpen(true)}>详情</button>
+        <div className={`mobile-bar${showDetailDrawer ? "" : " mobile-bar-no-detail"}`}>
+          <button type="button" className="chip mobile-nav-btn" onClick={() => setNavOpen(true)}>会话</button>
+          {showDetailDrawer ? (
+            <button type="button" className="chip mobile-detail-btn" onClick={() => setDetailOpen(true)}>详情</button>
+          ) : null}
         </div>
         {!updateBannerDismissed ? (
           <DesktopUpdateBanner
@@ -494,16 +554,18 @@ export default function App() {
         {view.kind === "group" ? <GroupChat groupId={view.groupId} home={home} /> : null}
         {view.kind === "thread" ? <ThreadView threadId={view.threadId} home={home} /> : null}
       </main>
-      <Detail
-        view={view}
-        home={home}
-        onRefresh={() => refresh()}
-        onOpen={(next) => {
-          setView(next);
-          setDetailOpen(false);
-        }}
-        onClose={() => setDetailOpen(false)}
-      />
+      {showDetailDrawer ? (
+        <Detail
+          view={view}
+          home={home}
+          onRefresh={() => refresh()}
+          onOpen={(next) => {
+            setView(next);
+            setDetailOpen(false);
+          }}
+          onClose={() => setDetailOpen(false)}
+        />
+      ) : null}
       {navOpen || detailOpen ? (
         <button
           className="backdrop"
@@ -563,8 +625,8 @@ function CredentialSetup({ onSaved }: { onSaved: () => void }) {
             <option key={value} value={value}>{item.label}</option>
           ))}
         </select>
-        <input value={baseUrl} onChange={(e) => setBaseUrl(e.target.value)} placeholder="Base URL" />
-        <input value={apiKey} onChange={(e) => setApiKey(e.target.value)} placeholder="API Key" type="password" />
+        <input name="base_url" autoComplete="off" value={baseUrl} onChange={(e) => setBaseUrl(e.target.value)} placeholder="Base URL" />
+        <input name="api_key" autoComplete="off" value={apiKey} onChange={(e) => setApiKey(e.target.value)} placeholder="API Key" type="password" />
         <button
           className="chip"
           onClick={async () => {
@@ -592,13 +654,40 @@ function CredentialSetup({ onSaved }: { onSaved: () => void }) {
   );
 }
 
+
+function formatLoginError(raw: unknown, registering: boolean): string {
+  const text = raw instanceof Error ? raw.message : String(raw || "");
+  const low = text.toLowerCase();
+  if (!text.trim()) return registering ? "注册失败，请稍后重试" : "登录失败，请稍后重试";
+  if (/resource not found in authorized scope|namespace.*not found|scope/i.test(low)) {
+    return "账号尚未分配工作空间或工作空间未就绪，请联系管理员处理。";
+  }
+  if (/invalid credentials|wrong password|unauthorized|401/i.test(low)) {
+    return "账号或密码错误，请核对后重试。";
+  }
+  if (/403|forbidden|disabled/i.test(low)) {
+    return "当前账号无访问权限，请联系管理员开通。";
+  }
+  if (/already exists|duplicate|409/i.test(low)) {
+    return "该用户名已被注册，请更换用户名或直接登录。";
+  }
+  if (/failed to fetch|network|econnrefused|502|503|504/i.test(low)) {
+    return "无法连接服务器，请检查网络或稍后重试。";
+  }
+  if (/500|internal server error|sqlstate/i.test(low)) {
+    return "服务暂时异常，请稍后重试。";
+  }
+  if (/[\u4e00-\u9fff]/.test(text)) return text;
+  return registering ? "注册失败，请检查输入信息后重试。" : "登录失败，请检查账号密码后重试。";
+}
+
 function Login({ onDone, initialError = "", onDesktopSettings }: { onDone: () => Promise<void>; initialError?: string; onDesktopSettings?: () => void }) {
   const [username, setUsername] = useState("admin");
   const [password, setPassword] = useState("admin");
   const [displayName, setDisplayName] = useState("");
   const [registering, setRegistering] = useState(false);
   const [allowLocalRegister, setAllowLocalRegister] = useState(true);
-  const [error, setError] = useState(initialError);
+  const [error, setError] = useState(() => (initialError ? formatLoginError(initialError, false) : ""));
 
   useEffect(() => {
     let active = true;
@@ -621,7 +710,7 @@ function Login({ onDone, initialError = "", onDesktopSettings }: { onDone: () =>
       setToken(user.token);
       await onDone();
     } catch (err) {
-      setError(err instanceof Error ? err.message : registering ? "注册失败" : "登录失败");
+      setError(formatLoginError(err, registering));
     }
   }
 
@@ -630,11 +719,11 @@ function Login({ onDone, initialError = "", onDesktopSettings }: { onDone: () =>
       <form className="login-card" onSubmit={submit}>
         <h1>Bot 广场</h1>
         <p>{registering ? "注册后会自动创建你的主 Bot。" : "登录后进入主 Bot、广场和工作群。"}</p>
-        <input value={username} onChange={(e) => setUsername(e.target.value)} placeholder="用户名" />
+        <input name="username" autoComplete="username" value={username} onChange={(e) => setUsername(e.target.value)} placeholder="用户名" />
         {registering ? (
-          <input value={displayName} onChange={(e) => setDisplayName(e.target.value)} placeholder="显示名" />
+          <input name="display_name" autoComplete="name" value={displayName} onChange={(e) => setDisplayName(e.target.value)} placeholder="显示名" />
         ) : null}
-        <input type="password" value={password} onChange={(e) => setPassword(e.target.value)} placeholder="密码" />
+        <input name="password" type="password" autoComplete={registering ? "new-password" : "current-password"} value={password} onChange={(e) => setPassword(e.target.value)} placeholder="密码" />
         {error ? <div className="error">{error}</div> : null}
         <button type="submit">{registering ? "注册并进入" : "登录"}</button>
         {!registering ? (
@@ -648,7 +737,7 @@ function Login({ onDone, initialError = "", onDesktopSettings }: { onDone: () =>
                 window.location.href = "/bot-plaza/auth/sso/start";
               }}
             >
-              <img src={bgiSsoLogo} alt="" className="sso-entry__logo" />
+              <img src={bgiSsoLogo} alt="" className="sso-entry__logo" width={24} height={24} />
             </button>
           </div>
         ) : null}
@@ -719,13 +808,13 @@ function Plaza({
     <div className="plaza">
       <h2>Bot 广场</h2>
       <p className="muted">订阅后即可在左侧打开对话。也可以按模板创建自己的 Bot。</p>
-      {error ? <div className="error" style={{ marginBottom: 12 }}>{error}</div> : null}
-      <div className="row-actions" style={{ marginBottom: 16 }}>
+      {error ? <div className="error u-mb-12">{error}</div> : null}
+      <div className="row-actions u-mb-16">
         <input value={query} onChange={(e) => setQuery(e.target.value)} placeholder="搜索已上架 Bot" />
         <button className="chip" onClick={() => run(load)}>搜索</button>
       </div>
       {(home?.user?.roles || []).some((role: string) => ["publisher", "admin", "owner"].includes(role)) ? (
-        <div className="row-actions" style={{ marginBottom: 16 }}>
+        <div className="row-actions u-mb-16">
           {(home?.bots || []).map((bot: any) => (
             <button
               className="chip"
@@ -740,7 +829,7 @@ function Plaza({
           ))}
         </div>
       ) : null}
-      <div className="row-actions" style={{ marginBottom: 20 }}>
+      <div className="row-actions u-mb-20">
         {templates.map((tpl) => (
           <button
             className="chip"
@@ -759,7 +848,7 @@ function Plaza({
         <div className="block">
           <h3>待审核</h3>
           {reviews.map((item) => (
-            <div key={item.id} className="card" style={{ marginBottom: 8 }}>
+            <div key={item.id} className="card u-mb-8">
               <strong>{item.name}</strong>
               <div className="row-actions">
                 <button className="chip" onClick={() => run(async () => { await api.review(item.id, "approve"); await load(); })}>通过</button>
@@ -1074,6 +1163,16 @@ function BotChat({
               setLiveConfirmations([]);
               setBusy(false);
               turnBaselineIdsRef.current = null;
+            } else if (type === "TURN_ERROR") {
+              setInterrupting(false);
+              setSending(false);
+              await load(false).catch(() => undefined);
+              setLiveThinking("");
+              setLiveText("");
+              setLiveToolSteps([]);
+              setLiveConfirmations([]);
+              setBusy(false);
+              turnBaselineIdsRef.current = null;
             } else if (type === "REPLY_END") {
               setInterrupting(false);
               // 先把最终历史消息加载并替换进列表，再清空 live 内容并结束运行态，收尾瞬间不会同时出现两个「思考过程」。
@@ -1119,6 +1218,38 @@ function BotChat({
       stick.stickNow();
     } catch {
       pushCompressNotice(formatCompressFeedback({ status: "error" }));
+    } finally {
+      setSending(false);
+    }
+  }
+
+  async function retryLastTurn() {
+    if (runningRef.current || sending || !detail?.session_id) return;
+    let lastUserText = "";
+    for (let i = messages.length - 1; i >= 0; i -= 1) {
+      const m = messages[i];
+      if (m.role === "user" || m.name === "user") {
+        lastUserText = stripInjectedMemoryContext(textOf(m.content)).trim();
+        if (lastUserText) break;
+      }
+    }
+    if (!lastUserText) return;
+    setSending(true);
+    turnBaselineIdsRef.current = new Set(messages.map((msg) => String(msg?.id ?? "")));
+    setBusy(true);
+    setLiveThinking("");
+    setLiveText("");
+    setLiveToolSteps([]);
+    setLiveConfirmations([]);
+    try {
+      const chatRes = await api.chat(agentId, detail.session_id, lastUserText);
+      if (chatRes?.quotaWarning) setQuotaWarning(chatRes.quotaWarning);
+      stick.stickNow();
+      await load(true);
+      stick.stickNow();
+    } catch (err) {
+      setBusy(false);
+      onError(err instanceof Error ? err.message : "重试失败，请稍后重试");
     } finally {
       setSending(false);
     }
@@ -1252,7 +1383,8 @@ function BotChat({
             }}
           />
         ) : (
-          <strong
+          <h1
+            className="chat-top-title"
             title="双击修改名称"
             onDoubleClick={() => {
               setRenameValue(detail?.name || "");
@@ -1260,11 +1392,11 @@ function BotChat({
             }}
           >
             {detail?.name || "Bot"}
-          </strong>
+          </h1>
         )}
       </div>
       <DelegationPanel agentId={agentId} />
-      {!detail?.session_id ? <div className="error" style={{ padding: "0 28px" }}>还没有可用会话，请先保存模型凭证。</div> : null}
+      {!detail?.session_id ? <div className="error u-px-28">还没有可用会话，请先保存模型凭证。</div> : null}
       <div className="messages" ref={stick.ref} onScroll={stick.onScroll}>
         <div className="messages-inner" ref={stick.innerRef}>
         {messages.length ? (() => {
@@ -1288,6 +1420,7 @@ function BotChat({
                     <BotBubble
                       content={msg.content}
                       hideToolSteps={running && liveToolSteps.length > 0 && index === messages.length - 1}
+                      onRetry={index === messages.length - 1 ? () => void retryLastTurn() : undefined}
                     />
                   )}
                   {confirmations.map((conf) => (
@@ -1306,6 +1439,7 @@ function BotChat({
                       toolName={tool.toolName}
                       toolInput={tool.toolInput}
                       toolOutput={tool.toolOutput}
+                      _meta={tool._meta}
                     />
                   ))}
                 </div>
@@ -1313,7 +1447,30 @@ function BotChat({
             </div>
           );
         });
-        })() : <div className="empty">给 {detail?.name || "Bot"} 发一条消息开始对话</div>}
+        })() : (
+          <div className="empty-starter-wrap">
+            <div className="empty-starter-title">给 {detail?.name || "Bot"} 发一条消息开始对话</div>
+            <div className="empty-starter-sub">点击下方常用场景快速开始，或直接在底部输入框提问</div>
+            <div className="empty-starter-grid">
+              {[
+                { title: "一句话创建新 Bot", desc: "按你的岗位需求快速建一个个人私有助手", prompt: "帮我创建一个名为「周报整理助手」的私有 Bot，专门帮我汇总每周研发进展与待办事项。" },
+                { title: "查询华大知识库", desc: "检索院内制度、技术方案与项目文档", prompt: "帮我查一下华大知识库中关于智能体项目的最新规范文档。" },
+                { title: "安排每日工作简报", desc: "设定定时任务自动汇总并推送群简报", prompt: "帮我规划一份每天早上 9 点的工作简报模板，包含今日重点、阻塞项和跟进人。" },
+                { title: "梳理今日工作重点", desc: "快速拆解任务优先级与行动清单", prompt: "请帮我把今天要处理的需求按紧急重要程度排个序，并给出时间安排建议。" },
+              ].map((card) => (
+                <button
+                  key={card.title}
+                  type="button"
+                  className="empty-starter-card"
+                  onClick={() => setText(card.prompt)}
+                >
+                  <strong className="empty-starter-card-title">{card.title}</strong>
+                  <span className="empty-starter-card-desc">{card.desc}</span>
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
         {!running && (memoryNotices.facts.length > 0 || memoryUndoToast || (memoryNotices.autoMemoryMode === "confirm" && memoryNotices.pendingSuggestionsCount > 0 && !confirmNoticeDismissed)) ? (
           <div className="um-chat-notices" data-testid="um-chat-notices">
             {memoryNotices.facts.map((fact: any) => {
@@ -1471,7 +1628,7 @@ function BotChat({
       ) : null}
       <div className="composer">
         <div className="plus-wrap">
-          <button className="icon-btn" onClick={() => setPlusOpen((value) => !value)} title="更多">＋</button>
+          <button type="button" className="icon-btn" onClick={() => setPlusOpen((value) => !value)} title="更多" aria-label="更多操作">＋</button>
           {plusOpen ? (
             <div className="plus-menu">
               <button onClick={() => { fileRef.current?.click(); setPlusOpen(false); }}>添加附件</button>
@@ -1511,7 +1668,7 @@ function BotChat({
             else void send();
           }}
         />
-        <ChatModelSwitcher agentId={agentId} sessionId={detail?.session_id || ""} />
+        <ChatModelSwitcher agentId={agentId} sessionId={detail?.runtime_session_id || detail?.session_id || ""} />
         {uploads.length ? (
           <div className="upload-chips">
             {uploads.map((item) => (
@@ -1524,7 +1681,7 @@ function BotChat({
             {interrupting ? "…" : "■"}
           </button>
         ) : (
-          <button className="send" onClick={send}>➤</button>
+          <button type="button" className="send" onClick={send} title="发送消息" aria-label="发送消息">➤</button>
         )}
       </div>
     </>
@@ -1867,7 +2024,7 @@ function GroupChat({ groupId, home }: { groupId: string; home: any }) {
             if (e.key === "Enter") void handleSend();
           }}
         />
-        <button type="button" className="send" onClick={() => void handleSend()}>➤</button>
+        <button type="button" className="send" onClick={() => void handleSend()} title="发送消息" aria-label="发送消息">➤</button>
       </div>
     </>
   );
@@ -1942,6 +2099,7 @@ function Detail({
   const [publishNotice, setPublishNotice] = useState("");
   const [schedules, setSchedules] = useState<any[]>([]);
   const [scheduleName, setScheduleName] = useState("例行任务");
+  const [showScheduleForm, setShowScheduleForm] = useState(false);
   const [visualSchedule, setVisualSchedule] = useState<VisualScheduleConfig>(() => defaultVisualSchedule());
   const [scheduleRuns, setScheduleRuns] = useState<Record<string, any[]>>({});
   const [expandedRunId, setExpandedRunId] = useState("");
@@ -1982,10 +2140,27 @@ function Detail({
     setScheduleLogs(nextLogs);
   }
 
+  function nextDefaultScheduleName(existing: any[], base = "例行任务"): string {
+    const used = new Set((existing || []).map((item) => String(item?.name || "").trim()));
+    if (!used.has(base)) return base;
+    for (let i = 2; i < 1000; i += 1) {
+      const candidate = `${base} ${i}`;
+      if (!used.has(candidate)) return candidate;
+    }
+    return `${base} ${Date.now().toString().slice(-4)}`;
+  }
+
   async function loadSchedules(agentId?: string) {
     const data = await api.schedules(agentId || (view.kind === "bot" ? view.agentId : ""));
     const list = data.schedules || data.items || [];
     setSchedules(list);
+    setScheduleName((prev) => {
+      const trimmed = prev.trim();
+      if (!trimmed || /^例行任务(\s+\d+)?$/.test(trimmed)) {
+        return nextDefaultScheduleName(list);
+      }
+      return prev;
+    });
     void loadScheduleDeliveryMeta(list);
   }
 
@@ -2105,7 +2280,7 @@ function Detail({
   return (
     <aside className="detail">
       <div className="detail-top">
-        <button className="icon-btn mobile-only" onClick={onClose} title="关闭详情">×</button>
+        <button type="button" className="icon-btn mobile-only" onClick={onClose} title="关闭详情" aria-label="关闭详情">×</button>
         <span />
       </div>
       <div className="primary-bot">
@@ -2427,10 +2602,21 @@ function Detail({
                 );
               })}
               {view.kind === "bot" ? (
-                <div className="config-form">
-                  <input className="field" value={scheduleName} onChange={(e) => setScheduleName(e.target.value)} placeholder="任务名称（如：每日研发早报）" />
-                  <VisualSchedulePicker value={visualSchedule} onChange={setVisualSchedule} />
-                  <button className="soft-btn" onClick={addSchedule}>新建定时任务（默认停用）</button>
+                <div className="schedule-create-wrap">
+                  <button
+                    type="button"
+                    className="soft-btn schedule-create-toggle"
+                    onClick={() => setShowScheduleForm((v) => !v)}
+                  >
+                    {showScheduleForm ? "收起新建表单" : `＋ 新建定时任务（当前 ${schedules.length} 条）`}
+                  </button>
+                  {showScheduleForm ? (
+                    <div className="config-form">
+                      <input className="field" name="schedule_name" value={scheduleName} onChange={(e) => setScheduleName(e.target.value)} placeholder="任务名称（如：每日研发早报）" />
+                      <VisualSchedulePicker value={visualSchedule} onChange={setVisualSchedule} />
+                      <button type="button" className="soft-btn" onClick={addSchedule}>新建定时任务（默认停用）</button>
+                    </div>
+                  ) : null}
                 </div>
               ) : (
                 <div className="muted">打开一个 Bot 后可以设置定时任务。</div>
@@ -2564,7 +2750,7 @@ function Detail({
               </div>
             ) : null}
             {(detail?.skills || []).length ? (
-              <div className="muted" style={{ marginTop: 12 }}>已装配技能：{(detail?.skills || []).join("、")}</div>
+              <div className="muted u-mt-12">已装配技能：{(detail?.skills || []).join("、")}</div>
             ) : null}
           </div>
         ) : null}
@@ -2574,11 +2760,11 @@ function Detail({
               <h3>偏好与纠错</h3>
               <div className="muted">{detail?.preference || "还没有记下偏好。"}</div>
               <input
-                className="field"
+                className="field u-full-my-8"
+                name="bot_preference"
                 value={preference}
                 onChange={(e) => setPreference(e.target.value)}
                 placeholder="希望 Bot 记住的偏好或纠错"
-                style={{ width: "100%", margin: "8px 0" }}
               />
               <button
                 className="soft-btn"
@@ -2595,11 +2781,11 @@ function Detail({
             <div className="block">
               <h3>沟通规则</h3>
               <input
-                className="field"
+                className="field u-full-my-8"
+                name="bot_rules"
                 value={rules}
                 onChange={(e) => setRules(e.target.value)}
                 placeholder="例如：始终先给结论"
-                style={{ width: "100%", margin: "8px 0" }}
               />
               <button
                 className="soft-btn"
@@ -2636,7 +2822,7 @@ function Detail({
         {tab === "成员" ? (
           <div className="block">
             {(group?.members || []).map((member: any) => (
-              <div className="member" key={`${member.member_type}-${member.member_id}`} style={{ marginBottom: 8 }}>
+              <div className="member u-mb-8" key={`${member.member_type}-${member.member_id}`}>
                 <Avatar
                   name={member.display_name || member.member_id}
                   url={home?.bots?.find((bot: any) => bot.agent_id === member.member_id)?.avatar_url}

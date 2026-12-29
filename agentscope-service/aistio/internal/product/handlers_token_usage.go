@@ -183,6 +183,16 @@ func normalizeTokenUsageScope(raw string) (string, error) {
 	return "", fmt.Errorf("不支持的 scope 参数")
 }
 
+func (s *Server) pgColumnExists(ctx context.Context, schema, table, column string) bool {
+	var exists bool
+	if err := s.db.Pool.QueryRow(ctx, `SELECT EXISTS (
+		SELECT 1 FROM information_schema.columns
+		 WHERE table_schema=$1 AND table_name=$2 AND column_name=$3)`, schema, table, column).Scan(&exists); err != nil {
+		return false
+	}
+	return exists
+}
+
 func (s *Server) pgTableExists(ctx context.Context, qualifiedName string) bool {
 	var exists bool
 	if err := s.db.Pool.QueryRow(ctx, `SELECT to_regclass($1) IS NOT NULL`, qualifiedName).Scan(&exists); err != nil {

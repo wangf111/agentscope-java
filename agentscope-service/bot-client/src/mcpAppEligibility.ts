@@ -1,51 +1,35 @@
-// Decide whether a tool block may have an MCP App UI before calling mcp-apps/resolve.
-// Built-in tools have no MCP server prefix and must not probe the resolve endpoint.
-// Prefixed MCP tools use "server__tool". Unprefixed names that are not built-ins are still probed,
-// so a real MCP App that is exposed without a prefix continues to render.
+// Decide whether a tool block has an MCP App UI before calling mcp-apps/resolve.
+// Only explicit MCP App metadata enables the request. Tool names and tool output text
+// are never used to guess whether a tool has an App.
 
-const BUILTIN_TOOLS = new Set([
-  "delegate_to_bot",
-  "list_available_bots",
-  "check_delegations",
-  "cancel_delegation",
-  "user_memory_search",
-  "ask_user_question",
-  "read_file",
-  "write_file",
-  "edit_file",
-  "list_files",
-  "glob_files",
-  "grep_files",
-  "bash",
-  "execute",
-  "memory_search",
-  "memory_get",
-  "memory_save",
-  "session_search",
-  "session_list",
-  "session_history",
-  "task_output",
-  "task_cancel",
-  "task_list",
-  "wait_async_results",
-  "agent_send",
-  "agent_list",
-  "agent_spawn",
-  "web_search",
-  "web_fetch",
-  "load_skill_through_path",
-]);
-
-export function shouldResolveMcpApp(toolName: string | undefined | null): boolean {
-  const name = String(toolName || "").trim();
-  if (!name) return false;
-  const sep = name.indexOf("__");
-  if (sep > 0 && sep < name.length - 2) return true;
-  if (BUILTIN_TOOLS.has(name)) return false;
-  return true;
+function object(value: unknown): Record<string, unknown> | null {
+  return value && typeof value === "object" && !Array.isArray(value)
+    ? (value as Record<string, unknown>)
+    : null;
 }
 
-export function isUnmatchedMcpAppError(message: string | undefined | null): boolean {
-  const text = String(message || "").toLowerCase();
-  return text.includes("404") || text.includes("page not found") || text.includes("not found");
+export function mcpAppResourceUri(tool: unknown): string {
+  const block = object(tool);
+  if (!block) return "";
+  const structuredOutput = object(block.toolOutput);
+  const candidates = [block._meta, block.meta, structuredOutput?._meta, structuredOutput?.meta];
+  for (const candidate of candidates) {
+    const meta = object(candidate);
+    if (!meta) continue;
+    const ui = object(meta.ui);
+    const preferred = typeof ui?.resourceUri === "string" ? ui.resourceUri.trim() : "";
+    const legacy = typeof meta["ui/resourceUri"] === "string" ? meta["ui/resourceUri"].trim() : "";
+    const uri = preferred || legacy;
+    if (!uri.startsWith("ui://")) continue;
+    const visibility = ui?.visibility;
+    if (typeof visibility === "string" && !visibility.toLowerCase().includes("app")) continue;
+    if (Array.isArray(visibility) && !visibility.some((v) => String(v).toLowerCase() === "app")) continue;
+    return uri;
+  }
+  return "";
+}
+
+export function shouldResolveMcpApp(tool: unknown): boolean {
+  const block = object(tool);
+  return Boolean(block && typeof block.toolName === "string" && block.toolName.trim() && mcpAppResourceUri(block));
 }

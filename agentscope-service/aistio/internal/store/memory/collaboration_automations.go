@@ -63,7 +63,7 @@ func (r *collaborationRepo) CreateAutomation(_ context.Context, in *controlmodel
 	r.s.mu.Lock()
 	defer r.s.mu.Unlock()
 	for _, candidate := range r.s.automations {
-		if candidate.Tenant == in.Tenant && candidate.Namespace == in.Namespace && candidate.Name == in.Name && candidate.ArchivedAt == nil {
+		if candidate.Tenant == in.Tenant && candidate.Namespace == in.Namespace && candidate.CreatedBy.Ref == in.CreatedBy.Ref && candidate.Name == in.Name && candidate.ArchivedAt == nil {
 			return nil, store.ErrConflict
 		}
 	}

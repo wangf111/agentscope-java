@@ -372,3 +372,36 @@ test("P2 redaction: output masks sensitive keys, JSON strings, Bearer and key=va
   assert.ok(!longSecret.includes("ssss"));
   assert.ok(redactToolOutput("b".repeat(1000)).length <= 401);
 });
+
+test("P0-01: session.error terminates running state and produces readable Chinese error block + TURN_ERROR stream event", () => {
+  const evs = [
+    { id: "1", eventType: "user.message", content: "你好" },
+    { id: "2", eventType: "session.run_started" },
+    {
+      id: "3",
+      eventType: "session.error",
+      payload: {
+        error: {
+          code: "turn_failed",
+          error_category: "auth",
+          user_message: "模型鉴权失败（401），请检查模型 API Key 配置或切换其他可用模型后重试。",
+          retryable: true,
+        },
+      },
+    },
+  ];
+  assert.equal(isRunning(evs), false);
+  const msgs = eventsToMessages(evs);
+  assert.equal(msgs.length, 2);
+  const errBlock = msgs[1].content.find((b) => b.type === "error");
+  assert.ok(errBlock, "expected error block in assistant message");
+  assert.equal(errBlock.category, "auth");
+  assert.equal(errBlock.retryable, true);
+  assert.match(errBlock.message, /401/);
+
+  const tr = createStreamTranslator();
+  tr.translate(evs[1]);
+  const out = tr.translate(evs[2]);
+  assert.ok(out.some((e) => e.type === "TURN_ERROR" && e.category === "auth"));
+  assert.ok(out.some((e) => e.type === "REPLY_END"));
+});

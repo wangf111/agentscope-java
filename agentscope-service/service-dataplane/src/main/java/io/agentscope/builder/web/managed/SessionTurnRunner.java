@@ -631,7 +631,20 @@ public class SessionTurnRunner {
         if (modelConfigResolver != null) {
             modelConfigResolver
                     .resolve(session.agentId(), session.ownerId(), session.id())
-                    .ifPresent(cfg -> rcBuilder.put(ResolvedModelConfig.class, cfg));
+                    .ifPresent(
+                            cfg -> {
+                                rcBuilder.put(ResolvedModelConfig.class, cfg);
+                                if (!cfg.useEnvDefault()) {
+                                    log.info(
+                                            "Resolved per-turn model override: sessionId={},"
+                                                + " agentId={}, source={}, protocol={}, model={}",
+                                            session.id(),
+                                            session.agentId(),
+                                            cfg.modelSource(),
+                                            cfg.protocol(),
+                                            cfg.modelId());
+                                }
+                            });
         }
         RuntimeContext rc = rcBuilder.build();
 
@@ -769,6 +782,70 @@ public class SessionTurnRunner {
         }
     }
 
+    record TurnErrorClassification(String category, String userMessage, boolean retryable) {}
+
+    static TurnErrorClassification classifyTurnError(Throwable error) {
+        StringBuilder sb = new StringBuilder();
+        Throwable cur = error;
+        int depth = 0;
+        while (cur != null && depth < 12) {
+            sb.append(' ').append(cur.getClass().getSimpleName());
+            if (cur.getMessage() != null) {
+                sb.append(' ').append(cur.getMessage());
+            }
+            cur = cur.getCause();
+            depth++;
+        }
+        String text = sb.toString().toLowerCase(java.util.Locale.ROOT);
+        if (text.contains("401")
+                || text.contains("invalidapikey")
+                || text.contains("invalid_api_key")
+                || text.contains("unauthorized")
+                || text.contains("authentication")
+                || text.contains("incorrect api key")) {
+            return new TurnErrorClassification(
+                    "auth", "模型鉴权失败（401），请检查模型 API Key 配置或切换其他可用模型后重试。", true);
+        }
+        if (text.contains("429")
+                || text.contains("too many requests")
+                || text.contains("rate limit")
+                || text.contains("rate_limit")
+                || text.contains("throttl")
+                || text.contains("quota")) {
+            return new TurnErrorClassification(
+                    "rate_limit", "模型请求频率或配额已达上限（429），请稍后重试或切换其他模型。", true);
+        }
+        if (text.contains("timeout")
+                || text.contains("timed out")
+                || text.contains("504")
+                || text.contains("gateway timeout")) {
+            return new TurnErrorClassification("timeout", "模型响应超时，请稍后重试。", true);
+        }
+        if (text.contains("connectexception")
+                || text.contains("unknownhostexception")
+                || text.contains("closedchannelexception")
+                || text.contains("connection refused")
+                || text.contains("connection reset")
+                || text.contains("502")
+                || text.contains("503")
+                || text.contains("service unavailable")
+                || text.contains("bad gateway")) {
+            return new TurnErrorClassification("network", "无法连接到模型服务（网络异常），请检查模型地址配置或稍后重试。", true);
+        }
+        return new TurnErrorClassification("other", "模型调用失败，请稍后重试或切换其他模型。", true);
+    }
+
+    static String sanitizeErrorMessage(String raw) {
+        if (raw == null || raw.isBlank()) {
+            return "";
+        }
+        String sanitized =
+                raw.replaceAll("(?i)(Bearer\\s+)[A-Za-z0-9._~+/=-]{4,}", "$1********")
+                        .replaceAll("(?i)(sk-[A-Za-z0-9_-]{4,})", "sk-********")
+                        .replaceAll("(?i)(api[_-]?key\\s*[=:]\\s*)[^\\s,;\"'}]+", "$1********");
+        return sanitized.length() > 300 ? sanitized.substring(0, 300) + "…" : sanitized;
+    }
+
     private void failTurn(
             ManagedSessionDto session,
             Throwable error,
@@ -780,27 +857,37 @@ public class SessionTurnRunner {
                         ? (io.agentscope.harness.agent.tools.McpConnectionException) error
                         : null;
         if (mcpFailure != null) code = "mcp_connection_failed_error";
+        TurnErrorClassification classification = classifyTurnError(error);
+        String sanitizedRaw =
+                sanitizeErrorMessage(
+                        error != null && error.getMessage() != null ? error.getMessage() : code);
+        String messageForClient =
+                mcpFailure != null
+                        ? ("外部连接器调用失败（" + mcpFailure.getServerName() + "），请检查连接器配置后重试。")
+                        : classification.userMessage();
+        boolean recoverable = mcpFailure != null || classification.retryable();
         ApiErrorDetail detail =
-                ApiErrorDetail.of(
-                                ApiErrorType.API,
-                                code,
-                                error.getMessage() != null ? error.getMessage() : code)
+                ApiErrorDetail.of(ApiErrorType.API, code, messageForClient)
                         .withSessionId(session.id())
-                        .withRetryStatus(mcpFailure == null ? "not_retrying" : "next_turn");
+                        .withRetryStatus(recoverable ? "next_turn" : "not_retrying");
         Map<String, Object> payload = new LinkedHashMap<>();
         Map<String, Object> errorDetails = detail.toMap();
+        errorDetails.put("error_category", mcpFailure != null ? "mcp" : classification.category());
+        errorDetails.put("user_message", messageForClient);
+        errorDetails.put("retryable", recoverable);
+        if (!sanitizedRaw.isEmpty()) {
+            errorDetails.put("raw_summary", sanitizedRaw);
+        }
         if (mcpFailure != null) errorDetails.put("mcp_server_name", mcpFailure.getServerName());
         payload.put("error", errorDetails);
         appendTurnEvent(
                 session.id(), SessionEventTypes.SESSION_ERROR, payload, null, executionScope);
         Map<String, Object> stopReason = new LinkedHashMap<>();
-        stopReason.put("error", detail.toMap());
+        stopReason.put("error", errorDetails);
         sessionService.updateStatus(
                 session.ownerId(),
                 session.id(),
-                mcpFailure == null
-                        ? DataSessionService.STATUS_TERMINATED
-                        : DataSessionService.STATUS_IDLE,
+                recoverable ? DataSessionService.STATUS_IDLE : DataSessionService.STATUS_TERMINATED,
                 stopReason,
                 executionScope);
         handsLeaseService.release(session.id(), handsOwnerId);

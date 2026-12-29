@@ -56,6 +56,12 @@ public class ForkMcpAppController {
                 .subscribeOn(BLOCKING);
     }
 
+    @GetMapping("/catalog")
+    public Mono<Map<String, Object>> catalog(@PathVariable("id") String id, Authentication auth) {
+        String userId = (String) auth.getPrincipal();
+        return Mono.fromCallable(() -> mcpAppService.catalog(userId, id)).subscribeOn(BLOCKING);
+    }
+
     @GetMapping("/resource")
     public Mono<Map<String, Object>> resource(
             @PathVariable("id") String id,

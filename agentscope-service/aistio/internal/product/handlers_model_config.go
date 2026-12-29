@@ -1235,6 +1235,24 @@ func (s *Server) loadConversationModelPref(ctx context.Context, userID, sessionI
 		 WHERE user_id = $1 AND session_id = $2`,
 		userID, sessionID,
 	).Scan(&pref.AgentID, &pref.ModelSource, &pref.ModelRefID, &paramsRaw, &updatedAt)
+	if errors.Is(err, pgx.ErrNoRows) && s.pgTableExists(ctx, "rt.chat_conversations") {
+		// Compatibility lookup: frontend may have saved under chat_conversations.id while data plane resolves by runtime_session_id (or vice versa).
+		var altID string
+		_ = s.db.Pool.QueryRow(ctx, `
+			SELECT CASE WHEN runtime_session_id = $1 THEN id::text ELSE runtime_session_id END
+			  FROM rt.chat_conversations
+			 WHERE runtime_session_id = $1 OR id::text = $1
+			 ORDER BY created_at DESC LIMIT 1`, sessionID).Scan(&altID)
+		altID = strings.TrimSpace(altID)
+		if altID != "" && altID != sessionID {
+			err = s.db.Pool.QueryRow(ctx, `
+				SELECT agent_id, model_source, model_ref_id, params_json, updated_at
+				  FROM cp.conversation_model_prefs
+				 WHERE user_id = $1 AND session_id = $2`,
+				userID, altID,
+			).Scan(&pref.AgentID, &pref.ModelSource, &pref.ModelRefID, &paramsRaw, &updatedAt)
+		}
+	}
 	if errors.Is(err, pgx.ErrNoRows) {
 		return pref, false, nil
 	}
@@ -1545,6 +1563,19 @@ func (s *Server) plazaResolveModelConfig(c *gin.Context) {
 	agentID := strings.TrimSpace(c.Query("agentId"))
 	userID := strings.TrimSpace(c.Query("userId"))
 	sessionID := strings.TrimSpace(c.Query("sessionId"))
+	// When data-plane passes a namespace ownerId (e.g. "namespace:default:default"), resolve the actual human user_id for conversation prefs.
+	if sessionID != "" && (userID == "" || strings.HasPrefix(userID, "namespace:")) {
+		if sess, err := s.loadSession(ctx, sessionID); err == nil {
+			if human := s.resolveSessionHumanUserID(ctx, sess); human != "" && !strings.HasPrefix(human, "namespace:") {
+				userID = human
+			}
+		} else if s.pgTableExists(ctx, "rt.chat_conversations") {
+			var creator string
+			if s.db.Pool.QueryRow(ctx, `SELECT creator_ref FROM rt.chat_conversations WHERE runtime_session_id = $1 OR id::text = $1 ORDER BY created_at DESC LIMIT 1`, sessionID).Scan(&creator) == nil && strings.TrimSpace(creator) != "" {
+				userID = strings.TrimSpace(creator)
+			}
+		}
+	}
 
 	// 1. Load bot config
 	botCfg, _, err := s.loadBotModelConfig(ctx, agentID)

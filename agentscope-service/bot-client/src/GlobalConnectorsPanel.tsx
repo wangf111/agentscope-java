@@ -441,9 +441,12 @@ export function GlobalConnectorsPanel({
                 );
               }
 
-              const visibleKeys = activeAuthMode === "oauth2_token_exchange"
-                ? ["mcp_url", "token_url", "resource", "scope", "client_auth_method", "subject_token", "client_id", "client_secret"]
-                : ["mcp_url", "bearer_token"];
+              const primaryKeys = activeAuthMode === "oauth2_token_exchange"
+                ? ["subject_token"]
+                : ["bearer_token"];
+              const advancedKeys = activeAuthMode === "oauth2_token_exchange"
+                ? ["mcp_url", "token_url", "resource", "scope", "client_auth_method", "client_id", "client_secret"]
+                : ["mcp_url"];
               const schemaByKey = new Map<string, any>(
                 (selectedTemplate.paramsSchema || []).map((f: any) => [f.key, f]),
               );
@@ -481,19 +484,22 @@ export function GlobalConnectorsPanel({
                   {activeAuthMode === "oauth2_token_exchange" && envStatus ? (
                     <div className={`gc-env-status ${envReady ? "gc-env-status-ok" : "gc-env-status-warn"}`}>
                       {envReady
-                        ? "服务端默认应用凭证已配置：Client ID 与 Client Secret 可留空自动回退，仅需填写个人 PAT（subject_token）。"
-                        : "服务端默认应用凭证未配置：请手动填写 Client ID、Client Secret 及个人 PAT（subject_token）。"}
+                        ? "服务端默认应用凭证已就绪：只需填写下方「个人 PAT（subject_token）」，其余协议参数已自动预填。"
+                        : "当前环境未配置默认应用凭证：请填写下方「个人 PAT」，并展开「高级参数配置」补充 Client ID 与 Client Secret。"}
                     </div>
                   ) : null}
 
-                  <div className="gc-params-grid">
-                    {visibleKeys.map((key) => {
+                  {(() => {
+                    const renderField = (key: string) => {
                       const field = schemaByKey.get(key);
                       if (!field) return null;
+                      const needManualClientCred = activeAuthMode === "oauth2_token_exchange" && !envReady && (key === "client_id" || key === "client_secret");
                       const isRequired =
                         key === "mcp_url" ||
                         (activeAuthMode === "oauth2_token_exchange" && (key === "token_url" || key === "subject_token")) ||
-                        (activeAuthMode === "static_bearer" && key === "bearer_token");
+                        (activeAuthMode === "static_bearer" && key === "bearer_token") ||
+                        needManualClientCred;
+                      const cleanLabel = String(field.label || key).replace(/[（(]可选[）)]/g, "").trim();
                       if (key === "client_auth_method") {
                         const methodVal = formValues.client_auth_method || "client_secret_basic";
                         return (
@@ -501,6 +507,7 @@ export function GlobalConnectorsPanel({
                             <label className="gc-label" htmlFor="gc-param-client_auth_method">Client 认证方式</label>
                             <select
                               id="gc-param-client_auth_method"
+                              name="client_auth_method"
                               className="field"
                               value={methodVal}
                               onChange={(e) => setFormValues({ ...formValues, client_auth_method: e.target.value })}
@@ -515,9 +522,9 @@ export function GlobalConnectorsPanel({
                         <div key={key} className="gc-field-block">
                           <div className="gc-label-row">
                             <label className="gc-label" htmlFor={`gc-param-${key}`}>
-                              {field.label || key}
-                              {isRequired ? " *" : ""}
-                              {field.secret ? "（加密密钥）" : ""}
+                              {cleanLabel}
+                              {isRequired ? " *" : "（可选）"}
+                              {field.secret ? " · 加密存储" : ""}
                             </label>
                             {activeAuthMode === "static_bearer" && key === "mcp_url" && staticGatewayUrl ? (
                               <button
@@ -531,6 +538,8 @@ export function GlobalConnectorsPanel({
                           </div>
                           <input
                             id={`gc-param-${key}`}
+                            name={key}
+                            autoComplete="off"
                             className="field"
                             type={field.secret ? "password" : "text"}
                             value={formValues[key] ?? ""}
@@ -539,14 +548,29 @@ export function GlobalConnectorsPanel({
                               field.secret && editingItem && configuredSecrets.includes(key)
                                 ? "已安全存储，留空保持不变"
                                 : (key === "client_id" || key === "client_secret"
-                                    ? "可留空以使用服务端默认应用凭证"
-                                    : (field.placeholder || `请输入 ${field.label || key}`))
+                                    ? (envReady ? "可留空，自动使用服务端默认凭证" : `请输入 ${cleanLabel}`)
+                                    : (field.placeholder || `请输入 ${cleanLabel}`))
                             }
                           />
                         </div>
                       );
-                    })}
-                  </div>
+                    };
+                    return (
+                      <>
+                        <div className="gc-params-grid gc-params-primary">
+                          {primaryKeys.map(renderField)}
+                        </div>
+                        <details className="gc-advanced-details" open={activeAuthMode === "oauth2_token_exchange" && !envReady}>
+                          <summary className="gc-advanced-summary">
+                            高级参数配置（端点地址、协议范围与 Client 凭证，已按模板预填）
+                          </summary>
+                          <div className="gc-params-grid gc-advanced-grid">
+                            {advancedKeys.map(renderField)}
+                          </div>
+                        </details>
+                      </>
+                    );
+                  })()}
                 </div>
               );
             })() : null}
@@ -554,7 +578,7 @@ export function GlobalConnectorsPanel({
 
           <div className="gc-form-footer">
             <button type="button" className="cm-btn cm-btn-primary" disabled={saving} onClick={handleSaveForm}>
-              {saving ? "保存中…" : (editingItem ? "保存修改" : "保存并全局启用")}
+              {saving ? "保存中…" : (editingItem ? "保存修改" : (formScope === "personal" || isPersonalOnlyTemplate(selectedTemplate) ? "保存并仅对本人启用" : "保存并全局启用"))}
             </button>
           </div>
         </section>

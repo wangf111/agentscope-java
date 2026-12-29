@@ -5,9 +5,9 @@ import { stripMarkdownForPreview } from "./markdownBlocks";
 import { groupAvatarLayout, groupFaces } from "./groupAvatar";
 import { placeContextMenu } from "./menuPosition";
 import { listedSidebarBots } from "./sidebarList";
+import { SidebarFooter } from "./SidebarFooter";
 import {
   canManageBots,
-  canManageRoles,
   primaryEnterpriseRole,
   primaryRoleLabel,
 } from "./enterpriseRoles";
@@ -63,7 +63,7 @@ function colorAvatar(name: string, color: string): string {
 function Avatar({ name, url, large }: { name: string; url?: string; large?: boolean }) {
   return (
     <div className={`avatar${large ? " lg" : ""}`}>
-      {url ? <img src={url} alt={name} /> : initials(name)}
+      {url ? <img src={url} alt={name} width={36} height={36} /> : initials(name)}
     </div>
   );
 }
@@ -81,7 +81,7 @@ export function GroupAvatar({
     <div className={`group-avatar layout-${layout}${large ? " lg" : ""}`} title="群聊">
       {(shown.length ? shown : [{ name: "群" }]).map((face, index) => (
         <div className="group-avatar-face" key={`${face.name}-${index}`}>
-          {face.url ? <img src={face.url} alt={face.name} /> : initials(face.name)}
+          {face.url ? <img src={face.url} alt={face.name} width={20} height={20} /> : initials(face.name)}
         </div>
       ))}
     </div>
@@ -150,7 +150,6 @@ export function Sidebar({
 }) {
   const primary = home?.bots?.find((bot: any) => bot.agent_id === home.primary_bot_id);
   const allowManageBots = canManageBots(home?.user);
-  const allowManageRoles = canManageRoles(home?.user);
   const userPrimaryRole = primaryEnterpriseRole(home?.user);
   const userPrimaryRoleLabel = primaryRoleLabel(home?.user);
   const [query, setQuery] = useState("");
@@ -169,7 +168,6 @@ export function Sidebar({
   const [avatarColor, setAvatarColor] = useState(AVATAR_COLORS[7]);
   const [creating, setCreating] = useState(false);
   const [createError, setCreateError] = useState("");
-  const [userMenu, setUserMenu] = useState(false);
   const [menu, setMenu] = useState<MenuState | null>(null);
   const menuRef = useRef<HTMLDivElement | null>(null);
   const [renamingId, setRenamingId] = useState("");
@@ -213,6 +211,21 @@ export function Sidebar({
       setCreateError(err instanceof Error ? err.message : "模板加载失败");
     }
   }
+
+
+  useEffect(() => {
+    if (!createOpen && !groupOpen && !searching) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        setCreateOpen(false);
+        setGroupOpen(false);
+        setSearching(false);
+        setQuery("");
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [createOpen, groupOpen, searching]);
 
   async function createBot() {
     if (!templateId || !botName.trim()) return;
@@ -535,32 +548,36 @@ export function Sidebar({
               setGroupOpen(true);
             },
           },
-          ...(allowManageBots ? [{ label: "创建新 Bot", onClick: openCreate }] : []),
+          { label: "创建新 Bot", onClick: openCreate },
         ])
       }
     >
       <div className="side-top">
-        <button className="icon-btn" onClick={() => setSearching(true)} title="搜索">⌕</button>
-        {allowManageBots ? <button className="icon-btn" onClick={openCreate} title="创建新 Bot">＋</button> : null}
+        <button className="icon-btn" onClick={() => setSearching(true)} title="搜索" aria-label="搜索会话">⌕</button>
+        <button className="icon-btn" onClick={openCreate} title="创建新 Bot" aria-label="创建新 Bot">＋</button>
       </div>
       {createOpen ? (
         <div className="sheet-mask" onClick={() => setCreateOpen(false)}>
-          <div className="sheet create-bot" onClick={(event) => event.stopPropagation()}>
+          <div className="sheet create-bot" role="dialog" aria-modal="true" aria-label="创建新 Bot" onClick={(event) => event.stopPropagation()}>
             <div className="sheet-head">
               <strong>创建新 Bot</strong>
-              <button className="ghost" onClick={() => setCreateOpen(false)}>×</button>
+              <button type="button" className="ghost" aria-label="关闭弹窗" onClick={() => setCreateOpen(false)}>×</button>
             </div>
+            {!allowManageBots ? (
+              <div className="private-bot-hint">个人私有 Bot：仅本人可见与使用，不会进入企业公共广场。</div>
+            ) : null}
             {createError ? <div className="error">{createError}</div> : null}
-            <div className="create-preview" style={{ background: avatarColor }}>{(botName || "B").slice(0, 1)}</div>
+            <div className={`create-preview avatar-swatch-${Math.max(0, AVATAR_COLORS.indexOf(avatarColor))}`}>{(botName || "B").slice(0, 1)}</div>
             <label className="muted">名称</label>
             <input className="field" value={botName} onChange={(e) => setBotName(e.target.value)} placeholder="给你的 Bot 起个名字" />
             <label className="muted">头像</label>
             <div className="color-row">
-              {AVATAR_COLORS.map((color) => (
+              {AVATAR_COLORS.map((color, idx) => (
                 <button
+                  type="button"
                   key={color}
-                  className={`color-dot${avatarColor === color ? " active" : ""}`}
-                  style={{ background: color }}
+                  aria-label={`选择头像颜色 ${idx + 1}`}
+                  className={`color-dot avatar-swatch-${idx}${avatarColor === color ? " active" : ""}`}
                   onClick={() => setAvatarColor(color)}
                 />
               ))}
@@ -581,10 +598,10 @@ export function Sidebar({
       ) : null}
       {groupOpen ? (
         <div className="sheet-mask" onClick={() => setGroupOpen(false)}>
-          <div className="sheet create-bot" onClick={(event) => event.stopPropagation()}>
+          <div className="sheet create-bot" role="dialog" aria-modal="true" aria-label="创建群聊" onClick={(event) => event.stopPropagation()}>
             <div className="sheet-head">
               <strong>创建群聊</strong>
-              <button className="ghost" onClick={() => setGroupOpen(false)}>×</button>
+              <button type="button" className="ghost" aria-label="关闭弹窗" onClick={() => setGroupOpen(false)}>×</button>
             </div>
             <label className="muted">群名称</label>
             <input className="field" value={groupName} onChange={(e) => setGroupName(e.target.value)} />
@@ -630,7 +647,7 @@ export function Sidebar({
       ) : null}
       {searching ? (
         <div className="sheet-mask" onClick={() => { setSearching(false); setQuery(""); }}>
-          <div className="sheet search-sheet" onClick={(event) => event.stopPropagation()}>
+          <div className="sheet search-sheet" role="dialog" aria-modal="true" aria-label="搜索会话" onClick={(event) => event.stopPropagation()}>
             <input
               className="field"
               autoFocus
@@ -849,74 +866,35 @@ export function Sidebar({
           );
         })}
       </div>
-      <div className="side-bottom">
-        {onDesktopSettings ? (
-          <button type="button" className="desktop-entry-btn" onClick={onDesktopSettings}>
-            <span className="desktop-entry-dot" />
-            <span className="desktop-entry-label">桌面设置与更新</span>
-            <span className="desktop-entry-tag">桌面端</span>
-          </button>
-        ) : null}
-        {userMenu ? (
-          <div className="user-menu">
-            <button className="sheet-item" onClick={() => { setUserMenu(false); onPlaza(); }}>Bot 广场</button>
-            <button className="sheet-item" onClick={() => { setUserMenu(false); onConnectors(); }}>连接器中心</button>
-            {onUserMemory ? (
-              <button className="sheet-item" onClick={() => { setUserMenu(false); onUserMemory(); }}>我的记忆</button>
-            ) : null}
-            {onChannelCenter ? (
-              <button className="sheet-item" onClick={() => { setUserMenu(false); onChannelCenter(); }}>通道中心</button>
-            ) : null}
-            {onTemplateCenter ? (
-              <button className="sheet-item" onClick={() => { setUserMenu(false); onTemplateCenter(); }}>模板中心</button>
-            ) : null}
-            {onSharedKb ? (
-              <button className="sheet-item" onClick={() => { setUserMenu(false); onSharedKb(); }}>共享资料库</button>
-            ) : null}
-            {onUsage ? (
-              <button className="sheet-item" onClick={() => { setUserMenu(false); onUsage(); }}>用量统计</button>
-            ) : null}
-            {onModelConfig ? (
-              <button className="sheet-item" onClick={() => { setUserMenu(false); onModelConfig(); }}>模型配置</button>
-            ) : null}
-            {onQuotaAudit ? (
-              <button className="sheet-item" onClick={() => { setUserMenu(false); onQuotaAudit(); }}>配额与审计</button>
-            ) : null}
-            {allowManageRoles && onAdminRoles ? (
-              <button className="sheet-item" onClick={() => { setUserMenu(false); onAdminRoles(); }}>成员与角色管理</button>
-            ) : null}
-            {allowManageRoles && onDesktopReleases ? (
-              <button className="sheet-item" onClick={() => { setUserMenu(false); onDesktopReleases(); }}>客户端发版</button>
-            ) : null}
-            <button
-              className="sheet-item"
-              onClick={async () => {
-                const hidden = (home?.sidebar || []).filter((item: any) => item.hidden);
-                for (const item of hidden) {
-                  await api.updateSidebar({ item_type: item.item_type, item_id: item.item_id, hidden: false });
-                }
-                setUserMenu(false);
-                await onRefresh();
-              }}
-            >
-              显示已隐藏会话
-            </button>
-            <button className="sheet-item" onClick={onLogout}>退出登录</button>
-          </div>
-        ) : null}
-        <button className="user-chip user-btn" onClick={() => setUserMenu((value) => !value)}>
-          <Avatar name={home?.user?.display_name || "我"} />
-          <span className="user-card-meta">
-            <span className="user-card-name-row">
-              <span className="user-card-name">{home?.user?.display_name || home?.user?.username || "我"}</span>
-              <span className={`role-badge role-badge--${userPrimaryRole}`}>{userPrimaryRoleLabel}</span>
-            </span>
-            {home?.user?.employee_no ? (
-              <span className="user-card-empno">工号 {home.user.employee_no}</span>
-            ) : null}
-          </span>
-        </button>
-      </div>
+      <SidebarFooter
+        user={home?.user}
+        currentView={view.kind}
+        actions={{
+          plaza: onPlaza,
+          connectors: onConnectors,
+          "channel-center": onChannelCenter,
+          "user-memory": onUserMemory,
+          "template-center": onTemplateCenter,
+          "shared-kb": onSharedKb,
+          "model-config": onModelConfig,
+          usage: onUsage,
+          "quota-audit": onQuotaAudit,
+          "admin-roles": onAdminRoles,
+          "desktop-releases": onDesktopReleases,
+        }}
+        avatar={<Avatar name={home?.user?.display_name || "我"} />}
+        role={userPrimaryRole}
+        roleLabel={userPrimaryRoleLabel}
+        onShowHidden={async () => {
+          const hidden = (home?.sidebar || []).filter((item: any) => item.hidden);
+          for (const item of hidden) {
+            await api.updateSidebar({ item_type: item.item_type, item_id: item.item_id, hidden: false });
+          }
+          await onRefresh();
+        }}
+        onLogout={onLogout}
+        onDesktopSettings={onDesktopSettings}
+      />
       {menu ? (
         <div
           ref={menuRef}

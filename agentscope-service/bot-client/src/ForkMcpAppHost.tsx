@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { callForkMcpAppRpc, readForkMcpAppResource, resolveForkMcpApp } from "./forkMcpApps";
-import { isUnmatchedMcpAppError, shouldResolveMcpApp } from "./mcpAppEligibility";
+import { mcpAppResourceUri, shouldResolveMcpApp } from "./mcpAppEligibility";
 import {
   initializeResult,
   injectMcpAppCsp,
@@ -15,11 +15,13 @@ export function ForkMcpAppHost({
   toolName,
   toolInput,
   toolOutput,
+  _meta,
 }: {
   sessionId?: string;
   toolName: string;
   toolInput?: unknown;
   toolOutput?: unknown;
+  _meta?: McpAppMeta;
 }) {
   const iframeRef = useRef<HTMLIFrameElement | null>(null);
   const initializedRef = useRef(false);
@@ -27,38 +29,39 @@ export function ForkMcpAppHost({
   const [serverName, setServerName] = useState("");
   const [remoteToolName, setRemoteToolName] = useState(toolName);
   const [height, setHeight] = useState(560);
-  const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
   const [supported, setSupported] = useState(false);
   const [frameSrc, setFrameSrc] = useState<string | undefined>(undefined);
 
+  const appResourceUri = mcpAppResourceUri({ _meta, toolOutput });
   useEffect(() => {
-    if (!sessionId || !toolName || !shouldResolveMcpApp(toolName)) return;
-    let cancelled = false;
-    initializedRef.current = false;
     setHtml(null);
-    setError("");
     setSupported(false);
     setLoading(false);
+    if (!sessionId || !appResourceUri) return;
+    let cancelled = false;
+    initializedRef.current = false;
     void (async () => {
       try {
-        let resolved;
-        try {
-          resolved = await resolveForkMcpApp(sessionId, toolName);
-        } catch (err) {
-          if (!cancelled) setError(err instanceof Error ? err.message : String(err));
-          return;
-        }
+        const resolved = await resolveForkMcpApp(sessionId, toolName);
         if (cancelled || !resolved.supported || !resolved.serverName || !resolved.resourceUri) return;
         setSupported(true);
         setLoading(true);
         const resource = await readForkMcpAppResource(sessionId, resolved.serverName, resolved.resourceUri);
         if (cancelled) return;
+        if (!resource?.html) {
+          setSupported(false);
+          return;
+        }
         setServerName(resolved.serverName);
         setRemoteToolName(resolved.remoteToolName || toolName);
         setHtml(injectMcpAppCsp(resource.html, resource.resourceDomains, resource.connectDomains));
-      } catch (err) {
-        if (!cancelled) setError(err instanceof Error ? err.message : String(err));
+      } catch {
+        // Optional MCP App: fall back silently to the regular tool output.
+        if (!cancelled) {
+          setSupported(false);
+          setHtml(null);
+        }
       } finally {
         if (!cancelled) setLoading(false);
       }
@@ -66,7 +69,7 @@ export function ForkMcpAppHost({
     return () => {
       cancelled = true;
     };
-  }, [sessionId, toolName]);
+  }, [sessionId, toolName, appResourceUri]);
 
   useLayoutEffect(() => {
     if (!sessionId || !html || !serverName) {
@@ -144,11 +147,8 @@ export function ForkMcpAppHost({
     return () => window.removeEventListener("message", onMessage);
   }, [html, remoteToolName, serverName, sessionId, toolInput, toolName, toolOutput]);
 
-  if (!sessionId) return null;
-  if (!supported && !error) return null;
+  if (!sessionId || !appResourceUri || !supported) return null;
   if (loading) return <div className="mcp-app-status">正在打开表单…</div>;
-  if (error && isUnmatchedMcpAppError(error)) return null;
-  if (error) return <div className="mcp-app-status error">{error}</div>;
   if (!html) return null;
 
   return (
@@ -164,13 +164,25 @@ export function ForkMcpAppHost({
   );
 }
 
-export function toolBlocks(content: unknown): Array<{ toolName: string; toolInput?: unknown; toolOutput?: unknown }> {
+export type McpAppMeta = Record<string, unknown>;
+
+export function toolBlocks(content: unknown): Array<{
+  toolName: string;
+  toolInput?: unknown;
+  toolOutput?: unknown;
+  _meta?: McpAppMeta;
+}> {
   if (!Array.isArray(content)) return [];
   return content
     .filter((block) => block && typeof block === "object" && block.type === "tool" && block.toolName)
-    .map((block) => ({
-      toolName: String(block.toolName),
-      toolInput: block.toolInput,
-      toolOutput: block.toolOutput,
-    }));
+    .map((block) => {
+      const toolName = String(block.toolName);
+      const uri = shouldResolveMcpApp({ ...block, toolName }) ? mcpAppResourceUri(block) : "";
+      return {
+        toolName,
+        toolInput: block.toolInput,
+        toolOutput: block.toolOutput,
+        ...(uri ? { _meta: { ui: { resourceUri: uri } } } : {}),
+      };
+    });
 }

@@ -207,6 +207,25 @@ function auditEventLabel(evType: string): string {
   return map[evType] || evType;
 }
 
+
+function formatDwsVersionBadge(raw?: string): string {
+  const s = String(raw || "").trim();
+  if (!s) return "DWS 客户端已就绪";
+  const verMatch = s.match(/v\d+\.\d+\.\d+(?:[-+._a-zA-Z0-9]+)?/);
+  const ver = verMatch ? verMatch[0] : "";
+  const isoMatch = s.match(/\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z/);
+  let bjTime = "";
+  if (isoMatch) {
+    const dt = new Date(isoMatch[0]);
+    if (!Number.isNaN(dt.getTime())) {
+      const shifted = new Date(dt.getTime() + 8 * 3600 * 1000);
+      const pad = (n: number) => String(n).padStart(2, "0");
+      bjTime = ` · 检查于 ${shifted.getUTCFullYear()}-${pad(shifted.getUTCMonth() + 1)}-${pad(shifted.getUTCDate())} ${pad(shifted.getUTCHours())}:${pad(shifted.getUTCMinutes())}（北京时间）`;
+    }
+  }
+  return ver ? `DWS 客户端 ${ver}（已是最新）${bjTime}` : `DWS 客户端已就绪${bjTime}`;
+}
+
 export function DwsPersonalAvatarPanel({ home }: { home: any }) {
   const bots = useMemo(() => {
     const raw = home?.bots || home?.agents || [];
@@ -589,7 +608,7 @@ export function DwsPersonalAvatarPanel({ home }: { home: any }) {
               <span className={badge.cls} data-testid="dws-account-status">{badge.label}</span>
               <span className="cc-badge cc-badge--blue">严格仅本人可用 · 管理员不可查看或借用</span>
               {dwsStatus?.available ? (
-                <span className="cc-badge cc-badge--green">{dwsStatus.version || "DWS CLI 已就绪"}</span>
+                <span className="cc-badge cc-badge--green">{formatDwsVersionBadge(dwsStatus.version)}</span>
               ) : null}
               {account?.hasCredentials ? (
                 <span className="cc-badge cc-badge--green">凭证已 AES-GCM 加密托管</span>
@@ -610,36 +629,40 @@ export function DwsPersonalAvatarPanel({ home }: { home: any }) {
             >
               {account?.status === "connected" ? "重新扫码授权" : "发起扫码授权"}
             </button>
-            {account?.emergencyStopped ? (
-              <button
-                type="button"
-                className="cc-btn-primary"
-                data-testid="dws-resume-btn"
-                disabled={busy}
-                onClick={() => void handleResume()}
-              >
-                恢复托管
-              </button>
-            ) : (
-              <button
-                type="button"
-                className="cc-btn-danger"
-                data-testid="dws-emergency-stop-btn"
-                disabled={busy}
-                onClick={() => void handleEmergencyStop()}
-              >
-                一键急停分身
-              </button>
-            )}
-            <button
-              type="button"
-              className="soft-btn"
-              data-testid="dws-unbind-trigger-btn"
-              disabled={busy}
-              onClick={() => setConfirmUnbind((v) => !v)}
-            >
-              解绑并销毁凭证
-            </button>
+            {(account?.hasCredentials || account?.status === "connected" || account?.emergencyStopped) ? (
+              <>
+                {account?.emergencyStopped ? (
+                  <button
+                    type="button"
+                    className="cc-btn-primary"
+                    data-testid="dws-resume-btn"
+                    disabled={busy}
+                    onClick={() => void handleResume()}
+                  >
+                    恢复托管
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    className="cc-btn-danger"
+                    data-testid="dws-emergency-stop-btn"
+                    disabled={busy}
+                    onClick={() => void handleEmergencyStop()}
+                  >
+                    一键急停分身
+                  </button>
+                )}
+                <button
+                  type="button"
+                  className="soft-btn"
+                  data-testid="dws-unbind-trigger-btn"
+                  disabled={busy}
+                  onClick={() => setConfirmUnbind((v) => !v)}
+                >
+                  解绑并销毁凭证
+                </button>
+              </>
+            ) : null}
           </div>
         </div>
 

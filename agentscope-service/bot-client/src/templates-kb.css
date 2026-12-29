@@ -114,7 +114,7 @@
   background: var(--surface);
   color: var(--text);
   font-size: 13px;
-  outline: none;
+  outline-color: var(--accent, #007aff);
 }
 
 .tk-search:focus {
@@ -549,7 +549,7 @@
   color: var(--text);
   font-size: 13px;
   font-family: var(--font-sans);
-  outline: none;
+  outline-color: var(--accent, #007aff);
 }
 
 .tk-textarea {

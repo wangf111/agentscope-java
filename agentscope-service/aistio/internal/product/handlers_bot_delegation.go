@@ -238,22 +238,67 @@ type availableBot struct {
 	Description string `json:"description"`
 }
 
+func (s *Server) loadPrivateBotOwners(ctx context.Context) map[string]string {
+	owners := map[string]string{}
+	if s.pgTableExists(ctx, "cp.plaza_kv") {
+		rows, err := s.db.Pool.Query(ctx, `SELECT key, value_json FROM cp.plaza_kv WHERE ns = 'private_bot_meta'`)
+		if err == nil {
+			defer rows.Close()
+			for rows.Next() {
+				var k string
+				var raw []byte
+				if rows.Scan(&k, &raw) == nil {
+					var m map[string]any
+					if json.Unmarshal(raw, &m) == nil {
+						if vis, _ := m["visibility"].(string); strings.EqualFold(strings.TrimSpace(vis), "private") {
+							owner, _ := m["owner_id"].(string)
+							owners[strings.TrimSpace(k)] = strings.TrimSpace(owner)
+						}
+					}
+				}
+			}
+		}
+	}
+	if s.pgTableExists(ctx, "cp.user_primary_bots") {
+		rows, err := s.db.Pool.Query(ctx, `SELECT agent_id, user_id FROM cp.user_primary_bots`)
+		if err == nil {
+			defer rows.Close()
+			for rows.Next() {
+				var aid, uid string
+				if rows.Scan(&aid, &uid) == nil && strings.TrimSpace(aid) != "" {
+					owners[strings.TrimSpace(aid)] = strings.TrimSpace(uid)
+				}
+			}
+		}
+	}
+	return owners
+}
+
 func (s *Server) listVisibleBotsForUser(ctx context.Context, userID, coordinatorBotID string) ([]availableBot, error) {
 	out := []availableBot{}
 	if !s.pgTableExists(ctx, "rt.agents") {
 		return out, nil
 	}
-	rows, err := s.db.Pool.Query(ctx, `SELECT id::text, display_name, COALESCE(description, '')
+	// Older or partial rt.agents tables may not have labels. Private ownership can
+	// still be resolved from cp.private_bot_meta, so omit labels instead of failing with 42703.
+	labelsExpr := "COALESCE(labels, '{}'::jsonb)"
+	if !s.pgColumnExists(ctx, "rt", "agents", "labels") {
+		labelsExpr = "'{}'::jsonb"
+	}
+	rows, err := s.db.Pool.Query(ctx, `SELECT id::text, display_name, COALESCE(description, ''), `+labelsExpr+`
  FROM rt.agents WHERE status='active' AND archived_at IS NULL ORDER BY display_name`)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	type item struct{ id, name, desc string }
+	type item struct {
+		id, name, desc string
+		labelsRaw      []byte
+	}
 	items := []item{}
 	for rows.Next() {
 		var it item
-		if err := rows.Scan(&it.id, &it.name, &it.desc); err != nil {
+		if err := rows.Scan(&it.id, &it.name, &it.desc, &it.labelsRaw); err != nil {
 			return nil, err
 		}
 		items = append(items, it)
@@ -261,6 +306,8 @@ func (s *Server) listVisibleBotsForUser(ctx context.Context, userID, coordinator
 	if err := rows.Err(); err != nil {
 		return nil, err
 	}
+
+	privateOwners := s.loadPrivateBotOwners(ctx)
 
 	var ns model.Namespace
 	havePolicy := false
@@ -273,6 +320,29 @@ func (s *Server) listVisibleBotsForUser(ctx context.Context, userID, coordinator
 	}
 	for _, it := range items {
 		if coordinatorBotID != "" && it.id == coordinatorBotID {
+			continue
+		}
+		// Enforce private Bot visibility isolation: only the owning user can see or delegate to a private Bot.
+		isPrivate := false
+		privateOwner := ""
+		if len(it.labelsRaw) > 0 {
+			var labels map[string]any
+			if json.Unmarshal(it.labelsRaw, &labels) == nil {
+				if vis, _ := labels["plaza.visibility"].(string); strings.EqualFold(strings.TrimSpace(vis), "private") {
+					isPrivate = true
+					if o, _ := labels["plaza.owner_id"].(string); strings.TrimSpace(o) != "" {
+						privateOwner = strings.TrimSpace(o)
+					}
+				}
+			}
+		}
+		if kvOwner, ok := privateOwners[it.id]; ok {
+			isPrivate = true
+			if privateOwner == "" {
+				privateOwner = kvOwner
+			}
+		}
+		if isPrivate && (privateOwner == "" || privateOwner != strings.TrimSpace(userID)) {
 			continue
 		}
 		if havePolicy {

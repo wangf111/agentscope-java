@@ -365,7 +365,7 @@
 
 .qa-input:focus,
 .qa-select:focus {
-  outline: none;
+  outline-color: var(--accent, #007aff);
   border-color: var(--accent);
   box-shadow: var(--focus-ring);
 }

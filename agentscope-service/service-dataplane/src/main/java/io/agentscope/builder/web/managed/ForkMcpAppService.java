@@ -82,6 +82,48 @@ public class ForkMcpAppService {
         return Map.of("supported", false, "toolName", toolName == null ? "" : toolName);
     }
 
+    /**
+     * Lists the MCP App metadata declared by the tool definitions of this session's MCP servers.
+     * The adapter uses this list to annotate messages, including historical ones, so the browser
+     * only resolves tools that actually declare an MCP App. Tools without a UI are retained as
+     * names only because the first matching tool determines the result in {@link #resolve}.
+     */
+    public Map<String, Object> catalog(String ownerId, String sessionId) {
+        SessionMcp session = load(ownerId, sessionId);
+        java.util.List<Map<String, Object>> servers = new java.util.ArrayList<>();
+        boolean partial = false;
+        for (Map.Entry<String, McpServerConfig> entry : session.servers.entrySet()) {
+            java.util.List<Map<String, Object>> tools = new java.util.ArrayList<>();
+            try {
+                for (JsonNode tool : mcpClient.listTools(entry.getValue())) {
+                    String name = text(tool, "name");
+                    if (name == null) {
+                        continue;
+                    }
+                    Map<String, Object> item = new LinkedHashMap<>();
+                    item.put("name", name);
+                    String uri = ForkMcpAppSupport.uiResourceUri(tool);
+                    if (uri != null) {
+                        item.put("_meta", Map.of("ui", Map.of("resourceUri", uri)));
+                    }
+                    tools.add(item);
+                }
+            } catch (RuntimeException ex) {
+                // An unavailable MCP server must not prevent the conversation from loading.
+                partial = true;
+                tools.clear();
+            }
+            Map<String, Object> server = new LinkedHashMap<>();
+            server.put("serverName", entry.getKey());
+            server.put("tools", tools);
+            servers.add(server);
+        }
+        Map<String, Object> out = new LinkedHashMap<>();
+        out.put("servers", servers);
+        out.put("partial", partial);
+        return out;
+    }
+
     public Map<String, Object> readUiResource(
             String ownerId, String sessionId, String serverName, String uri) {
         if (uri == null || !uri.startsWith("ui://")) {

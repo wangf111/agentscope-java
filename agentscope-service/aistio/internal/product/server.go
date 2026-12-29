@@ -17,6 +17,7 @@ package product
 import (
 	"context"
 	"encoding/json"
+	"log"
 	"errors"
 	"fmt"
 	"net/http"
@@ -385,9 +386,19 @@ func nullMillis(v *int64) any {
 }
 
 func writeErr(c *gin.Context, status int, msg string) {
+	if status >= http.StatusInternalServerError {
+		log.Printf("[product] internal error status=%d path=%s: %s", status, c.Request.URL.Path, msg)
+		c.JSON(status, gin.H{"error": "服务内部异常，请稍后重试"})
+		return
+	}
 	c.JSON(status, gin.H{"error": msg})
 }
 
 func writeTextErr(c *gin.Context, status int, msg string) {
+	if status >= http.StatusInternalServerError {
+		log.Printf("[product] internal error status=%d path=%s: %s", status, c.Request.URL.Path, msg)
+		c.String(status, "服务内部异常，请稍后重试")
+		return
+	}
 	c.String(status, msg)
 }

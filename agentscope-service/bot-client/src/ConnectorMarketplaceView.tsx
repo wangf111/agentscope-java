@@ -574,21 +574,20 @@ export function ConnectorMarketplaceView({
                       </div>
                       <div className="cm-card-tags">
                         <span className="cm-tag">{tpl.category || "未分类"}</span>
-                        {isPersonalOnly ? <span className="cm-tag cm-tag-personal">仅限个人</span> : null}
-                        {supportsTokenExchange ? <span className="cm-tag cm-tag-exchange">RFC 8693 换票</span> : null}
-                        <span className={statusTag.cls}>{statusTag.label}</span>
+                        {isPersonalOnly ? (
+                          <span className="cm-tag cm-tag-personal">仅限个人</span>
+                        ) : (
+                          <span className={statusTag.cls}>{statusTag.label}</span>
+                        )}
                       </div>
                     </div>
 
                     <p className="cm-card-desc">{tpl.description || "远程 MCP 连接器模板"}</p>
 
                     <div className="cm-card-meta">
-                      <div>
-                        协议：<code>{tpl.transport}</code> · 参数项：
-                        <span className="num">{Array.isArray(tpl.paramsSchema) ? tpl.paramsSchema.length : 0}</span>
-                      </div>
-                      <div>
-                        端点：<code>{tpl.urlTemplate}</code>
+                      <div className="cm-card-meta-line">
+                        {isPersonalOnly ? "按员工个人凭证隔离" : statusTag.label}
+                        {supportsTokenExchange ? " · 支持动态换票" : ""}
                       </div>
                     </div>
 

@@ -362,7 +362,7 @@
   font-size: 13.5px;
   color: var(--text);
   padding: 5px 4px;
-  outline: none;
+  outline-color: var(--accent, #007aff);
 }
 
 .wb-confirm-other-input::placeholder {
@@ -370,7 +370,7 @@
 }
 
 .wb-confirm-other-input:focus-visible {
-  outline: none;
+  outline-color: var(--accent, #007aff);
   box-shadow: none;
 }
 

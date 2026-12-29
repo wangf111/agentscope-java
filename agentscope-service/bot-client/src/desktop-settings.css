@@ -415,7 +415,7 @@
   background: var(--surface);
   border: 1px solid rgba(0, 0, 0, 0.14);
   border-radius: 10px;
-  outline: none;
+  outline-color: var(--accent, #007aff);
   transition: border-color 0.15s ease, box-shadow 0.15s ease;
 }
 
