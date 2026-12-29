@@ -120,3 +120,58 @@ test("compactToolResult enforces length cap, pagination truncation, and strips a
   assert.ok(json.length <= MAX_RESULT_CHARS, "expected <= " + MAX_RESULT_CHARS + " got " + json.length);
   assert.doesNotMatch(json, /super-secret|top-secret|pm_pat_|sk-123456|webhookUrl|appSecret|clientSecret/i);
 });
+
+test("update_enterprise_channel persists name and description and reads them back", async () => {
+  process.env.BUILDER_INTERNAL_TOKEN = "test-tok";
+  const { buildDingtalkUpdateProperties } = await import("./plaza-config.mjs");
+  const channel = {
+    channel_id: "ch-ent-1",
+    default_agent_id: "bot-1",
+    properties: { name: "旧名称", description: "旧说明" },
+  };
+  const srv = http.createServer((req, res) => {
+    let raw = "";
+    req.on("data", (c) => (raw += c));
+    req.on("end", () => {
+      const body = raw ? JSON.parse(raw) : {};
+      res.writeHead(200, { "Content-Type": "application/json" });
+      if (req.method === "GET" && req.url === "/bot-plaza/channels") {
+        res.end(JSON.stringify({ items: [channel] }));
+        return;
+      }
+      if (req.method === "PATCH" && req.url === "/bot-plaza/channels/ch-ent-1") {
+        const next = buildDingtalkUpdateProperties(body, channel.properties);
+        if (next) channel.properties = { ...channel.properties, ...next };
+        res.end(JSON.stringify({ channel }));
+        return;
+      }
+      res.end(JSON.stringify({ ok: true }));
+    });
+  });
+  await new Promise((r) => srv.listen(0, "127.0.0.1", r));
+  const port = srv.address().port;
+  try {
+    const m = mockRes();
+    await handleInternalMainBotToolExecute({
+      req: { headers: { "x-builder-internal-token": "test-tok" } },
+      res: m.res,
+      readBody: async () => ({
+        sessionId: "s-main",
+        toolName: "update_enterprise_channel",
+        args: { channel: "ch-ent-1", name: "新名称", description: "新说明" },
+      }),
+      json: m.json,
+      botManagementService: { resolveOwner: async () => ({ userId: "u1", agentId: "main-bot" }) },
+      store: { state: { primaryBots: { u1: "main-bot" } } },
+      getUserToken: () => "jwt-real-user",
+      adapterBaseUrl: "http://127.0.0.1:" + port,
+    });
+    assert.equal(m.out.status, 200, JSON.stringify(m.out.body));
+    assert.equal(channel.properties.name, "新名称");
+    assert.equal(channel.properties.description, "新说明");
+    assert.equal(m.out.body.name, "新名称");
+    assert.equal(m.out.body.description, "新说明");
+  } finally {
+    srv.close();
+  }
+});

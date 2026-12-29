@@ -976,8 +976,26 @@ export const TOOL_HANDLERS = {
     if (args.name) body.name = String(args.name).trim();
     if (args.description !== undefined) body.properties = { ...(hit.properties || {}), description: String(args.description).trim() };
     if (args.bot) body.default_agent_id = await resolveBotId(bff, args.bot, agentId);
-    const data = await bff("PATCH", "/bot-plaza/channels/" + encodeURIComponent((hit.connectorId || hit.channel_id || hit.id)), body);
-    return { ok: true, channel_id: (hit.connectorId || hit.channel_id || hit.id), updated: body, result: data };
+    const channelId = (hit.connectorId || hit.channel_id || hit.id);
+    const data = await bff("PATCH", "/bot-plaza/channels/" + encodeURIComponent(channelId), body);
+    const listed = await bff("GET", "/bot-plaza/channels");
+    const after = (listed?.items || listed?.channels || []).find((c) => String(c.channel_id || c.id || "") === String(channelId)) || data?.channel || data || {};
+    const props = after.properties || {};
+    if (args.name && String(props.name || after.name || "").trim() !== String(args.name).trim()) {
+      throw Object.assign(new Error("企业通道名称未保存成功"), { status: 502 });
+    }
+    if (args.description !== undefined && String(props.description || "").trim() !== String(args.description).trim()) {
+      throw Object.assign(new Error("企业通道说明未保存成功"), { status: 502 });
+    }
+    return {
+      ok: true,
+      channel_id: channelId,
+      name: props.name || after.name || "",
+      description: props.description || "",
+      default_agent_id: after.default_agent_id || after.defaultAgentId || "",
+      updated: body,
+      result: data,
+    };
   },
   async set_enterprise_channel_disabled({ bff, args }) {
     const list = await bff("GET", "/bot-plaza/channels");

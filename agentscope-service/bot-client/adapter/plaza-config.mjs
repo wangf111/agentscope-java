@@ -380,6 +380,15 @@ export function buildDingtalkUpdateProperties(body, currentProperties = {}) {
   }
   const progress = extractProgressConfig(body);
   Object.assign(next, progress);
+  // 通道没有独立的 name/description 列，名称和说明保存在 properties 中。
+  // PATCH 处理只转发本函数产出的 properties，因此必须在这里收下这两个字段。
+  const props = body?.properties && typeof body.properties === "object" ? body.properties : {};
+  const name = typeof body?.name === "string" ? body.name : (typeof props.name === "string" ? props.name : undefined);
+  if (typeof name === "string" && name.trim()) next.name = name.trim();
+  const description = typeof body?.description === "string"
+    ? body.description
+    : (typeof props.description === "string" ? props.description : undefined);
+  if (typeof description === "string") next.description = description.trim();
   return Object.keys(next).length ? next : undefined;
 }
 
