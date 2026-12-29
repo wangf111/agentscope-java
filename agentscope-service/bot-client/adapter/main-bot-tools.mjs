@@ -1215,6 +1215,246 @@ export const TOOL_HANDLERS = {
     await bff("DELETE", "/bot-plaza/desktop-releases/" + encodeURIComponent(ver));
     return { ok: true, deleted_version: ver };
   },
+  // === Category J: Plaza (9) + Shared KB (8) + User Memory (7) + Bot Memory & Evolution (9) + Usage (1) = 34 tools ===
+  async list_plaza_listings({ bff, args }) {
+    const qs = new URLSearchParams();
+    if (args.query) qs.set("q", String(args.query).trim());
+    if (args.category) qs.set("category", String(args.category).trim());
+    const suffix = qs.toString() ? "?" + qs.toString() : "";
+    const data = await bff("GET", "/bot-plaza/portal/listings" + suffix);
+    const items = (data?.items || data?.listings || []).map((l) => ({ id: l.id || l.listing_id, name: l.name || l.title || "", category: l.category || "", summary: String(l.summary || "").slice(0, 80) }));
+    return { ok: true, total: items.length, items };
+  },
+  async get_plaza_listing_package({ bff, args }) {
+    const all = await bff("GET", "/bot-plaza/portal/listings");
+    const q = String(args.listing || "").trim();
+    const hit = (all?.items || all?.listings || []).find((l) => String(l.id || l.listing_id) === q || String(l.name || l.title || "").trim() === q);
+    if (!hit) throw Object.assign(new Error("未找到广场条目：" + q), { status: 404 });
+    return { ok: true, id: hit.id || hit.listing_id, name: hit.name || hit.title, summary: hit.summary || "", category: hit.category || "", skills: hit.skills || [], connectors: hit.connectors || [] };
+  },
+  async install_plaza_bot({ bff, args }) {
+    const all = await bff("GET", "/bot-plaza/portal/listings");
+    const q = String(args.listing || "").trim();
+    const hit = (all?.items || all?.listings || []).find((l) => String(l.id || l.listing_id) === q || String(l.name || l.title || "").trim() === q);
+    if (!hit) throw Object.assign(new Error("未找到广场条目：" + q), { status: 404 });
+    const data = await bff("POST", "/bot-plaza/portal/import", { listing_id: hit.id || hit.listing_id, name: args.name ? String(args.name).trim() : undefined });
+    return { ok: true, agent_id: data?.agent_id || data?.id || "", name: data?.name || args.name || hit.name };
+  },
+  async export_bot_package({ bff, args, agentId }) {
+    const targetId = await resolveBotId(bff, args.bot, agentId);
+    const data = await bff("POST", "/bot-plaza/portal/preview-export", { agent_id: targetId });
+    return { ok: true, agent_id: targetId, package_name: data?.package?.meta?.name || data?.name || "", warnings: data?.warnings || [] };
+  },
+  async preview_bot_publish({ bff, args, agentId }) {
+    const targetId = await resolveBotId(bff, args.bot, agentId);
+    const data = await bff("POST", "/bot-plaza/portal/preview-export", { agent_id: targetId });
+    return { ok: true, agent_id: targetId, ready: data?.ready !== false, warnings: data?.warnings || [] };
+  },
+  async submit_bot_to_plaza({ bff, args, agentId }) {
+    const targetId = await resolveBotId(bff, args.bot, agentId);
+    const data = await bff("POST", "/bot-plaza/portal/submissions", { agent_id: targetId, title: args.title ? String(args.title).trim() : undefined, summary: args.summary ? String(args.summary).trim() : undefined });
+    return { ok: true, submission_id: data?.id || data?.submission?.id || "", agent_id: targetId, status: data?.status || "pending" };
+  },
+  async publish_bot_to_plaza_directly({ bff, args, agentId }) {
+    const targetId = await resolveBotId(bff, args.bot, agentId);
+    const data = await bff("POST", "/bot-plaza/portal/listings/direct", { agent_id: targetId, title: args.title ? String(args.title).trim() : undefined, summary: args.summary ? String(args.summary).trim() : undefined });
+    return { ok: true, listing_id: data?.id || data?.listing?.id || "", agent_id: targetId };
+  },
+  async list_plaza_submissions({ bff, args }) {
+    const st = String(args.status || "").trim();
+    const data = await bff("GET", "/bot-plaza/portal/submissions" + (st ? "?status=" + encodeURIComponent(st) : ""));
+    const items = (data?.items || data?.submissions || []).map((s) => ({ id: s.id, title: s.title || s.name || "", status: s.status || "", submitter: s.submitter || "" }));
+    return { ok: true, total: items.length, items };
+  },
+  async review_plaza_submission({ bff, args }) {
+    const sid = String(args.submission_id || "").trim();
+    const decision = String(args.decision || "").trim();
+    await bff("POST", "/bot-plaza/portal/submissions/" + encodeURIComponent(sid) + "/review", { decision, comment: String(args.comment || "").trim() });
+    return { ok: true, submission_id: sid, decision };
+  },
+  async list_shared_kbs({ bff, args }) {
+    const q = String(args.query || "").trim();
+    const data = await bff("GET", "/bot-plaza/shared-kb" + (q ? "?q=" + encodeURIComponent(q) : ""));
+    const items = (data?.items || []).map((k) => ({ id: k.id, name: k.name || "", scope: k.scopeType || k.scope || "", doc_count: k.documentCount ?? k.doc_count ?? 0 }));
+    return { ok: true, total: items.length, items };
+  },
+  async preview_shared_kb_document({ bff, args }) {
+    const all = await bff("GET", "/bot-plaza/shared-kb");
+    const q = String(args.kb || "").trim();
+    const hit = (all?.items || []).find((k) => String(k.id) === q || String(k.name || "").trim() === q);
+    if (!hit) throw Object.assign(new Error("未找到共享资料库：" + q), { status: 404 });
+    const data = await bff("GET", "/bot-plaza/shared-kb/" + encodeURIComponent(hit.id) + "/documents/" + encodeURIComponent(String(args.doc_id || "")) + "/preview");
+    return { ok: true, kb_id: hit.id, doc_id: args.doc_id, file_name: data?.fileName || "", excerpt: String(data?.content || data?.preview || "").slice(0, 200) };
+  },
+  async save_shared_kb({ bff, args }) {
+    const body = { name: String(args.name || "").trim(), description: String(args.description || "").trim(), scopeType: String(args.scope || "personal").trim() };
+    const id = String(args.id || "").trim();
+    const data = id
+      ? await bff("PUT", "/bot-plaza/shared-kb/" + encodeURIComponent(id), body)
+      : await bff("POST", "/bot-plaza/shared-kb", body);
+    return { ok: true, kb_id: data?.id || id, name: body.name, scope: body.scopeType };
+  },
+  async delete_shared_kb({ bff, args }) {
+    const all = await bff("GET", "/bot-plaza/shared-kb");
+    const q = String(args.kb || "").trim();
+    const hit = (all?.items || []).find((k) => String(k.id) === q || String(k.name || "").trim() === q);
+    if (!hit) throw Object.assign(new Error("未找到共享资料库：" + q), { status: 404 });
+    await bff("DELETE", "/bot-plaza/shared-kb/" + encodeURIComponent(hit.id));
+    return { ok: true, deleted_kb_id: hit.id, name: hit.name };
+  },
+  async delete_shared_kb_document({ bff, args }) {
+    const all = await bff("GET", "/bot-plaza/shared-kb");
+    const q = String(args.kb || "").trim();
+    const hit = (all?.items || []).find((k) => String(k.id) === q || String(k.name || "").trim() === q);
+    if (!hit) throw Object.assign(new Error("未找到共享资料库：" + q), { status: 404 });
+    await bff("DELETE", "/bot-plaza/shared-kb/" + encodeURIComponent(hit.id) + "/documents/" + encodeURIComponent(String(args.doc_id || "")));
+    return { ok: true, kb_id: hit.id, deleted_doc_id: args.doc_id };
+  },
+  async list_bot_shared_kbs({ bff, args, agentId }) {
+    const targetId = await resolveBotId(bff, args.bot, agentId);
+    const data = await bff("GET", "/bot-plaza/bots/" + encodeURIComponent(targetId) + "/shared-kb");
+    const items = (data?.items || []).map((k) => ({ id: k.id || k.kbId, name: k.name || "" }));
+    return { ok: true, agent_id: targetId, total: items.length, items };
+  },
+  async bind_bot_shared_kb({ bff, args, agentId }) {
+    const targetId = await resolveBotId(bff, args.bot, agentId);
+    const all = await bff("GET", "/bot-plaza/shared-kb");
+    const q = String(args.kb || "").trim();
+    const hit = (all?.items || []).find((k) => String(k.id) === q || String(k.name || "").trim() === q);
+    if (!hit) throw Object.assign(new Error("未找到共享资料库：" + q), { status: 404 });
+    await bff("POST", "/bot-plaza/bots/" + encodeURIComponent(targetId) + "/shared-kb", { kbId: hit.id });
+    return { ok: true, agent_id: targetId, kb_id: hit.id, kb_name: hit.name };
+  },
+  async unbind_bot_shared_kb({ bff, args, agentId }) {
+    const targetId = await resolveBotId(bff, args.bot, agentId);
+    const all = await bff("GET", "/bot-plaza/shared-kb");
+    const q = String(args.kb || "").trim();
+    const hit = (all?.items || []).find((k) => String(k.id) === q || String(k.name || "").trim() === q);
+    const kbId = hit ? hit.id : q;
+    await bff("DELETE", "/bot-plaza/bots/" + encodeURIComponent(targetId) + "/shared-kb/" + encodeURIComponent(kbId));
+    return { ok: true, agent_id: targetId, unbound_kb_id: kbId };
+  },
+  async list_user_memory({ bff, args }) {
+    const qs = new URLSearchParams();
+    if (args.category) qs.set("category", String(args.category).trim());
+    if (args.query) qs.set("q", String(args.query).trim());
+    const suffix = qs.toString() ? "?" + qs.toString() : "";
+    const data = await bff("GET", "/bot-plaza/user-memory/facts" + suffix);
+    const items = (data?.items || data?.facts || []).map((f) => ({ id: f.id || f.fact_id, category: f.category || "", content: String(f.fact || f.content || "").slice(0, 120) }));
+    return { ok: true, total: items.length, items };
+  },
+  async update_user_memory_settings({ bff, args }) {
+    const patch = {};
+    if (args.enabled !== undefined) patch.enabled = Boolean(args.enabled);
+    if (args.summary !== undefined) patch.summary = String(args.summary).trim();
+    await bff("PUT", "/bot-plaza/user-memory/profile", patch);
+    return { ok: true, updated: patch };
+  },
+  async add_user_memory_fact({ bff, args }) {
+    const content = String(args.content || "").trim();
+    if (!content) throw Object.assign(new Error("记忆内容不能为空"), { status: 400 });
+    const data = await bff("POST", "/bot-plaza/user-memory/facts", { category: String(args.category || "preference").trim(), fact: content, content });
+    return { ok: true, fact_id: data?.id || data?.fact?.id || "", category: args.category || "preference", content };
+  },
+  async update_user_memory_fact({ bff, args }) {
+    const fid = String(args.fact_id || "").trim();
+    const body = { fact: String(args.content || "").trim(), content: String(args.content || "").trim() };
+    if (args.category) body.category = String(args.category).trim();
+    await bff("PATCH", "/bot-plaza/user-memory/facts/" + encodeURIComponent(fid), body);
+    return { ok: true, fact_id: fid, content: body.content };
+  },
+  async delete_user_memory_fact({ bff, args }) {
+    const fid = String(args.fact_id || "").trim();
+    await bff("DELETE", "/bot-plaza/user-memory/facts/" + encodeURIComponent(fid));
+    return { ok: true, deleted_fact_id: fid };
+  },
+  async undo_user_memory_fact({ bff, args }) {
+    const fid = String(args.fact_id || "").trim();
+    await bff("POST", "/bot-plaza/user-memory/facts/" + encodeURIComponent(fid) + "/undo", {});
+    return { ok: true, fact_id: fid, undone: true };
+  },
+  async review_user_memory_suggestion({ bff, args }) {
+    const sid = String(args.suggestion_id || "").trim();
+    const dec = String(args.decision || "").trim() === "accept" ? "accept" : "dismiss";
+    await bff("POST", "/bot-plaza/user-memory/suggestions/" + encodeURIComponent(sid) + "/" + dec, {});
+    return { ok: true, suggestion_id: sid, decision: dec };
+  },
+  async set_bot_memory_enabled({ bff, args, agentId }) {
+    const targetId = await resolveBotId(bff, args.bot, agentId);
+    const enabled = Boolean(args.enabled);
+    await bff("PUT", "/bot-plaza/bots/" + encodeURIComponent(targetId) + "/memory/toggle", { enabled });
+    return { ok: true, agent_id: targetId, enabled };
+  },
+  async get_bot_memory({ bff, args, agentId }) {
+    const targetId = await resolveBotId(bff, args.bot, agentId);
+    const data = await bff("GET", "/bot-plaza/bots/" + encodeURIComponent(targetId) + "/memory");
+    const items = (data?.items || []).map((i) => ({ path: i.path || "", updated_at: i.updatedAt || i.updated_at || "" }));
+    return { ok: true, agent_id: targetId, enabled: data?.enabled !== false, total: items.length, items };
+  },
+  async save_bot_memory_item({ bff, args, agentId }) {
+    const targetId = await resolveBotId(bff, args.bot, agentId);
+    await bff("PUT", "/bot-plaza/bots/" + encodeURIComponent(targetId) + "/memory/items", { path: String(args.path || "").trim(), content: String(args.content || "") });
+    return { ok: true, agent_id: targetId, path: String(args.path || "").trim() };
+  },
+  async delete_bot_memory_item({ bff, args, agentId }) {
+    const targetId = await resolveBotId(bff, args.bot, agentId);
+    const p = String(args.path || "").trim();
+    await bff("DELETE", "/bot-plaza/bots/" + encodeURIComponent(targetId) + "/memory/items?path=" + encodeURIComponent(p));
+    return { ok: true, agent_id: targetId, deleted_path: p };
+  },
+  async list_bot_memory_versions({ bff, args, agentId }) {
+    const targetId = await resolveBotId(bff, args.bot, agentId);
+    const p = String(args.path || "").trim();
+    const data = await bff("GET", "/bot-plaza/bots/" + encodeURIComponent(targetId) + "/memory/versions?path=" + encodeURIComponent(p));
+    const items = (data?.versions || data?.items || []).map((v) => ({ version: v.version, at: v.createdAt || v.created_at || "" }));
+    return { ok: true, agent_id: targetId, path: p, total: items.length, items };
+  },
+  async rollback_bot_memory_item({ bff, args, agentId }) {
+    const targetId = await resolveBotId(bff, args.bot, agentId);
+    await bff("POST", "/bot-plaza/bots/" + encodeURIComponent(targetId) + "/memory/rollback", { path: String(args.path || "").trim(), version: Number(args.version) });
+    return { ok: true, agent_id: targetId, path: args.path, version: Number(args.version) };
+  },
+  async create_bot_evolution_proposal({ bff, args, agentId }) {
+    const targetId = await resolveBotId(bff, args.bot, agentId);
+    const data = await bff("POST", "/bot-plaza/bots/" + encodeURIComponent(targetId) + "/evolution/proposals", {
+      title: String(args.title || "").trim(),
+      proposed_system_prompt: String(args.proposed_system_prompt || "").trim(),
+      reason: String(args.reason || "").trim(),
+    });
+    return { ok: true, agent_id: targetId, proposal_id: data?.id || data?.proposal?.id || "", title: args.title };
+  },
+  async review_bot_evolution_proposal({ bff, args, agentId }) {
+    const targetId = await resolveBotId(bff, args.bot, agentId);
+    const pid = String(args.proposal_id || "").trim();
+    await bff("POST", "/bot-plaza/bots/" + encodeURIComponent(targetId) + "/evolution/proposals/" + encodeURIComponent(pid) + "/review", {
+      decision: String(args.decision || "").trim(),
+      comment: String(args.comment || "").trim(),
+    });
+    return { ok: true, agent_id: targetId, proposal_id: pid, decision: args.decision };
+  },
+  async rollback_bot_evolution_version({ bff, args, agentId }) {
+    const targetId = await resolveBotId(bff, args.bot, agentId);
+    await bff("POST", "/bot-plaza/bots/" + encodeURIComponent(targetId) + "/evolution/rollback", {
+      target_version: Number(args.target_version),
+      reason: String(args.reason || "").trim(),
+    });
+    return { ok: true, agent_id: targetId, target_version: Number(args.target_version) };
+  },
+  async get_token_usage({ bff, args }) {
+    const qs = new URLSearchParams();
+    qs.set("range", String(args.range || "7d").trim());
+    if (args.scope) qs.set("scope", String(args.scope).trim());
+    const data = await bff("GET", "/bot-plaza/token-usage?" + qs.toString());
+    return {
+      ok: true,
+      range: args.range || "7d",
+      scope: data?.scope || args.scope || "mine",
+      total_tokens: data?.totalTokens ?? data?.total_tokens ?? data?.summary?.total_tokens ?? 0,
+      input_tokens: data?.inputTokens ?? data?.input_tokens ?? data?.summary?.input_tokens ?? 0,
+      output_tokens: data?.outputTokens ?? data?.output_tokens ?? data?.summary?.output_tokens ?? 0,
+    };
+  },
+
 
 
 

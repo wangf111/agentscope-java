@@ -660,6 +660,14 @@ public class HarnessAgentBuildService {
                             .registerTool(
                                     new io.agentscope.builder.web.contextopt.MainBotAdminOpsTools(
                                             mainBotToolClient, session.id()));
+                    agent.getToolkit()
+                            .registerTool(
+                                    new io.agentscope.builder.web.contextopt.MainBotPlazaKbTools(
+                                            mainBotToolClient, session.id()));
+                    agent.getToolkit()
+                            .registerTool(
+                                    new io.agentscope.builder.web.contextopt.MainBotMemoryTools(
+                                            mainBotToolClient, session.id()));
                 }
             }
             if (webResearchTools != null && webResearchTools.isEnabled()) {

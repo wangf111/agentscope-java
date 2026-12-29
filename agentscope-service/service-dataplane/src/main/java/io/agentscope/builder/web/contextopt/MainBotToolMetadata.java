@@ -1357,6 +1357,347 @@ public final class MainBotToolMetadata {
                         true,
                         "admin",
                         "enterprise"));
+        // Category J: Plaza, Shared KB, User Memory, Bot Memory &amp; Evolution, Usage (34 tools)
+        register(
+                m,
+                new Entry(
+                        "list_plaza_listings",
+                        "浏览 Bot 广场",
+                        "plaza_kb",
+                        DefaultApproval.NEVER_ASK,
+                        false,
+                        "any",
+                        "personal"));
+        register(
+                m,
+                new Entry(
+                        "get_plaza_listing_package",
+                        "查看广场 Bot 配置包",
+                        "plaza_kb",
+                        DefaultApproval.NEVER_ASK,
+                        false,
+                        "any",
+                        "personal"));
+        register(
+                m,
+                new Entry(
+                        "install_plaza_bot",
+                        "从广场安装 Bot",
+                        "plaza_kb",
+                        DefaultApproval.AUTO_REVIEW,
+                        false,
+                        "any",
+                        "personal"));
+        register(
+                m,
+                new Entry(
+                        "export_bot_package",
+                        "导出 Bot 配置包",
+                        "plaza_kb",
+                        DefaultApproval.NEVER_ASK,
+                        false,
+                        "owner",
+                        "personal"));
+        register(
+                m,
+                new Entry(
+                        "preview_bot_publish",
+                        "预览 Bot 上架检查",
+                        "plaza_kb",
+                        DefaultApproval.NEVER_ASK,
+                        false,
+                        "owner",
+                        "personal"));
+        register(
+                m,
+                new Entry(
+                        "submit_bot_to_plaza",
+                        "提交 Bot 上架广场",
+                        "plaza_kb",
+                        DefaultApproval.ALWAYS_ASK,
+                        false,
+                        "owner",
+                        "enterprise"));
+        register(
+                m,
+                new Entry(
+                        "publish_bot_to_plaza_directly",
+                        "管理员直接发布到广场",
+                        "plaza_kb",
+                        DefaultApproval.ALWAYS_ASK,
+                        false,
+                        "admin",
+                        "enterprise"));
+        register(
+                m,
+                new Entry(
+                        "list_plaza_submissions",
+                        "查看广场上架申请",
+                        "plaza_kb",
+                        DefaultApproval.NEVER_ASK,
+                        false,
+                        "any",
+                        "enterprise"));
+        register(
+                m,
+                new Entry(
+                        "review_plaza_submission",
+                        "审批广场上架申请",
+                        "plaza_kb",
+                        DefaultApproval.ALWAYS_ASK,
+                        false,
+                        "admin",
+                        "enterprise"));
+        register(
+                m,
+                new Entry(
+                        "list_shared_kbs",
+                        "查看共享资料库",
+                        "plaza_kb",
+                        DefaultApproval.NEVER_ASK,
+                        false,
+                        "any",
+                        "personal"));
+        register(
+                m,
+                new Entry(
+                        "preview_shared_kb_document",
+                        "预览共享资料库文档",
+                        "plaza_kb",
+                        DefaultApproval.NEVER_ASK,
+                        false,
+                        "any",
+                        "personal"));
+        register(
+                m,
+                new Entry(
+                        "save_shared_kb",
+                        "保存共享资料库",
+                        "plaza_kb",
+                        DefaultApproval.ALWAYS_ASK,
+                        false,
+                        "any",
+                        "enterprise"));
+        register(
+                m,
+                new Entry(
+                        "delete_shared_kb",
+                        "删除共享资料库",
+                        "plaza_kb",
+                        DefaultApproval.ALWAYS_ASK,
+                        true,
+                        "owner",
+                        "enterprise"));
+        register(
+                m,
+                new Entry(
+                        "delete_shared_kb_document",
+                        "删除共享资料库文档",
+                        "plaza_kb",
+                        DefaultApproval.ALWAYS_ASK,
+                        true,
+                        "owner",
+                        "enterprise"));
+        register(
+                m,
+                new Entry(
+                        "list_bot_shared_kbs",
+                        "查看 Bot 挂载资料库",
+                        "plaza_kb",
+                        DefaultApproval.NEVER_ASK,
+                        false,
+                        "any",
+                        "personal"));
+        register(
+                m,
+                new Entry(
+                        "bind_bot_shared_kb",
+                        "挂载共享资料库到 Bot",
+                        "plaza_kb",
+                        DefaultApproval.AUTO_REVIEW,
+                        false,
+                        "owner",
+                        "personal"));
+        register(
+                m,
+                new Entry(
+                        "unbind_bot_shared_kb",
+                        "解绑 Bot 共享资料库",
+                        "plaza_kb",
+                        DefaultApproval.AUTO_REVIEW,
+                        false,
+                        "owner",
+                        "personal"));
+        register(
+                m,
+                new Entry(
+                        "list_user_memory",
+                        "查看个人记忆",
+                        "memory",
+                        DefaultApproval.NEVER_ASK,
+                        false,
+                        "any",
+                        "personal"));
+        register(
+                m,
+                new Entry(
+                        "update_user_memory_settings",
+                        "更新个人记忆设置",
+                        "memory",
+                        DefaultApproval.AUTO_REVIEW,
+                        false,
+                        "any",
+                        "personal"));
+        register(
+                m,
+                new Entry(
+                        "add_user_memory_fact",
+                        "新增个人记忆事实",
+                        "memory",
+                        DefaultApproval.NEVER_ASK,
+                        false,
+                        "any",
+                        "personal"));
+        register(
+                m,
+                new Entry(
+                        "update_user_memory_fact",
+                        "修改个人记忆事实",
+                        "memory",
+                        DefaultApproval.AUTO_REVIEW,
+                        false,
+                        "any",
+                        "personal"));
+        register(
+                m,
+                new Entry(
+                        "delete_user_memory_fact",
+                        "删除个人记忆事实",
+                        "memory",
+                        DefaultApproval.ALWAYS_ASK,
+                        true,
+                        "any",
+                        "personal"));
+        register(
+                m,
+                new Entry(
+                        "undo_user_memory_fact",
+                        "撤销个人记忆修改",
+                        "memory",
+                        DefaultApproval.NEVER_ASK,
+                        false,
+                        "any",
+                        "personal"));
+        register(
+                m,
+                new Entry(
+                        "review_user_memory_suggestion",
+                        "处理个人记忆建议",
+                        "memory",
+                        DefaultApproval.NEVER_ASK,
+                        false,
+                        "any",
+                        "personal"));
+        register(
+                m,
+                new Entry(
+                        "set_bot_memory_enabled",
+                        "开关 Bot 专属记忆",
+                        "memory",
+                        DefaultApproval.NEVER_ASK,
+                        false,
+                        "owner",
+                        "personal"));
+        register(
+                m,
+                new Entry(
+                        "get_bot_memory",
+                        "查看 Bot 专属记忆",
+                        "memory",
+                        DefaultApproval.NEVER_ASK,
+                        false,
+                        "any",
+                        "personal"));
+        register(
+                m,
+                new Entry(
+                        "save_bot_memory_item",
+                        "写入 Bot 记忆条目",
+                        "memory",
+                        DefaultApproval.AUTO_REVIEW,
+                        false,
+                        "owner",
+                        "personal"));
+        register(
+                m,
+                new Entry(
+                        "delete_bot_memory_item",
+                        "删除 Bot 记忆条目",
+                        "memory",
+                        DefaultApproval.ALWAYS_ASK,
+                        true,
+                        "owner",
+                        "personal"));
+        register(
+                m,
+                new Entry(
+                        "list_bot_memory_versions",
+                        "查看 Bot 记忆版本",
+                        "memory",
+                        DefaultApproval.NEVER_ASK,
+                        false,
+                        "any",
+                        "personal"));
+        register(
+                m,
+                new Entry(
+                        "rollback_bot_memory_item",
+                        "回滚 Bot 记忆版本",
+                        "memory",
+                        DefaultApproval.AUTO_REVIEW,
+                        false,
+                        "owner",
+                        "personal"));
+        register(
+                m,
+                new Entry(
+                        "create_bot_evolution_proposal",
+                        "提交 Bot 进化提案",
+                        "memory",
+                        DefaultApproval.AUTO_REVIEW,
+                        false,
+                        "owner",
+                        "personal"));
+        register(
+                m,
+                new Entry(
+                        "review_bot_evolution_proposal",
+                        "审批 Bot 进化提案",
+                        "memory",
+                        DefaultApproval.ALWAYS_ASK,
+                        false,
+                        "admin",
+                        "enterprise"));
+        register(
+                m,
+                new Entry(
+                        "rollback_bot_evolution_version",
+                        "回滚 Bot 进化版本",
+                        "memory",
+                        DefaultApproval.ALWAYS_ASK,
+                        false,
+                        "owner",
+                        "personal"));
+        register(
+                m,
+                new Entry(
+                        "get_token_usage",
+                        "查询 Token 用量统计",
+                        "memory",
+                        DefaultApproval.NEVER_ASK,
+                        false,
+                        "any",
+                        "personal"));
         REGISTRY = Collections.unmodifiableMap(m);
     }
 
