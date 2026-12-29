@@ -6,7 +6,6 @@ export type SidebarAppId =
   | "connectors"
   | "channel-center"
   | "user-memory"
-  | "template-center"
   | "shared-kb"
   | "model-config"
   | "usage"
@@ -29,7 +28,6 @@ const MODULES: Array<{ id: SidebarAppId; label: string; group: SidebarApp["group
   { id: "connectors", label: "连接器中心", group: "common" },
   { id: "channel-center", label: "通道中心", group: "common" },
   { id: "user-memory", label: "我的记忆", group: "common" },
-  { id: "template-center", label: "模板中心", group: "common" },
   { id: "shared-kb", label: "共享资料库", group: "common" },
   // Model configuration and usage include each user's own models and usage.
   { id: "model-config", label: "模型配置", group: "common" },
@@ -79,8 +77,6 @@ function ModuleIcon({ id }: { id: SidebarAppId }) {
       return <LineIcon><path d="M20 11.5a7.5 7.5 0 0 1-7.5 7.5H8l-4 2v-5.5A7.5 7.5 0 1 1 20 11.5Z" /></LineIcon>;
     case "user-memory":
       return <LineIcon><path d="M9 4a3 3 0 0 0-3 3 3 3 0 0 0-2 5 3 3 0 0 0 2 5 3 3 0 0 0 6 1V6a2.5 2.5 0 0 0-3-2ZM15 4a3 3 0 0 1 3 3 3 3 0 0 1 2 5 3 3 0 0 1-2 5 3 3 0 0 1-6 1" /></LineIcon>;
-    case "template-center":
-      return <LineIcon><rect x="4" y="4" width="16" height="16" rx="2.5" /><path d="M4 9h16M10 9v11" /></LineIcon>;
     case "shared-kb":
       return <LineIcon><path d="M4 5.5A2.5 2.5 0 0 1 6.5 3H20v15H6.5A2.5 2.5 0 0 0 4 20.5v-15ZM4 20.5A2.5 2.5 0 0 0 6.5 23H20v-5M8 7h8M8 11h6" /></LineIcon>;
     case "model-config":

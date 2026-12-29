@@ -1700,9 +1700,13 @@ async function handle(req, res) {
   if (method === "POST" && pathname === "/bot-plaza/bots") {
     const canManagePublic = hasEnterpriseRole(user, "bot_admin", "admin");
     const body = await readJson(req);
-    const template = store.state.templates.find((item) => item.id === body.template_id);
-    if (!template) return fail(res, 404, "模板不存在");
-    const name = body.name || template.name;
+    const hasTemplateId = typeof body.template_id === "string" && body.template_id.trim() !== "";
+    const template = hasTemplateId
+      ? store.state.templates.find((item) => item.id === body.template_id)
+      : null;
+    if (hasTemplateId && !template) return fail(res, 404, "模板不存在");
+    const name = String(body.name || template?.name || "").trim();
+    if (!name) return fail(res, 400, "Bot 名称不能为空");
     let model;
     try {
       const sample = (await visibleAgents(user))[0];
@@ -1715,15 +1719,15 @@ async function handle(req, res) {
       : { "plaza.visibility": "private", "plaza.owner_id": String(user.id) };
     const created = await createAgent(user.token, {
       name,
-      description: template.summary,
-      system: template.system_prompt,
+      description: String(body.description ?? template?.summary ?? "").trim(),
+      system: String(body.system_prompt ?? body.system ?? template?.system_prompt ?? "").trim(),
       model,
       ...(labels ? { labels } : {}),
     });
     if (!canManagePublic) {
       store.upsertProfile(created.id, user.id, {
-        summary: template.summary,
-        avatar_url: template.avatar_url || "",
+        summary: String(body.description ?? template?.summary ?? "").trim(),
+        avatar_url: template?.avatar_url || "",
         visibility: "private",
       }, { system: true });
       store.state.profiles[created.id].owner_id = String(user.id);
@@ -1736,7 +1740,7 @@ async function handle(req, res) {
         }).catch(() => undefined);
       }
     } else {
-      store.upsertProfile(created.id, user.id, { summary: template.summary, avatar_url: template.avatar_url || "" });
+      store.upsertProfile(created.id, user.id, { summary: String(body.description ?? template?.summary ?? "").trim(), avatar_url: template?.avatar_url || "" });
     }
     const session = await ensureChat(user, created.id, name);
     json(res, 200, {

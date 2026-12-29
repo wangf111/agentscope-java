@@ -496,3 +496,11 @@ test("http: 仅含篡改字段的 PATCH 不得污染私有 Bot，随后本人仍
   assert.equal(del.status, 200, JSON.stringify(del.data));
   assert.equal(world.agents.find((a) => a.id === id).status, "archived");
 });
+
+test("validateCreateBotInput ignores template_id and defaults to blank systemPrompt", () => {
+  const parsed = validateCreateBotInput({ sessionId: "s-1", name: "空白测试Bot", template_id: "tpl-coord", templateId: "tpl-coord" });
+  assert.equal(parsed.name, "空白测试Bot");
+  assert.equal(parsed.systemPrompt, "");
+  assert.equal("template_id" in parsed, false);
+  assert.equal("templateId" in parsed, false);
+});

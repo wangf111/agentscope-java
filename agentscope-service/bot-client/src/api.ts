@@ -121,10 +121,10 @@ export const api = {
       body: JSON.stringify(body),
     }),
   templates: () => request<any>("/bot-plaza/templates"),
-  createBot: (template_id: string, name: string) =>
+  createBot: (name: string) =>
     request<any>("/bot-plaza/bots", {
       method: "POST",
-      body: JSON.stringify({ template_id, name }),
+      body: JSON.stringify({ name }),
     }),
   deleteBot: (agentId: string) =>
     request(`/bot-plaza/bots/${agentId}`, { method: "DELETE" }),

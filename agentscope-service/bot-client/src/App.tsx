@@ -1,8 +1,6 @@
 import { BotMemoryEvolutionPanel } from "./BotMemoryEvolutionPanel";
-import { TemplateCenterView } from "./TemplateCenterView";
 import { SharedKnowledgeView } from "./SharedKnowledgeView";
 import { BotSharedKnowledgeSection } from "./BotSharedKnowledgeSection";
-import { PublishTemplateModal } from "./PublishTemplateModal";
 import { ToolConfirmationCard, type ToolConfirmationBlock } from "./components/ToolConfirmationCard";
 import { ToolApprovalSettings } from "./components/ToolApprovalSettings";
 import { CredentialFormCard } from "./components/CredentialFormCard";
@@ -439,10 +437,6 @@ export default function App() {
           setView({ kind: "channel-center", initialTab: "channels" });
           setNavOpen(false);
         }}
-        onTemplateCenter={() => {
-          setView({ kind: "template-center" });
-          setNavOpen(false);
-        }}
         onSharedKb={() => {
           setView({ kind: "shared-kb" });
           setNavOpen(false);
@@ -549,14 +543,6 @@ export default function App() {
             home={home}
             initialTab={view.initialTab || "channels"}
             onBack={() => setView({ kind: "plaza" })}
-          />
-        ) : null}
-        {view.kind === "template-center" ? (
-          <TemplateCenterView
-            home={home}
-            onBack={() => setView({ kind: "plaza" })}
-            onRefresh={() => refresh()}
-            onOpenBot={(agentId) => setView({ kind: "bot", agentId })}
           />
         ) : null}
         {view.kind === "shared-kb" ? (
@@ -851,21 +837,6 @@ function Plaza({
           ))}
         </div>
       ) : null}
-      <div className="row-actions u-mb-20">
-        {templates.map((tpl) => (
-          <button
-            className="chip"
-            key={tpl.id}
-            onClick={() => run(async () => {
-              const created = await api.createBot(tpl.id, tpl.name);
-              await onRefresh();
-              onOpenBot(created.agent_id);
-            })}
-          >
-            创建{tpl.name}
-          </button>
-        ))}
-      </div>
       {canReview && reviews.length ? (
         <div className="block">
           <h3>待审核</h3>
@@ -2403,21 +2374,6 @@ function Detail({
             <div className="block">
               <h3>关于</h3>
               <div className="muted">{detail?.profile?.summary || detail?.system_prompt || "选择左侧会话查看详情。"}</div>
-              {view.kind === "bot" && detail ? (
-                <>
-                  <button
-                    type="button"
-                    className="tk-btn-soft tk-drawer-publish-btn"
-                    onClick={() => {
-                      setPublishNotice("");
-                      setPublishModalOpen(true);
-                    }}
-                  >
-                    发布为模板
-                  </button>
-                  {publishNotice ? <div className="tk-alert tk-alert-success">{publishNotice}</div> : null}
-                </>
-              ) : null}
             </div>
             {view.kind === "bot" ? (
               <div className="block">
@@ -2884,21 +2840,6 @@ function Detail({
           </div>
         ) : null}
       </div>
-      {publishModalOpen && view.kind === "bot" && detail ? (
-        <PublishTemplateModal
-          detail={detail}
-          actorTier={
-            (home?.user?.enterprise_roles || []).includes("admin")
-              ? "admin"
-              : (home?.user?.enterprise_roles || []).includes("bot_admin")
-                ? "bot_admin"
-                : "member"
-          }
-          actorDepartment={String(home?.user?.department || "")}
-          onClose={() => setPublishModalOpen(false)}
-          onPublished={(tplName) => setPublishNotice(`已发布模板「${tplName}」到模板中心`)}
-        />
-      ) : null}
     </aside>
   );
 }

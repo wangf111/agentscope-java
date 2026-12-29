@@ -125,7 +125,7 @@ export async function createAgent(token, { name, description, system, model, lab
       definition: {
         name,
         description: description || "",
-        system: system || `你是${name}。`,
+        system: typeof system === "string" ? system : "",
         model: model || undefined,
         maxIters: 20,
       },
