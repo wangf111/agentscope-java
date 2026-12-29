@@ -984,6 +984,117 @@ public final class MainBotToolMetadata {
                         false,
                         "any",
                         "personal"));
+        // Category C (Part 1): Enterprise Channels, Bot Channels & DingTalk Group Targets
+        register(
+                m,
+                new Entry(
+                        "list_bot_channels",
+                        "查看 Bot 绑定的通道",
+                        "channel",
+                        DefaultApproval.NEVER_ASK,
+                        false,
+                        "any",
+                        "personal"));
+        register(
+                m,
+                new Entry(
+                        "list_enterprise_channels",
+                        "查看企业钉钉通道",
+                        "channel",
+                        DefaultApproval.NEVER_ASK,
+                        false,
+                        "any",
+                        "enterprise"));
+        register(
+                m,
+                new Entry(
+                        "create_enterprise_channel",
+                        "创建企业钉钉通道",
+                        "channel",
+                        DefaultApproval.ALWAYS_ASK,
+                        true,
+                        "admin",
+                        "enterprise"));
+        register(
+                m,
+                new Entry(
+                        "set_enterprise_channel_disabled",
+                        "启停企业钉钉通道",
+                        "channel",
+                        DefaultApproval.ALWAYS_ASK,
+                        true,
+                        "admin",
+                        "enterprise"));
+        register(
+                m,
+                new Entry(
+                        "delete_enterprise_channel",
+                        "删除企业钉钉通道",
+                        "channel",
+                        DefaultApproval.ALWAYS_ASK,
+                        true,
+                        "admin",
+                        "enterprise"));
+        register(
+                m,
+                new Entry(
+                        "list_dingtalk_group_targets",
+                        "查看钉钉群推送目标",
+                        "channel",
+                        DefaultApproval.NEVER_ASK,
+                        false,
+                        "any",
+                        "personal"));
+        register(
+                m,
+                new Entry(
+                        "create_dingtalk_group_target",
+                        "创建钉钉群推送目标",
+                        "channel",
+                        DefaultApproval.ALWAYS_ASK,
+                        true,
+                        "any",
+                        "external"));
+        register(
+                m,
+                new Entry(
+                        "update_dingtalk_group_target",
+                        "更新钉钉群推送目标",
+                        "channel",
+                        DefaultApproval.ALWAYS_ASK,
+                        true,
+                        "owner",
+                        "external"));
+        register(
+                m,
+                new Entry(
+                        "set_dingtalk_group_target_status",
+                        "启停钉钉群推送目标",
+                        "channel",
+                        DefaultApproval.AUTO_REVIEW,
+                        false,
+                        "owner",
+                        "personal"));
+        register(
+                m,
+                new Entry(
+                        "delete_dingtalk_group_target",
+                        "删除钉钉群推送目标",
+                        "channel",
+                        DefaultApproval.ALWAYS_ASK,
+                        true,
+                        "owner",
+                        "personal"));
+        register(
+                m,
+                new Entry(
+                        "test_dingtalk_group_target",
+                        "发送钉钉群测试消息",
+                        "channel",
+                        DefaultApproval.ALWAYS_ASK,
+                        true,
+                        "any",
+                        "external"));
         REGISTRY = Collections.unmodifiableMap(m);
     }
 

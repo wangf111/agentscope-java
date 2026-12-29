@@ -134,6 +134,18 @@ var builtinToolApprovalCatalog = []ToolApprovalCatalogEntry{
 	{ToolName: "set_schedule_delivery_targets", DisplayName: "配置定时任务推群目标", Category: "schedule", DefaultApproval: approvalClassAlwaysAsk, HardBoundary: true, RequiredRole: "owner", ImpactScope: "external"},
 	{ToolName: "deliver_schedule_briefing", DisplayName: "手动推送定时任务简报", Category: "schedule", DefaultApproval: approvalClassAlwaysAsk, HardBoundary: true, RequiredRole: "owner", ImpactScope: "external"},
 	{ToolName: "list_schedule_delivery_logs", DisplayName: "查看定时任务投递日志", Category: "schedule", DefaultApproval: approvalClassNeverAsk, HardBoundary: false, RequiredRole: "any", ImpactScope: "personal"},
+	// Category C (Part 1): Enterprise Channels, Bot Channels & DingTalk Group Targets
+	{ToolName: "list_bot_channels", DisplayName: "查看 Bot 绑定的通道", Category: "channel", DefaultApproval: approvalClassNeverAsk, HardBoundary: false, RequiredRole: "any", ImpactScope: "personal"},
+	{ToolName: "list_enterprise_channels", DisplayName: "查看企业钉钉通道", Category: "channel", DefaultApproval: approvalClassNeverAsk, HardBoundary: false, RequiredRole: "any", ImpactScope: "enterprise"},
+	{ToolName: "create_enterprise_channel", DisplayName: "创建企业钉钉通道", Category: "channel", DefaultApproval: approvalClassAlwaysAsk, HardBoundary: true, RequiredRole: "admin", ImpactScope: "enterprise"},
+	{ToolName: "set_enterprise_channel_disabled", DisplayName: "启停企业钉钉通道", Category: "channel", DefaultApproval: approvalClassAlwaysAsk, HardBoundary: true, RequiredRole: "admin", ImpactScope: "enterprise"},
+	{ToolName: "delete_enterprise_channel", DisplayName: "删除企业钉钉通道", Category: "channel", DefaultApproval: approvalClassAlwaysAsk, HardBoundary: true, RequiredRole: "admin", ImpactScope: "enterprise"},
+	{ToolName: "list_dingtalk_group_targets", DisplayName: "查看钉钉群推送目标", Category: "channel", DefaultApproval: approvalClassNeverAsk, HardBoundary: false, RequiredRole: "any", ImpactScope: "personal"},
+	{ToolName: "create_dingtalk_group_target", DisplayName: "创建钉钉群推送目标", Category: "channel", DefaultApproval: approvalClassAlwaysAsk, HardBoundary: true, RequiredRole: "any", ImpactScope: "external"},
+	{ToolName: "update_dingtalk_group_target", DisplayName: "更新钉钉群推送目标", Category: "channel", DefaultApproval: approvalClassAlwaysAsk, HardBoundary: true, RequiredRole: "owner", ImpactScope: "external"},
+	{ToolName: "set_dingtalk_group_target_status", DisplayName: "启停钉钉群推送目标", Category: "channel", DefaultApproval: approvalClassAutoReview, HardBoundary: false, RequiredRole: "owner", ImpactScope: "personal"},
+	{ToolName: "delete_dingtalk_group_target", DisplayName: "删除钉钉群推送目标", Category: "channel", DefaultApproval: approvalClassAlwaysAsk, HardBoundary: true, RequiredRole: "owner", ImpactScope: "personal"},
+	{ToolName: "test_dingtalk_group_target", DisplayName: "发送钉钉群测试消息", Category: "channel", DefaultApproval: approvalClassAlwaysAsk, HardBoundary: true, RequiredRole: "any", ImpactScope: "external"},
 }
 
 var hardBoundaryDescriptions = []string{

@@ -866,6 +866,112 @@ export const TOOL_HANDLERS = {
     const data = await bff("GET", "/schedule/" + encodeURIComponent(sid) + "/delivery-logs");
     return { ok: true, schedule_id: sid, logs: data?.logs || data?.items || [] };
   },
+  // === Category C (Part 1): Enterprise Channels, Bot Channels & DingTalk Group Targets (12 tools) ===
+  async list_bot_channels({ bff, args, agentId }) {
+    const targetId = await resolveBotId(bff, args.bot, agentId);
+    const data = await bff("GET", "/bot-plaza/bots/" + encodeURIComponent(targetId) + "/channels");
+    return { ok: true, agent_id: targetId, items: data?.items || data?.channels || [] };
+  },
+  async list_enterprise_channels({ bff }) {
+    const data = await bff("GET", "/bot-plaza/channels");
+    const items = (data?.items || data?.channels || []).map((c) => ({
+      id: c.id,
+      name: c.name || c.displayName || "",
+      type: c.type || "dingtalk",
+      agent_id: c.agentId || c.agent_id || "",
+      disabled: Boolean(c.disabled || c.status === "disabled"),
+    }));
+    return { ok: true, total: items.length, items };
+  },
+  async create_enterprise_channel({ bff, args, agentId }) {
+    const body = { type: "dingtalk", name: String(args.name || "").trim() };
+    if (args.bot) body.agent_id = await resolveBotId(bff, args.bot, agentId);
+    const data = await bff("POST", "/bot-plaza/channels", body);
+    return { ok: true, channel: data };
+  },
+  async update_enterprise_channel({ bff, args, agentId }) {
+    const list = await bff("GET", "/bot-plaza/channels");
+    const q = String(args.channel || "").trim();
+    const hit = (list?.items || list?.channels || []).find((c) => String(c.id) === q || String(c.name || c.displayName || "").trim() === q);
+    if (!hit) throw Object.assign(new Error("未找到企业通道：" + q), { status: 404 });
+    const body = {};
+    if (args.name) body.name = String(args.name).trim();
+    if (args.description !== undefined) body.description = String(args.description).trim();
+    if (args.bot) body.agent_id = await resolveBotId(bff, args.bot, agentId);
+    const data = await bff("PATCH", "/bot-plaza/channels/" + encodeURIComponent(hit.id), body);
+    return { ok: true, channel_id: hit.id, updated: body, result: data };
+  },
+  async set_enterprise_channel_disabled({ bff, args }) {
+    const list = await bff("GET", "/bot-plaza/channels");
+    const q = String(args.channel || "").trim();
+    const hit = (list?.items || list?.channels || []).find((c) => String(c.id) === q || String(c.name || c.displayName || "").trim() === q);
+    if (!hit) throw Object.assign(new Error("未找到企业通道：" + q), { status: 404 });
+    const disabled = Boolean(args.disabled);
+    const data = await bff("PATCH", "/bot-plaza/channels/" + encodeURIComponent(hit.id), { disabled, status: disabled ? "disabled" : "active" });
+    return { ok: true, channel_id: hit.id, disabled, result: data };
+  },
+  async delete_enterprise_channel({ bff, args }) {
+    const list = await bff("GET", "/bot-plaza/channels");
+    const q = String(args.channel || "").trim();
+    const hit = (list?.items || list?.channels || []).find((c) => String(c.id) === q || String(c.name || c.displayName || "").trim() === q);
+    if (!hit) throw Object.assign(new Error("未找到企业通道：" + q), { status: 404 });
+    const data = await bff("DELETE", "/bot-plaza/channels/" + encodeURIComponent(hit.id));
+    return { ok: true, deleted_channel_id: hit.id, result: data };
+  },
+  async list_dingtalk_group_targets({ bff, args }) {
+    const q = args.scope ? "?scope=" + encodeURIComponent(String(args.scope)) : "";
+    const data = await bff("GET", "/api/dingtalk-group-targets" + q);
+    const items = (data?.items || data?.targets || []).map((t) => ({
+      id: t.id,
+      name: t.name || "",
+      scope: t.scope || "",
+      status: t.status || (t.enabled === false ? "disabled" : "active"),
+    }));
+    return { ok: true, total: items.length, items };
+  },
+  async create_dingtalk_group_target({ bff, args }) {
+    return {
+      ok: false,
+      needs_credential_card: true,
+      hint: "创建钉钉群推送目标需要 Webhook URL 与加签 Secret，请调用 request_credential(target_type=\"dingtalk_group_target\", operation=\"create\", target=\"" + String(args.name || "").trim() + "\") 弹出安全凭证卡片。",
+    };
+  },
+  async update_dingtalk_group_target({ bff, args }) {
+    const all = await bff("GET", "/api/dingtalk-group-targets");
+    const q = String(args.target || "").trim();
+    const hit = (all?.items || all?.targets || []).find((t) => String(t.id) === q || String(t.name || "").trim() === q);
+    if (!hit) throw Object.assign(new Error("未找到钉钉推群目标：" + q), { status: 404 });
+    const body = { ...hit };
+    if (args.name) body.name = String(args.name).trim();
+    const data = await bff("PUT", "/api/dingtalk-group-targets/" + encodeURIComponent(hit.id), body);
+    return { ok: true, target_id: hit.id, result: data };
+  },
+  async set_dingtalk_group_target_status({ bff, args }) {
+    const all = await bff("GET", "/api/dingtalk-group-targets");
+    const q = String(args.target || "").trim();
+    const hit = (all?.items || all?.targets || []).find((t) => String(t.id) === q || String(t.name || "").trim() === q);
+    if (!hit) throw Object.assign(new Error("未找到钉钉推群目标：" + q), { status: 404 });
+    const enabled = Boolean(args.enabled);
+    const data = await bff("PUT", "/api/dingtalk-group-targets/" + encodeURIComponent(hit.id), { ...hit, enabled, status: enabled ? "active" : "disabled" });
+    return { ok: true, target_id: hit.id, enabled, result: data };
+  },
+  async delete_dingtalk_group_target({ bff, args }) {
+    const all = await bff("GET", "/api/dingtalk-group-targets");
+    const q = String(args.target || "").trim();
+    const hit = (all?.items || all?.targets || []).find((t) => String(t.id) === q || String(t.name || "").trim() === q);
+    if (!hit) throw Object.assign(new Error("未找到钉钉推群目标：" + q), { status: 404 });
+    const data = await bff("DELETE", "/api/dingtalk-group-targets/" + encodeURIComponent(hit.id));
+    return { ok: true, deleted_target_id: hit.id, result: data };
+  },
+  async test_dingtalk_group_target({ bff, args }) {
+    const all = await bff("GET", "/api/dingtalk-group-targets");
+    const q = String(args.target || "").trim();
+    const hit = (all?.items || all?.targets || []).find((t) => String(t.id) === q || String(t.name || "").trim() === q);
+    if (!hit) throw Object.assign(new Error("未找到钉钉推群目标：" + q), { status: 404 });
+    const data = await bff("POST", "/api/dingtalk-group-targets/" + encodeURIComponent(hit.id) + "/test", args.message ? { message: String(args.message) } : {});
+    return { ok: true, target_id: hit.id, result: data };
+  },
+
 
 
 
