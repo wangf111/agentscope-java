@@ -22,3 +22,12 @@ test("successful MCP app resolve is passed through", () => {
   assert.equal(out.status, 200);
   assert.equal(out.body, payload);
 });
+
+test("optional resolve failures degrade to an unsupported response", () => {
+  for (const status of [401, 403, 500, 502, 0]) {
+    const out = normalizeMcpAppResolveResponse(status, "upstream error", "demo__show_form");
+    assert.equal(out.status, 200);
+    assert.equal(JSON.parse(out.body).supported, false);
+    assert.equal(out.body.includes("upstream error"), false);
+  }
+});

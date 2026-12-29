@@ -76,6 +76,7 @@ import {
   updateChannel,
 } from "./java.mjs";
 import { normalizeMcpAppResolveResponse } from "./mcp-app-resolve.mjs";
+import { createMcpAppMetadataEnricher } from "./mcp-app-metadata.mjs";
 import {
   buildCronAutomationBody,
   buildDingtalkCreateProperties,
@@ -788,6 +789,8 @@ function chatInputHasUploads(body) {
   return blocks.some((block) => block && typeof block === "object" && block.type && block.type !== "text");
 }
 
+const enrichMcpAppMetadata = createMcpAppMetadataEnricher();
+
 async function runtimeSessionIdOf(user, sessionId) {
   const value = String(sessionId || "");
   if (value.startsWith("sess_")) return value;
@@ -802,26 +805,36 @@ async function runtimeSessionIdOf(user, sessionId) {
 
 
 async function proxyMcpAppResolve(req, res, user, runtimeSessionId, search, toolName) {
-  const upstream = await fetch(
-    `${process.env.JAVA_BASE || "http://localhost:28080"}/api/sessions/${encodeURIComponent(runtimeSessionId)}/mcp-apps/resolve${search}`,
-    {
-      method: "GET",
-      headers: {
-        Authorization: `Bearer ${user.token}`,
-        Accept: req.headers.accept || "application/json",
+  let status = 502;
+  let text = "";
+  let contentType = null;
+  try {
+    const upstream = await fetch(
+      `${process.env.JAVA_BASE || "http://localhost:28080"}/api/sessions/${encodeURIComponent(runtimeSessionId)}/mcp-apps/resolve${search}`,
+      {
+        method: "GET",
+        headers: {
+          Authorization: `Bearer ${user.token}`,
+          Accept: req.headers.accept || "application/json",
+        },
       },
-    },
-  );
-  const text = await upstream.text();
-  const normalized = normalizeMcpAppResolveResponse(upstream.status, text, toolName);
+    );
+    text = await upstream.text();
+    status = upstream.status;
+    contentType = upstream.headers.get("content-type");
+  } catch {
+    status = 502;
+    text = "";
+  }
+  const normalized = normalizeMcpAppResolveResponse(status, text, toolName);
   res.writeHead(normalized.status, {
-    "Content-Type": normalized.contentType || upstream.headers.get("content-type") || "application/json; charset=utf-8",
+    "Content-Type": normalized.contentType || contentType || "application/json; charset=utf-8",
     "Cache-Control": "no-store",
   });
   res.end(normalized.body);
 }
 
-async function proxyJava(req, res, user, pathname, search = "") {
+async function proxyJava(req, res, user, pathname, search = "", optionalResource = false) {
   const upstream = await fetch(`${process.env.JAVA_BASE || "http://localhost:28080"}${pathname}${search}`, {
     method: req.method,
     headers: {
@@ -832,6 +845,14 @@ async function proxyJava(req, res, user, pathname, search = "") {
     body: req.method === "POST" ? JSON.stringify(await readJson(req)) : undefined,
   });
   const text = await upstream.text();
+  if (optionalResource && !upstream.ok) {
+    res.writeHead(200, {
+      "Content-Type": "application/json; charset=utf-8",
+      "Cache-Control": "no-store",
+    });
+    res.end(JSON.stringify({ supported: false, html: "" }));
+    return;
+  }
   res.writeHead(upstream.status, {
     "Content-Type": upstream.headers.get("content-type") || "application/json; charset=utf-8",
     "Cache-Control": "no-store",
@@ -2352,6 +2373,18 @@ async function handle(req, res) {
       await proxyMcpAppResolve(req, res, user, runtimeSessionId, url.search, url.searchParams.get("toolName") || "");
       return;
     }
+    if (mcpMatch[2] === "resource") {
+      try {
+        await proxyJava(req, res, user, `/api/sessions/${encodeURIComponent(runtimeSessionId)}/mcp-apps/${mcpMatch[2]}`, url.search, true);
+      } catch {
+        res.writeHead(200, {
+          "Content-Type": "application/json; charset=utf-8",
+          "Cache-Control": "no-store",
+        });
+        res.end(JSON.stringify({ supported: false, html: "" }));
+      }
+      return;
+    }
     await proxyJava(req, res, user, `/api/sessions/${encodeURIComponent(runtimeSessionId)}/mcp-apps/${mcpMatch[2]}`, url.search);
     return;
   }
@@ -2407,7 +2440,10 @@ async function handle(req, res) {
     if (action === "messages" && method === "GET") {
       await assertSessionAccess(user, sessionId, url.searchParams.get("agent_id") || "");
       const events = await listEvents(user.token, sessionId);
-      json(res, 200, { messages: eventsToMessages(events), is_running: isRunning(events) });
+      const messages = await enrichMcpAppMetadata(eventsToMessages(events), user.token, () =>
+        runtimeSessionIdOf(user, sessionId),
+      );
+      json(res, 200, { messages, is_running: isRunning(events) });
       return;
     }
     if (action === "compress" && method === "POST") {

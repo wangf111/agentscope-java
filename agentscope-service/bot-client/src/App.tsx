@@ -1439,6 +1439,7 @@ function BotChat({
                       toolName={tool.toolName}
                       toolInput={tool.toolInput}
                       toolOutput={tool.toolOutput}
+                      _meta={tool._meta}
                     />
                   ))}
                 </div>

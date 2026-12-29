@@ -1,3 +1,4 @@
+import { eventMcpAppMeta } from "./mcp-app-metadata.mjs";
 const SENSITIVE_KEY_RE =
   /token|secret|password|passwd|api[_-]?key|authorization|cookie|credential|appsecret|access[_-]?token|private[_-]?key/i;
 
@@ -441,6 +442,8 @@ export function eventsToMessages(events, { includeInternal = false } = {}) {
         endedAt: "",
         durationMs: null,
       });
+      const startMeta = eventMcpAppMeta(event);
+      if (startMeta) tools[tools.length - 1]._meta = startMeta;
       continue;
     }
     if (type === "agent.tool_result") {
@@ -455,6 +458,8 @@ export function eventsToMessages(events, { includeInternal = false } = {}) {
         current.endedAt = event.occurredAt || "";
         current.durationMs = durationBetween(current.startedAt, current.endedAt);
         if (!current.toolUseId) current.toolUseId = toolUseIdOf(event, resultMeta);
+        const resultAppMeta = eventMcpAppMeta(event);
+        if (resultAppMeta) current._meta = resultAppMeta;
       }
       const meta = eventMeta(event);
       const resToolUseId = String(meta.toolUseId || meta.tool_use_id || meta.toolCallId || "").trim();

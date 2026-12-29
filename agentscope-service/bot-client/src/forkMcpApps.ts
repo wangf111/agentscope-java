@@ -16,21 +16,26 @@ function headers(json = false): Headers {
   return next;
 }
 
-export async function resolveForkMcpApp(sessionId: string, toolName: string) {
+export type ForkMcpAppResolution = {
+  supported: boolean;
+  toolName?: string;
+  serverName?: string;
+  remoteToolName?: string;
+  resourceUri?: string;
+};
+
+export async function resolveForkMcpApp(sessionId: string, toolName: string): Promise<ForkMcpAppResolution> {
   const params = new URLSearchParams({ toolName });
-  const res = await fetch(`/api/sessions/${encodeURIComponent(sessionId)}/mcp-apps/resolve?${params}`, {
-    headers: headers(),
-  });
-  if (!res.ok) {
+  try {
+    const res = await fetch(`/api/sessions/${encodeURIComponent(sessionId)}/mcp-apps/resolve?${params}`, {
+      headers: headers(),
+    });
+    if (!res.ok) return { supported: false, toolName };
+    const data = await readJson<ForkMcpAppResolution>(res, "Failed to resolve MCP App");
+    return data && typeof data === "object" ? data : { supported: false, toolName };
+  } catch {
     return { supported: false, toolName };
   }
-  return readJson<{
-    supported: boolean;
-    toolName?: string;
-    serverName?: string;
-    remoteToolName?: string;
-    resourceUri?: string;
-  }>(res, "Failed to resolve MCP App");
 }
 
 export async function readForkMcpAppResource(sessionId: string, serverName: string, uri: string) {
