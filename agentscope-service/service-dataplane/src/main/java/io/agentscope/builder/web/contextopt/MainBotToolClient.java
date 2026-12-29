@@ -61,17 +61,18 @@ public class MainBotToolClient {
 
     public String execute(String sessionId, String toolName, Map<String, Object> args) {
         if (sessionId == null || sessionId.isBlank()) {
-            return errorJson("当前会话不可用，无法执行管理操作");
+            return MainBotToolResultText.toNaturalLanguage(errorJson("当前会话不可用，无法执行管理操作"));
         }
         if (toolName == null || toolName.isBlank()) {
-            return errorJson("工具名不能为空");
+            return MainBotToolResultText.toNaturalLanguage(errorJson("工具名不能为空"));
         }
         Map<String, Object> safeArgs = args == null ? Map.of() : args;
         if (containsSuspectedSecret(safeArgs)) {
-            return errorJson("检测到疑似明文密钥或令牌，请改用安全凭证卡片（request_credential）由用户在前端掩码填写");
+            return MainBotToolResultText.toNaturalLanguage(
+                    errorJson("检测到疑似明文密钥或令牌，请改用安全凭证卡片（request_credential）由用户在前端掩码填写"));
         }
         if (!isEnabled()) {
-            return errorJson("主 Bot 管理工具通道未配置");
+            return MainBotToolResultText.toNaturalLanguage(errorJson("主 Bot 管理工具通道未配置"));
         }
         try {
             Map<String, Object> payload = new LinkedHashMap<>();
@@ -92,15 +93,17 @@ public class MainBotToolClient {
                             req, HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
             String respBody = resp.body() == null ? "" : resp.body();
             if (resp.statusCode() >= 200 && resp.statusCode() < 300) {
-                return respBody.isBlank() ? "{\"ok\":true}" : respBody;
+                return MainBotToolResultText.toNaturalLanguage(
+                        respBody.isBlank() ? "{\"ok\":true}" : respBody);
             }
             if (respBody.trim().startsWith("{")) {
-                return respBody;
+                return MainBotToolResultText.toNaturalLanguage(respBody);
             }
-            return errorJson("操作失败（HTTP " + resp.statusCode() + "）");
+            return MainBotToolResultText.toNaturalLanguage(
+                    errorJson("操作失败（HTTP " + resp.statusCode() + "）"));
         } catch (Exception e) {
             log.warn("MainBotToolClient execute failed tool={}: {}", toolName, e.getMessage());
-            return errorJson("调用管理接口失败：" + e.getMessage());
+            return MainBotToolResultText.toNaturalLanguage(errorJson("调用管理接口失败：" + e.getMessage()));
         }
     }
 

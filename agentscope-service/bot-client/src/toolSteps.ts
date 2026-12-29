@@ -1,3 +1,4 @@
+import { naturalizeAssistantText } from "./assistantBubbles.ts";
 // 工具调用步骤卡片的纯逻辑：从历史消息 tool 块 / 实时 SSE 事件归一化为步骤，并生成摘要文案。
 // 入参与结果在服务端 adapter/events.mjs 已脱敏；前端仅负责展示，不再做任何 HTML 注入。
 
@@ -24,13 +25,17 @@ function normalizeDuration(value: unknown): number | null {
 }
 
 function previewOf(block: Record<string, unknown>): string {
-  if (typeof block.toolOutputPreview === "string" && block.toolOutputPreview) return block.toolOutputPreview;
+  if (typeof block.toolOutputPreview === "string" && block.toolOutputPreview) return naturalizeAssistantText(block.toolOutputPreview);
   const output = block.toolOutput;
   if (output === undefined || output === null) return "";
-  if (typeof output === "string") return output.length > 600 ? output.slice(0, 600) + "…" : output;
+  if (typeof output === "string") {
+    const text = output.length > 600 ? output.slice(0, 600) + "…" : output;
+    return naturalizeAssistantText(text);
+  }
   try {
     const text = JSON.stringify(output);
-    return text.length > 600 ? text.slice(0, 600) + "…" : text;
+    const clipped = text.length > 600 ? text.slice(0, 600) + "…" : text;
+    return naturalizeAssistantText(clipped);
   } catch {
     return "";
   }

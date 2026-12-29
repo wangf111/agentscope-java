@@ -57,6 +57,7 @@ import {
   mergeConsecutiveAssistantMessages,
   persistedCurrentTurnContent,
   suppressedHistoryBubbleIndexes,
+  naturalizeAssistantText,
 } from "./assistantBubbles";
 import { groupFaces } from "./groupAvatar";
 import { GroupAvatar, Sidebar, type View } from "./Sidebar";
@@ -160,7 +161,7 @@ function BotBubble({
 }) {
   const thinking = liveThinking ?? thinkingOf(content);
   const toolSteps = liveToolSteps ?? (hideToolSteps ? [] : toolStepsFromContent(content));
-  const text = liveText ?? textOf(content);
+  const text = naturalizeAssistantText(liveText ?? textOf(content));
   const turnErrors = running ? [] : errorBlocksOf(content);
   const [open, setOpen] = useState(Boolean(running));
 

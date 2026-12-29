@@ -62,10 +62,11 @@ public final class CredentialFormTools {
                             required = false)
                     String purpose) {
         if (containsSuspectedSecret(target) || containsSuspectedSecret(draftId)) {
-            return error("拒绝执行：普通参数中检测到疑似密钥，请勿在对话参数中传递凭证，仅通过安全凭证卡片收集");
+            return MainBotToolResultText.toNaturalLanguage(
+                    error("拒绝执行：普通参数中检测到疑似密钥，请勿在对话参数中传递凭证，仅通过安全凭证卡片收集"));
         }
         if (sessionId.isBlank()) {
-            return error("当前会话不可用");
+            return MainBotToolResultText.toNaturalLanguage(error("当前会话不可用"));
         }
         Map<String, Object> payload = new LinkedHashMap<>();
         payload.put("sessionId", sessionId);
@@ -83,7 +84,8 @@ public final class CredentialFormTools {
                             .toList();
             payload.put("fields", fields);
         }
-        return normalizeFormResponse(client.createForm(payload));
+        return MainBotToolResultText.toNaturalLanguage(
+                normalizeFormResponse(client.createForm(payload)));
     }
 
     @Tool(
@@ -93,10 +95,10 @@ public final class CredentialFormTools {
             @ToolParam(name = "form_id", description = "安全凭证卡片 form_id") String formId) {
         String fid = safeTrim(formId);
         if (fid.isEmpty()) {
-            return error("form_id 不能为空");
+            return MainBotToolResultText.toNaturalLanguage(error("form_id 不能为空"));
         }
         if (sessionId.isBlank()) {
-            return error("当前会话不可用");
+            return MainBotToolResultText.toNaturalLanguage(error("当前会话不可用"));
         }
         String raw = client.getStatus(sessionId, fid);
         try {
@@ -115,9 +117,9 @@ public final class CredentialFormTools {
                 out.put("status", "not_saved");
                 out.put("reason", node.path("reason").asText(st));
             }
-            return MAPPER.writeValueAsString(out);
+            return MainBotToolResultText.toNaturalLanguage(MAPPER.writeValueAsString(out));
         } catch (Exception ex) {
-            return raw;
+            return MainBotToolResultText.toNaturalLanguage(raw);
         }
     }
 
@@ -136,10 +138,11 @@ public final class CredentialFormTools {
         if (containsSuspectedSecret(name)
                 || containsSuspectedSecret(tokenUrl)
                 || containsSuspectedSecret(mcpUrl)) {
-            return error("拒绝执行：普通参数中检测到疑似密钥，请通过安全凭证卡片填写 PAT");
+            return MainBotToolResultText.toNaturalLanguage(
+                    error("拒绝执行：普通参数中检测到疑似密钥，请通过安全凭证卡片填写 PAT"));
         }
         if (sessionId.isBlank()) {
-            return error("当前会话不可用");
+            return MainBotToolResultText.toNaturalLanguage(error("当前会话不可用"));
         }
         String displayName = safeTrim(name).isEmpty() ? "华大知识库" : safeTrim(name);
         Map<String, Object> draft = new LinkedHashMap<>();
@@ -159,7 +162,8 @@ public final class CredentialFormTools {
         payload.put("purpose", "initial_setup");
         payload.put("draft", draft);
         payload.put("fields", List.of("subject_token", "client_id", "client_secret"));
-        return normalizeFormResponse(client.createForm(payload));
+        return MainBotToolResultText.toNaturalLanguage(
+                normalizeFormResponse(client.createForm(payload)));
     }
 
     @Tool(name = "test_global_connector", description = "测试指定连接器的连通性与可用工具数量，只返回脱敏后的连通状态与工具数量。")
@@ -167,12 +171,12 @@ public final class CredentialFormTools {
             @ToolParam(name = "connector_id", description = "要测试的连接器 ID") String connectorId) {
         String cid = safeTrim(connectorId);
         if (cid.isEmpty()) {
-            return error("connector_id 不能为空");
+            return MainBotToolResultText.toNaturalLanguage(error("connector_id 不能为空"));
         }
         if (sessionId.isBlank()) {
-            return error("当前会话不可用");
+            return MainBotToolResultText.toNaturalLanguage(error("当前会话不可用"));
         }
-        return client.testConnector(sessionId, cid);
+        return MainBotToolResultText.toNaturalLanguage(client.testConnector(sessionId, cid));
     }
 
     static boolean containsSuspectedSecret(String value) {
@@ -191,7 +195,7 @@ public final class CredentialFormTools {
                 out.put("ok", false);
                 out.put("status", "unsupported_channel");
                 out.put("message", "请到网页端填写");
-                return MAPPER.writeValueAsString(out);
+                return MainBotToolResultText.toNaturalLanguage(MAPPER.writeValueAsString(out));
             }
             if (node.path("ok").asBoolean(false)) {
                 Map<String, Object> out = new LinkedHashMap<>();
@@ -199,11 +203,11 @@ public final class CredentialFormTools {
                 out.put("status", "pending");
                 out.put("form_id", node.path("formId").asText(""));
                 out.put("expires_at", node.path("expiresAt").asText(""));
-                return MAPPER.writeValueAsString(out);
+                return MainBotToolResultText.toNaturalLanguage(MAPPER.writeValueAsString(out));
             }
-            return raw;
+            return MainBotToolResultText.toNaturalLanguage(raw);
         } catch (Exception ex) {
-            return raw;
+            return MainBotToolResultText.toNaturalLanguage(raw);
         }
     }
 

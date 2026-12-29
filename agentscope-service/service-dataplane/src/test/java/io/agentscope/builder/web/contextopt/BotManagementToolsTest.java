@@ -4,7 +4,6 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import java.util.ArrayList;
 import java.util.List;
@@ -24,11 +23,9 @@ class BotManagementToolsTest {
                             calls.add(sid + "|" + name + "|" + desc + "|" + prompt);
                             return "{\"ok\":true,\"bot\":{\"id\":\"ag-1\",\"name\":\"答疑\",\"description\":\"回答问题\"}}";
                         });
-        JsonNode out = MAPPER.readTree(tools.createBot("  答疑 ", "回答问题", null));
-        assertTrue(out.path("ok").asBoolean());
-        assertEquals("ag-1", out.path("bot").path("id").asText());
-        assertEquals("答疑", out.path("bot").path("name").asText());
-        assertEquals("回答问题", out.path("bot").path("description").asText());
+        String created = tools.createBot("  答疑 ", "回答问题", null);
+        assertFalse(created.contains("{"));
+        assertTrue(created.contains("答疑"));
         assertEquals(List.of("sess-1|答疑|回答问题|"), calls);
     }
 
@@ -42,15 +39,13 @@ class BotManagementToolsTest {
                             calls.add(name);
                             return "{\"ok\":true}";
                         });
-        assertFalse(MAPPER.readTree(tools.createBot("   ", null, null)).path("ok").asBoolean());
-        assertFalse(MAPPER.readTree(tools.createBot(null, null, null)).path("ok").asBoolean());
-        assertFalse(
-                MAPPER.readTree(tools.createBot("名".repeat(65), null, null))
-                        .path("ok")
-                        .asBoolean());
+        assertTrue(tools.createBot("   ", null, null).contains("操作未执行"));
+        assertTrue(tools.createBot(null, null, null).contains("操作未执行"));
+        assertTrue(tools.createBot("名".repeat(65), null, null).contains("操作未执行"));
         assertTrue(calls.isEmpty(), "invalid names must not reach the adapter");
-        JsonNode ok = MAPPER.readTree(tools.createBot("名".repeat(64), null, null));
-        assertTrue(ok.path("ok").asBoolean());
+        String ok = tools.createBot("名".repeat(64), null, null);
+        assertFalse(ok.contains("{"));
+        assertFalse(ok.contains("操作未执行"));
         assertEquals(1, calls.size());
     }
 
@@ -58,14 +53,8 @@ class BotManagementToolsTest {
     void rejectsOverlongDescriptionAndPrompt() throws Exception {
         BotManagementTools tools =
                 new BotManagementTools("sess-1", (sid, name, desc, prompt) -> "{\"ok\":true}");
-        assertFalse(
-                MAPPER.readTree(tools.createBot("答疑", "d".repeat(501), null))
-                        .path("ok")
-                        .asBoolean());
-        assertFalse(
-                MAPPER.readTree(tools.createBot("答疑", null, "p".repeat(8001)))
-                        .path("ok")
-                        .asBoolean());
+        assertTrue(tools.createBot("答疑", "d".repeat(501), null).contains("操作未执行"));
+        assertTrue(tools.createBot("答疑", null, "p".repeat(8001)).contains("操作未执行"));
     }
 
     @Test
@@ -76,16 +65,16 @@ class BotManagementToolsTest {
                         (sid, name, desc, prompt) ->
                                 "{\"ok\":false,\"code\":\"nested_delegation_forbidden\",\"error\":\"禁止在派活子会话中创建"
                                     + " Bot\"}");
-        JsonNode out = MAPPER.readTree(tools.createBot("答疑", null, null));
-        assertFalse(out.path("ok").asBoolean());
-        assertEquals("禁止在派活子会话中创建 Bot", out.path("error").asText());
+        String out = tools.createBot("答疑", null, null);
+        assertTrue(out.contains("操作未执行"));
+        assertTrue(out.contains("禁止在派活子会话中创建 Bot"));
 
         BotManagementTools detailOnly =
                 new BotManagementTools(
                         "sess-x", (sid, name, desc, prompt) -> "{\"detail\":\"无权操作该会话或会话不存在\"}");
-        JsonNode denied = MAPPER.readTree(detailOnly.createBot("答疑", null, null));
-        assertFalse(denied.path("ok").asBoolean());
-        assertEquals("无权操作该会话或会话不存在", denied.path("error").asText());
+        String denied = detailOnly.createBot("答疑", null, null);
+        assertFalse(denied.contains("{"));
+        assertTrue(denied.contains("无权操作该会话或会话不存在"));
     }
 
     @Test

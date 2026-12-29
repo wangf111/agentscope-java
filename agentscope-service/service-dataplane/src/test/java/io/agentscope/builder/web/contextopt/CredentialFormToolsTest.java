@@ -18,7 +18,7 @@ class CredentialFormToolsTest {
         CredentialFormTools tools = new CredentialFormTools(client, "sess-1");
         String fakePat = "pm_pat_leak_attempt_123456";
         String res = tools.configurePersonalKbConnector(fakePat, null, null);
-        assertTrue(res.contains("\"ok\":false"));
+        assertTrue(res.contains("操作未执行"));
         assertFalse(res.contains(fakePat), "Error message must NEVER echo suspected secret value");
         verify(client, never()).createForm(any());
     }
@@ -33,7 +33,7 @@ class CredentialFormToolsTest {
                 tools.requestCredential(
                         "personal_connector", "create", "华大知识库", "", "", "initial_setup");
         assertTrue(res.contains("请到网页端填写"));
-        assertTrue(res.contains("unsupported_channel"));
+        assertFalse(res.contains("{"));
     }
 
     @Test
@@ -52,11 +52,12 @@ class CredentialFormToolsTest {
                         "华大知识库",
                         "http://127.0.0.1:58999/oauth/token",
                         "http://127.0.0.1:58999/mcp");
-        assertTrue(reqRes.contains("\"form_id\":\"cf_abc123\""));
-        assertTrue(reqRes.contains("\"status\":\"pending\""));
+        assertTrue(reqRes.contains("cf_abc123"));
+        assertTrue(reqRes.contains("安全凭证卡片"));
+        assertFalse(reqRes.contains("{"));
 
         String stRes = tools.getCredentialStatus("cf_abc123");
-        assertTrue(stRes.contains("\"status\":\"saved\""));
-        assertTrue(stRes.contains("\"credential_ref\":\"cref_xyz789\""));
+        assertFalse(stRes.contains("{"));
+        assertTrue(stRes.contains("cref_xyz789"));
     }
 }
