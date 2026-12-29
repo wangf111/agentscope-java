@@ -33,6 +33,16 @@ export function CredentialFormCard({ item, onUpdated }: Props) {
     };
   }, []);
 
+  // 历史卡片以最新状态为准，不保留较早的失败提示。
+  useEffect(() => {
+    setStatus(item.status || "pending");
+    setCredentialRef(item.credentialRef || "");
+    setAutoCont(item.autoContinuation || null);
+    if (item.status && item.status !== "pending") {
+      setError("");
+    }
+  }, [item.status, item.credentialRef, item.autoContinuation]);
+
   async function handleOpen() {
     if (opening || status !== "pending") return;
     setOpening(true);

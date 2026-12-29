@@ -4,6 +4,7 @@ import { BotSharedKnowledgeSection } from "./BotSharedKnowledgeSection";
 import { ToolConfirmationCard, type ToolConfirmationBlock } from "./components/ToolConfirmationCard";
 import { ToolApprovalSettings } from "./components/ToolApprovalSettings";
 import { CredentialFormCard } from "./components/CredentialFormCard";
+import { anchorCredentialForms } from "./credentialFormPlacement";
 import { ToolConfirmationPopover } from "./components/ToolConfirmationPopover";
 import {
   abortPendingConfirmations,
@@ -1414,6 +1415,7 @@ function BotChat({
         // 本轮仍在进行（运行中，或 live 气泡仍在显示本轮内容）时，抑制本轮已落库 assistant 的重复气泡本身；
         // 该消息下的确认卡与 MCP App 仍照常渲染。
         const suppressedBubbles = currentTurnSuppressed;
+        const credentialPlacement = anchorCredentialForms(messages, credentialForms);
         return messages.map((msg, index) => {
           if (msg.credentialBoundary) return null;
           const mine = msg.role === "user" || msg.name === "user";
@@ -1444,7 +1446,7 @@ function BotChat({
                       onFocusDock={() => setConfirmPopoverCollapsed(false)}
                     />
                   ))}
-                  {credentialForms.filter((cf) => messageMentionsForm(msg, cf.formId)).map((cf) => (
+                  {(credentialPlacement.anchored.get(index) || []).map((cf) => (
                     <CredentialFormCard
                       key={`anchored-${cf.formId}`}
                       item={cf}
@@ -1610,11 +1612,11 @@ function BotChat({
             </div>
           );
         })() : null}
-        {credentialForms.some((cf) => !messages.some((msg) => messageMentionsForm(msg, cf.formId))) ? (
+        {anchorCredentialForms(messages, credentialForms).unanchored.length ? (
           <div className="row">
             <Avatar name={detail?.name || "B"} url={detail?.profile?.avatar_url} />
             <div className="bot-stack">
-              {credentialForms.filter((cf) => !messages.some((msg) => messageMentionsForm(msg, cf.formId))).map((cf) => (
+              {anchorCredentialForms(messages, credentialForms).unanchored.map((cf) => (
                 <CredentialFormCard
                   key={cf.formId}
                   item={cf}
