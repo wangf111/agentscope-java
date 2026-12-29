@@ -379,22 +379,22 @@ export const TOOL_HANDLERS = {
     const q = String(args.template || "").trim();
     const hit = (all?.items || all?.templates || []).find((t) => String(t.id) === q || String(t.name || "").trim() === q);
     if (!hit) throw Object.assign(new Error("未找到连接器模板：" + q), { status: 404 });
-    const data = await bff("PUT", "/bot-plaza/connectors/templates/" + encodeURIComponent(hit.id), { ...hit, published: Boolean(args.published) });
-    return { ok: true, template_id: hit.id, published: Boolean(args.published), result: data };
+    const data = await bff("PUT", "/bot-plaza/connectors/templates/" + encodeURIComponent((hit.connectorId || hit.channel_id || hit.id)), { ...hit, published: Boolean(args.published) });
+    return { ok: true, template_id: (hit.connectorId || hit.channel_id || hit.id), published: Boolean(args.published), result: data };
   },
   async delete_connector_template({ bff, args }) {
     const all = await bff("GET", "/bot-plaza/connectors/templates?includeUnpublished=true");
     const q = String(args.template || "").trim();
     const hit = (all?.items || all?.templates || []).find((t) => String(t.id) === q || String(t.name || "").trim() === q);
     if (!hit) throw Object.assign(new Error("未找到连接器模板：" + q), { status: 404 });
-    const data = await bff("DELETE", "/bot-plaza/connectors/templates/" + encodeURIComponent(hit.id));
-    return { ok: true, deleted_template_id: hit.id, result: data };
+    const data = await bff("DELETE", "/bot-plaza/connectors/templates/" + encodeURIComponent((hit.connectorId || hit.channel_id || hit.id)));
+    return { ok: true, deleted_template_id: (hit.connectorId || hit.channel_id || hit.id), result: data };
   },
   async list_global_connectors({ bff, args }) {
     const scope = ["all", "org", "personal"].includes(String(args.scope || "")) ? String(args.scope) : "all";
     const data = await bff("GET", "/bot-plaza/global-connectors?scope=" + encodeURIComponent(scope));
     const items = (data?.items || data?.connectors || []).map((c) => ({
-      id: c.id,
+      id: c.connectorId || c.id || "",
       name: c.displayName || c.name || c.serverName || "",
       scope: c.scope || (c.ownerUserId ? "personal" : "org"),
       enabled: c.enabled !== false,
@@ -423,40 +423,40 @@ export const TOOL_HANDLERS = {
   async update_global_connector({ bff, args }) {
     const list = await bff("GET", "/bot-plaza/global-connectors?scope=org");
     const q = String(args.connector || "").trim();
-    const hit = (list?.items || list?.connectors || []).find((c) => String(c.id) === q || String(c.displayName || c.name || "").trim() === q);
+    const hit = (list?.items || list?.connectors || []).find((c) => String(c.connectorId || c.id || "") === q || String(c.displayName || c.name || "").trim() === q);
     if (!hit) throw Object.assign(new Error("未找到企业连接器：" + q), { status: 404 });
     const body = {};
     if (args.name) body.displayName = String(args.name).trim();
     if (args.endpoint) body.endpoint = String(args.endpoint).trim();
-    const data = await bff("PATCH", "/bot-plaza/global-connectors/" + encodeURIComponent(hit.id), body);
-    return { ok: true, connector_id: hit.id, result: data };
+    const data = await bff("PATCH", "/bot-plaza/global-connectors/" + encodeURIComponent((hit.connectorId || hit.channel_id || hit.id)), body);
+    return { ok: true, connector_id: (hit.connectorId || hit.channel_id || hit.id), result: data };
   },
   async update_personal_connector({ bff, args }) {
     const list = await bff("GET", "/bot-plaza/global-connectors?scope=personal");
     const q = String(args.connector || "").trim();
-    const hit = (list?.items || list?.connectors || []).find((c) => String(c.id) === q || String(c.displayName || c.name || "").trim() === q);
+    const hit = (list?.items || list?.connectors || []).find((c) => String(c.connectorId || c.id || "") === q || String(c.displayName || c.name || "").trim() === q);
     if (!hit) throw Object.assign(new Error("未找到个人连接器：" + q), { status: 404 });
     const body = {};
     if (args.name) body.displayName = String(args.name).trim();
     if (args.endpoint) body.endpoint = String(args.endpoint).trim();
-    const data = await bff("PATCH", "/bot-plaza/global-connectors/" + encodeURIComponent(hit.id), body);
-    return { ok: true, connector_id: hit.id, result: data };
+    const data = await bff("PATCH", "/bot-plaza/global-connectors/" + encodeURIComponent((hit.connectorId || hit.channel_id || hit.id)), body);
+    return { ok: true, connector_id: (hit.connectorId || hit.channel_id || hit.id), result: data };
   },
   async set_global_connector_enabled({ bff, args }) {
     const list = await bff("GET", "/bot-plaza/global-connectors?scope=all");
     const q = String(args.connector || "").trim();
-    const hit = (list?.items || list?.connectors || []).find((c) => String(c.id) === q || String(c.displayName || c.name || "").trim() === q);
+    const hit = (list?.items || list?.connectors || []).find((c) => String(c.connectorId || c.id || "") === q || String(c.displayName || c.name || "").trim() === q);
     if (!hit) throw Object.assign(new Error("未找到连接器：" + q), { status: 404 });
-    const data = await bff("PATCH", "/bot-plaza/global-connectors/" + encodeURIComponent(hit.id), { enabled: Boolean(args.enabled) });
-    return { ok: true, connector_id: hit.id, enabled: Boolean(args.enabled), result: data };
+    const data = await bff("PATCH", "/bot-plaza/global-connectors/" + encodeURIComponent((hit.connectorId || hit.channel_id || hit.id)), { enabled: Boolean(args.enabled) });
+    return { ok: true, connector_id: (hit.connectorId || hit.channel_id || hit.id), enabled: Boolean(args.enabled), result: data };
   },
   async delete_global_connector({ bff, args }) {
     const list = await bff("GET", "/bot-plaza/global-connectors?scope=all");
     const q = String(args.connector || "").trim();
-    const hit = (list?.items || list?.connectors || []).find((c) => String(c.id) === q || String(c.displayName || c.name || "").trim() === q);
+    const hit = (list?.items || list?.connectors || []).find((c) => String(c.connectorId || c.id || "") === q || String(c.displayName || c.name || "").trim() === q);
     if (!hit) throw Object.assign(new Error("未找到连接器：" + q), { status: 404 });
-    const data = await bff("DELETE", "/bot-plaza/global-connectors/" + encodeURIComponent(hit.id));
-    return { ok: true, deleted_connector_id: hit.id, result: data };
+    const data = await bff("DELETE", "/bot-plaza/global-connectors/" + encodeURIComponent((hit.connectorId || hit.channel_id || hit.id)));
+    return { ok: true, deleted_connector_id: (hit.connectorId || hit.channel_id || hit.id), result: data };
   },
   async get_bot_connector_policy({ bff, args, agentId }) {
     const targetId = await resolveBotId(bff, args.bot, agentId);
@@ -472,11 +472,11 @@ export const TOOL_HANDLERS = {
     const allowedIds = [];
     for (const w of wanted) {
       const hit =
-        list.find((c) => String(c.id) === w) ||
+        list.find((c) => String(c.connectorId || c.id || "") === w) ||
         list.find((c) => String(c.displayName || c.name || c.serverName || "").trim() === w) ||
         list.find((c) => String(c.displayName || c.name || c.serverName || "").toLowerCase().includes(w.toLowerCase()));
       if (!hit) throw Object.assign(new Error("未找到连接器：" + w), { status: 404 });
-      allowedIds.push(hit.id);
+      allowedIds.push((hit.connectorId || hit.channel_id || hit.id));
     }
     const data = await bff("PUT", "/bot-plaza/bots/" + encodeURIComponent(targetId) + "/connector-policy", {
       mode: "allowlist",
@@ -635,16 +635,16 @@ export const TOOL_HANDLERS = {
     const payload = {
       agentId: targetId,
       modelSource: scope,
-      modelRefId: hit.id,
-      platformModelId: scope === "platform" ? hit.id : undefined,
-      personalModelId: scope === "personal" ? hit.id : undefined,
+      modelRefId: (hit.connectorId || hit.channel_id || hit.id),
+      platformModelId: scope === "platform" ? (hit.connectorId || hit.channel_id || hit.id) : undefined,
+      personalModelId: scope === "personal" ? (hit.connectorId || hit.channel_id || hit.id) : undefined,
     };
     const data = await bff("PUT", "/bot-plaza/models/conversations/" + encodeURIComponent(sessionId), payload);
     return {
       ok: true,
       session_id: sessionId,
       agent_id: targetId,
-      model_id: hit.id,
+      model_id: (hit.connectorId || hit.channel_id || hit.id),
       model_name: hit.name || hit.displayName || hit.modelId || q,
       scope,
       result: data,
@@ -686,24 +686,24 @@ export const TOOL_HANDLERS = {
     const q = String(args.model || "").trim();
     const hit = (list?.items || []).find((m) => String(m.id) === q || String(m.name || m.displayName || "").trim() === q);
     if (!hit) throw Object.assign(new Error("未找到平台模型：" + q), { status: 404 });
-    const data = await bff("PUT", "/bot-plaza/models/platform/" + encodeURIComponent(hit.id), { ...hit, enabled: Boolean(args.enabled) });
-    return { ok: true, model_id: hit.id, enabled: Boolean(args.enabled), result: data };
+    const data = await bff("PUT", "/bot-plaza/models/platform/" + encodeURIComponent((hit.connectorId || hit.channel_id || hit.id)), { ...hit, enabled: Boolean(args.enabled) });
+    return { ok: true, model_id: (hit.connectorId || hit.channel_id || hit.id), enabled: Boolean(args.enabled), result: data };
   },
   async set_default_platform_model({ bff, args }) {
     const list = await bff("GET", "/bot-plaza/models/platform?includeDisabled=1");
     const q = String(args.model || "").trim();
     const hit = (list?.items || []).find((m) => String(m.id) === q || String(m.name || m.displayName || "").trim() === q);
     if (!hit) throw Object.assign(new Error("未找到平台模型：" + q), { status: 404 });
-    const data = await bff("PUT", "/bot-plaza/models/platform/" + encodeURIComponent(hit.id), { ...hit, isDefault: true });
-    return { ok: true, default_model_id: hit.id, result: data };
+    const data = await bff("PUT", "/bot-plaza/models/platform/" + encodeURIComponent((hit.connectorId || hit.channel_id || hit.id)), { ...hit, isDefault: true });
+    return { ok: true, default_model_id: (hit.connectorId || hit.channel_id || hit.id), result: data };
   },
   async delete_platform_model({ bff, args }) {
     const list = await bff("GET", "/bot-plaza/models/platform?includeDisabled=1");
     const q = String(args.model || "").trim();
     const hit = (list?.items || []).find((m) => String(m.id) === q || String(m.name || m.displayName || "").trim() === q);
     if (!hit) throw Object.assign(new Error("未找到平台模型：" + q), { status: 404 });
-    const data = await bff("DELETE", "/bot-plaza/models/platform/" + encodeURIComponent(hit.id));
-    return { ok: true, deleted_model_id: hit.id, result: data };
+    const data = await bff("DELETE", "/bot-plaza/models/platform/" + encodeURIComponent((hit.connectorId || hit.channel_id || hit.id)));
+    return { ok: true, deleted_model_id: (hit.connectorId || hit.channel_id || hit.id), result: data };
   },
   async list_personal_models({ bff }) {
     const data = await bff("GET", "/bot-plaza/models/personal");
@@ -734,16 +734,16 @@ export const TOOL_HANDLERS = {
     const q = String(args.model || "").trim();
     const hit = (list?.items || []).find((m) => String(m.id) === q || String(m.name || m.displayName || "").trim() === q);
     if (!hit) throw Object.assign(new Error("未找到个人模型：" + q), { status: 404 });
-    const data = await bff("PUT", "/bot-plaza/models/personal/" + encodeURIComponent(hit.id), { ...hit, enabled: Boolean(args.enabled) });
-    return { ok: true, model_id: hit.id, enabled: Boolean(args.enabled), result: data };
+    const data = await bff("PUT", "/bot-plaza/models/personal/" + encodeURIComponent((hit.connectorId || hit.channel_id || hit.id)), { ...hit, enabled: Boolean(args.enabled) });
+    return { ok: true, model_id: (hit.connectorId || hit.channel_id || hit.id), enabled: Boolean(args.enabled), result: data };
   },
   async delete_personal_model({ bff, args }) {
     const list = await bff("GET", "/bot-plaza/models/personal");
     const q = String(args.model || "").trim();
     const hit = (list?.items || []).find((m) => String(m.id) === q || String(m.name || m.displayName || "").trim() === q);
     if (!hit) throw Object.assign(new Error("未找到个人模型：" + q), { status: 404 });
-    const data = await bff("DELETE", "/bot-plaza/models/personal/" + encodeURIComponent(hit.id));
-    return { ok: true, deleted_model_id: hit.id, result: data };
+    const data = await bff("DELETE", "/bot-plaza/models/personal/" + encodeURIComponent((hit.connectorId || hit.channel_id || hit.id)));
+    return { ok: true, deleted_model_id: (hit.connectorId || hit.channel_id || hit.id), result: data };
   },
   async get_bot_model_config({ bff, args, agentId }) {
     const targetId = await resolveBotId(bff, args.bot, agentId);
@@ -762,8 +762,8 @@ export const TOOL_HANDLERS = {
       const hit = (plat?.items || []).find((m) => String(m.id) === q || String(m.name || m.displayName || "").trim() === q);
       if (hit) {
         body.modelSource = "platform";
-        body.modelRefId = hit.id;
-        body.platformModelId = hit.id;
+        body.modelRefId = (hit.connectorId || hit.channel_id || hit.id);
+        body.platformModelId = (hit.connectorId || hit.channel_id || hit.id);
       }
     }
     const data = await bff("PUT", "/bot-plaza/models/bots/" + encodeURIComponent(targetId), body);
@@ -850,7 +850,7 @@ export const TOOL_HANDLERS = {
       for (const n of names) {
         const hit = list.find((t) => String(t.id) === n || String(t.name || "").trim() === n);
         if (!hit) throw Object.assign(new Error("未找到钉钉推群目标：" + n), { status: 404 });
-        targetIds.push(hit.id);
+        targetIds.push((hit.connectorId || hit.channel_id || hit.id));
       }
     }
     const data = await bff("PUT", "/schedule/" + encodeURIComponent(sid) + "/delivery-targets", { targetIds });
@@ -875,10 +875,10 @@ export const TOOL_HANDLERS = {
   async list_enterprise_channels({ bff }) {
     const data = await bff("GET", "/bot-plaza/channels");
     const items = (data?.items || data?.channels || []).map((c) => ({
-      id: c.id,
-      name: c.name || c.displayName || "",
+      id: c.channel_id || c.id || "",
+      name: c.name || c.displayName || c.channel_id || "",
       type: c.type || "dingtalk",
-      agent_id: c.agentId || c.agent_id || "",
+      agent_id: c.default_agent_id || c.agentId || c.agent_id || "",
       disabled: Boolean(c.disabled || c.status === "disabled"),
     }));
     return { ok: true, total: items.length, items };
@@ -892,31 +892,31 @@ export const TOOL_HANDLERS = {
   async update_enterprise_channel({ bff, args, agentId }) {
     const list = await bff("GET", "/bot-plaza/channels");
     const q = String(args.channel || "").trim();
-    const hit = (list?.items || list?.channels || []).find((c) => String(c.id) === q || String(c.name || c.displayName || "").trim() === q);
+    const hit = (list?.items || list?.channels || []).find((c) => String(c.channel_id || c.id || "") === q || String(c.name || c.displayName || c.channel_id || "").trim() === q);
     if (!hit) throw Object.assign(new Error("未找到企业通道：" + q), { status: 404 });
     const body = {};
     if (args.name) body.name = String(args.name).trim();
-    if (args.description !== undefined) body.description = String(args.description).trim();
-    if (args.bot) body.agent_id = await resolveBotId(bff, args.bot, agentId);
-    const data = await bff("PATCH", "/bot-plaza/channels/" + encodeURIComponent(hit.id), body);
-    return { ok: true, channel_id: hit.id, updated: body, result: data };
+    if (args.description !== undefined) body.properties = { ...(hit.properties || {}), description: String(args.description).trim() };
+    if (args.bot) body.default_agent_id = await resolveBotId(bff, args.bot, agentId);
+    const data = await bff("PATCH", "/bot-plaza/channels/" + encodeURIComponent((hit.connectorId || hit.channel_id || hit.id)), body);
+    return { ok: true, channel_id: (hit.connectorId || hit.channel_id || hit.id), updated: body, result: data };
   },
   async set_enterprise_channel_disabled({ bff, args }) {
     const list = await bff("GET", "/bot-plaza/channels");
     const q = String(args.channel || "").trim();
-    const hit = (list?.items || list?.channels || []).find((c) => String(c.id) === q || String(c.name || c.displayName || "").trim() === q);
+    const hit = (list?.items || list?.channels || []).find((c) => String(c.channel_id || c.id || "") === q || String(c.name || c.displayName || c.channel_id || "").trim() === q);
     if (!hit) throw Object.assign(new Error("未找到企业通道：" + q), { status: 404 });
     const disabled = Boolean(args.disabled);
-    const data = await bff("PATCH", "/bot-plaza/channels/" + encodeURIComponent(hit.id), { disabled, status: disabled ? "disabled" : "active" });
-    return { ok: true, channel_id: hit.id, disabled, result: data };
+    const data = await bff("PATCH", "/bot-plaza/channels/" + encodeURIComponent((hit.connectorId || hit.channel_id || hit.id)), { disabled, status: disabled ? "disabled" : "active" });
+    return { ok: true, channel_id: (hit.connectorId || hit.channel_id || hit.id), disabled, result: data };
   },
   async delete_enterprise_channel({ bff, args }) {
     const list = await bff("GET", "/bot-plaza/channels");
     const q = String(args.channel || "").trim();
-    const hit = (list?.items || list?.channels || []).find((c) => String(c.id) === q || String(c.name || c.displayName || "").trim() === q);
+    const hit = (list?.items || list?.channels || []).find((c) => String(c.channel_id || c.id || "") === q || String(c.name || c.displayName || c.channel_id || "").trim() === q);
     if (!hit) throw Object.assign(new Error("未找到企业通道：" + q), { status: 404 });
-    const data = await bff("DELETE", "/bot-plaza/channels/" + encodeURIComponent(hit.id));
-    return { ok: true, deleted_channel_id: hit.id, result: data };
+    const data = await bff("DELETE", "/bot-plaza/channels/" + encodeURIComponent((hit.connectorId || hit.channel_id || hit.id)));
+    return { ok: true, deleted_channel_id: (hit.connectorId || hit.channel_id || hit.id), result: data };
   },
   async list_dingtalk_group_targets({ bff, args }) {
     const q = args.scope ? "?scope=" + encodeURIComponent(String(args.scope)) : "";
@@ -943,8 +943,8 @@ export const TOOL_HANDLERS = {
     if (!hit) throw Object.assign(new Error("未找到钉钉推群目标：" + q), { status: 404 });
     const body = { ...hit };
     if (args.name) body.name = String(args.name).trim();
-    const data = await bff("PUT", "/api/dingtalk-group-targets/" + encodeURIComponent(hit.id), body);
-    return { ok: true, target_id: hit.id, result: data };
+    const data = await bff("PUT", "/api/dingtalk-group-targets/" + encodeURIComponent((hit.connectorId || hit.channel_id || hit.id)), body);
+    return { ok: true, target_id: (hit.connectorId || hit.channel_id || hit.id), result: data };
   },
   async set_dingtalk_group_target_status({ bff, args }) {
     const all = await bff("GET", "/api/dingtalk-group-targets");
@@ -952,24 +952,24 @@ export const TOOL_HANDLERS = {
     const hit = (all?.items || all?.targets || []).find((t) => String(t.id) === q || String(t.name || "").trim() === q);
     if (!hit) throw Object.assign(new Error("未找到钉钉推群目标：" + q), { status: 404 });
     const enabled = Boolean(args.enabled);
-    const data = await bff("PUT", "/api/dingtalk-group-targets/" + encodeURIComponent(hit.id), { ...hit, enabled, status: enabled ? "active" : "disabled" });
-    return { ok: true, target_id: hit.id, enabled, result: data };
+    const data = await bff("PUT", "/api/dingtalk-group-targets/" + encodeURIComponent((hit.connectorId || hit.channel_id || hit.id)), { ...hit, enabled, status: enabled ? "active" : "disabled" });
+    return { ok: true, target_id: (hit.connectorId || hit.channel_id || hit.id), enabled, result: data };
   },
   async delete_dingtalk_group_target({ bff, args }) {
     const all = await bff("GET", "/api/dingtalk-group-targets");
     const q = String(args.target || "").trim();
     const hit = (all?.items || all?.targets || []).find((t) => String(t.id) === q || String(t.name || "").trim() === q);
     if (!hit) throw Object.assign(new Error("未找到钉钉推群目标：" + q), { status: 404 });
-    const data = await bff("DELETE", "/api/dingtalk-group-targets/" + encodeURIComponent(hit.id));
-    return { ok: true, deleted_target_id: hit.id, result: data };
+    const data = await bff("DELETE", "/api/dingtalk-group-targets/" + encodeURIComponent((hit.connectorId || hit.channel_id || hit.id)));
+    return { ok: true, deleted_target_id: (hit.connectorId || hit.channel_id || hit.id), result: data };
   },
   async test_dingtalk_group_target({ bff, args }) {
     const all = await bff("GET", "/api/dingtalk-group-targets");
     const q = String(args.target || "").trim();
     const hit = (all?.items || all?.targets || []).find((t) => String(t.id) === q || String(t.name || "").trim() === q);
     if (!hit) throw Object.assign(new Error("未找到钉钉推群目标：" + q), { status: 404 });
-    const data = await bff("POST", "/api/dingtalk-group-targets/" + encodeURIComponent(hit.id) + "/test", args.message ? { message: String(args.message) } : {});
-    return { ok: true, target_id: hit.id, result: data };
+    const data = await bff("POST", "/api/dingtalk-group-targets/" + encodeURIComponent((hit.connectorId || hit.channel_id || hit.id)) + "/test", args.message ? { message: String(args.message) } : {});
+    return { ok: true, target_id: (hit.connectorId || hit.channel_id || hit.id), result: data };
   },
 
 
