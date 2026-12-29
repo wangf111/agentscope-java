@@ -86,8 +86,9 @@ func TestStaffCannotManageEnterpriseChannels(t *testing.T) {
 func TestPrivateBotVisibilityAndDelegationIsolation(t *testing.T) {
 	s := delegationTestServer(t)
 	ctx := t.Context()
+	ensureDelegationRuntimeTables(t, s)
 	if !s.pgTableExists(ctx, "rt.agents") {
-		t.Skip("rt.agents not present")
+		t.Fatal("rt.agents not present")
 	}
 
 	staff1 := "u_staff1_" + plazaNewID()[:6]

@@ -623,7 +623,6 @@ func (s *Server) validateUnboundChannelPolicy(ctx context.Context, owner string,
 	return 0, ""
 }
 
-
 func (s *Server) requireEnterpriseChannelAdmin(c *gin.Context) bool {
 	uid := strings.TrimSpace(currentUserID(c))
 	if uid == "" {
@@ -642,8 +641,36 @@ func (s *Server) requireEnterpriseChannelAdmin(c *gin.Context) bool {
 	return true
 }
 
+// Enterprise channels are owned by the enterprise default namespace
+// ("namespace:<tenant>:default"). Personal channels are owned by the individual
+// account. Other shared namespaces are public spaces and keep their original
+// member permissions, so they are not treated as enterprise channels.
+func isEnterpriseChannelOwner(owner string) bool {
+	parts := strings.Split(strings.TrimSpace(owner), ":")
+	return len(parts) == 3 && parts[0] == "namespace" && parts[1] != "" && parts[2] == "default"
+}
+
+// requireChannelAdminIfEnterprise enforces enterprise-admin rights only for enterprise channels.
+func (s *Server) requireChannelAdminIfEnterprise(c *gin.Context, owner string) bool {
+	if !isEnterpriseChannelOwner(owner) {
+		return true
+	}
+	return s.requireEnterpriseChannelAdmin(c)
+}
+
+// authorizeExistingChannel loads the target channel before deciding whether admin rights apply.
+// Channels outside the caller's owner scope keep the original 404 response.
+func (s *Server) authorizeExistingChannel(c *gin.Context, channelID string) bool {
+	ch, err := s.loadChannel(c.Request.Context(), channelID)
+	if err != nil || ch.OwnerID != currentResourceOwner(c) {
+		writeErr(c, http.StatusNotFound, "Channel not found: "+channelID)
+		return false
+	}
+	return s.requireChannelAdminIfEnterprise(c, ch.OwnerID)
+}
+
 func (s *Server) createChannel(c *gin.Context) {
-	if !s.requireEnterpriseChannelAdmin(c) {
+	if !s.requireChannelAdminIfEnterprise(c, currentResourceOwner(c)) {
 		return
 	}
 	var req channelUpsertReq
@@ -738,13 +765,13 @@ func nullStrPtrVal(p *string) any {
 }
 
 func (s *Server) updateChannel(c *gin.Context) {
-	if !s.requireEnterpriseChannelAdmin(c) {
-		return
-	}
 	channelID := c.Param("channelId")
 	ch, err := s.loadChannel(c.Request.Context(), channelID)
 	if err != nil || ch.OwnerID != currentResourceOwner(c) {
 		writeErr(c, http.StatusNotFound, "Channel not found: "+channelID)
+		return
+	}
+	if !s.requireChannelAdminIfEnterprise(c, ch.OwnerID) {
 		return
 	}
 	var req channelUpsertReq
@@ -840,7 +867,7 @@ func (s *Server) updateChannel(c *gin.Context) {
 }
 
 func (s *Server) deleteChannel(c *gin.Context) {
-	if !s.requireEnterpriseChannelAdmin(c) {
+	if !s.authorizeExistingChannel(c, c.Param("channelId")) {
 		return
 	}
 	owner := currentResourceOwner(c)
@@ -870,7 +897,7 @@ func (s *Server) disableChannel(c *gin.Context) {
 }
 
 func (s *Server) setChannelDisabled(c *gin.Context, disabled bool) {
-	if !s.requireEnterpriseChannelAdmin(c) {
+	if !s.authorizeExistingChannel(c, c.Param("channelId")) {
 		return
 	}
 	owner := currentResourceOwner(c)
@@ -900,15 +927,15 @@ func (s *Server) setChannelDisabled(c *gin.Context, disabled bool) {
 }
 
 func (s *Server) setChannelDefault(c *gin.Context) {
-	if !s.requireEnterpriseChannelAdmin(c) {
-		return
-	}
 	owner := currentResourceOwner(c)
 	agentID := c.Param("id")
 	channelID := c.Param("channelId")
 	ch, err := s.loadChannel(c.Request.Context(), channelID)
 	if err != nil || ch.OwnerID != owner {
 		writeErr(c, http.StatusNotFound, "Channel not found: "+channelID)
+		return
+	}
+	if !s.requireChannelAdminIfEnterprise(c, ch.OwnerID) {
 		return
 	}
 	chProps := propsAsMap(parseJSONRaw(deref(ch.PropertiesJSON)))

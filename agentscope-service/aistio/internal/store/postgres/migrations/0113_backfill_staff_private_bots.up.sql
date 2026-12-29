@@ -2,7 +2,17 @@
 -- Backfill existing staff-created (non-admin, non-bot_admin) Bots to private visibility without deleting any rows.
 DO $$
 BEGIN
-    IF to_regclass('rt.agents') IS NOT NULL AND to_regclass('cp.users') IS NOT NULL THEN
+    -- rt.agents may be absent or be a partial table without the runtime registry columns.
+    -- Skip safely unless owner_type and labels both exist, so the migration stays incremental and idempotent.
+    IF to_regclass('rt.agents') IS NOT NULL AND to_regclass('cp.users') IS NOT NULL
+       AND EXISTS (
+            SELECT 1 FROM information_schema.columns
+             WHERE table_schema = 'rt' AND table_name = 'agents' AND column_name = 'owner_type'
+       )
+       AND EXISTS (
+            SELECT 1 FROM information_schema.columns
+             WHERE table_schema = 'rt' AND table_name = 'agents' AND column_name = 'labels'
+       ) THEN
         IF to_regclass('cp.enterprise_user_roles') IS NOT NULL AND to_regclass('cp.agent_creator_meta') IS NOT NULL THEN
             UPDATE rt.agents a
                SET labels = COALESCE(a.labels, '{}'::jsonb)

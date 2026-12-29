@@ -279,7 +279,13 @@ func (s *Server) listVisibleBotsForUser(ctx context.Context, userID, coordinator
 	if !s.pgTableExists(ctx, "rt.agents") {
 		return out, nil
 	}
-	rows, err := s.db.Pool.Query(ctx, `SELECT id::text, display_name, COALESCE(description, ''), COALESCE(labels, '{}'::jsonb)
+	// Older or partial rt.agents tables may not have labels. Private ownership can
+	// still be resolved from cp.private_bot_meta, so omit labels instead of failing with 42703.
+	labelsExpr := "COALESCE(labels, '{}'::jsonb)"
+	if !s.pgColumnExists(ctx, "rt", "agents", "labels") {
+		labelsExpr = "'{}'::jsonb"
+	}
+	rows, err := s.db.Pool.Query(ctx, `SELECT id::text, display_name, COALESCE(description, ''), `+labelsExpr+`
  FROM rt.agents WHERE status='active' AND archived_at IS NULL ORDER BY display_name`)
 	if err != nil {
 		return nil, err
