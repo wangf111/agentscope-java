@@ -5,9 +5,37 @@ services:
     build:
       context: ..
       dockerfile: agentscope-service/docker/Dockerfile.control.95
+    environment:
+      # Dataplane reaches the control plane by its compose service name.
+      AISTIO_INTERNAL_BASE_URL: http://control:8081
+      # 最新控制面写入凭证需要独立主密钥，旧密文仍可用 JWT 密钥解密。
+      BUILDER_VAULT_MASTER_KEY: ${BUILDER_VAULT_MASTER_KEY}
+    volumes:
+      - control-data:/data
 
   data:
+    ports:
+      - "127.0.0.1:18082:8082"
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
     environment:
       SPRING_PROFILES_ACTIVE: jdbc,fork
       FORK_OPENAI_BASE_URL: https://dcsapi.dcs.cloud/api/aigress/unified/v1
       FORK_OPENAI_MODEL_NAME: deepseek-v4-flash
+      # Host nginx forwards 52776 to the Bot adapter on 127.0.0.1:52775.
+      BUILDER_BOT_MANAGEMENT_ADAPTER_URL: http://host.docker.internal:52776
+      PLAZA_BOT_COMM_MCP_URL: http://host.docker.internal:52776/mcp/bot-comm
+    volumes:
+      - data-workspaces:/data
+
+volumes:
+  control-data:
+  data-workspaces:
+
+# 避开公司 VPN 地址池 172.18.0.0/16、172.28.0.0/16，防止回包被 Docker 网桥劫持。
+networks:
+  default:
+    ipam:
+      config:
+        - subnet: 192.168.250.0/24
+          gateway: 192.168.250.1

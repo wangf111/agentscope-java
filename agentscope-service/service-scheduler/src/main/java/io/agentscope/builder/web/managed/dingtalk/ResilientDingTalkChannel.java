@@ -32,6 +32,7 @@ import io.agentscope.harness.agent.gateway.channel.ChannelConfig;
 import io.agentscope.harness.agent.gateway.channel.ChannelRouter;
 import io.agentscope.harness.agent.gateway.channel.InboundMessage;
 import io.agentscope.harness.agent.gateway.channel.OutboundAddress;
+import io.agentscope.harness.agent.gateway.channel.PeerKind;
 import io.agentscope.harness.agent.gateway.channel.RouteResult;
 import java.util.List;
 import java.util.Map;
@@ -59,6 +60,8 @@ public final class ResilientDingTalkChannel implements Channel, ChannelRuntimeHe
     private final ChannelConfig config;
     private final DingTalkChannelProperties properties;
     private final DingTalkOutboundClient outboundClient;
+    private final DingTalkGroupQuoteReply quoteReply;
+    private final DingTalkThinkingEmotion thinkingEmotion;
     private final DingTalkInboundMapper mapper;
     private final InboundEventDeduplicator idempotency;
     private final BotLoopGuard botLoopGuard;
@@ -74,6 +77,8 @@ public final class ResilientDingTalkChannel implements Channel, ChannelRuntimeHe
             ChannelConfig config,
             DingTalkChannelProperties properties,
             DingTalkOutboundClient outboundClient,
+            DingTalkGroupQuoteReply quoteReply,
+            DingTalkThinkingEmotion thinkingEmotion,
             DingTalkInboundMapper mapper,
             InboundEventDeduplicator idempotency,
             BotLoopGuard botLoopGuard,
@@ -84,6 +89,8 @@ public final class ResilientDingTalkChannel implements Channel, ChannelRuntimeHe
         this.config = config;
         this.properties = properties;
         this.outboundClient = outboundClient;
+        this.quoteReply = quoteReply;
+        this.thinkingEmotion = thinkingEmotion;
         this.mapper = mapper;
         this.idempotency = idempotency;
         this.botLoopGuard = botLoopGuard;
@@ -124,6 +131,8 @@ public final class ResilientDingTalkChannel implements Channel, ChannelRuntimeHe
                     props,
                     null,
                     null,
+                    null,
+                    null,
                     idempotency,
                     null,
                     null,
@@ -137,6 +146,10 @@ public final class ResilientDingTalkChannel implements Channel, ChannelRuntimeHe
                         new InMemoryAccessTokenStore());
         DingTalkOutboundClient outbound =
                 new DingTalkOutboundClient(props.apiBase(), tokenProvider, props.robotCode());
+        DingTalkGroupQuoteReply quoteReply =
+                new DingTalkGroupQuoteReply(props.apiBase(), tokenProvider, props.robotCode());
+        DingTalkThinkingEmotion thinkingEmotion =
+                new DingTalkThinkingEmotion(props.apiBase(), tokenProvider, props.robotCode());
         DingTalkInboundMapper mapper = new DingTalkInboundMapper(channelId, props.appKey());
         ResilientDingTalkChannel[] holder = new ResilientDingTalkChannel[1];
         ResilientDingTalkStreamClient client =
@@ -153,6 +166,8 @@ public final class ResilientDingTalkChannel implements Channel, ChannelRuntimeHe
                         Objects.requireNonNull(routing, "routing"),
                         props,
                         outbound,
+                        quoteReply,
+                        thinkingEmotion,
                         mapper,
                         Objects.requireNonNull(idempotency, "idempotency"),
                         new BotLoopGuard(),
@@ -221,13 +236,24 @@ public final class ResilientDingTalkChannel implements Channel, ChannelRuntimeHe
                             "DingTalkChannel '" + channelId + "' has no gateway"));
         }
         RouteResult route = router.resolveRoute(config, message);
-        return g.run(
-                        route.context(),
-                        message.messages(),
-                        route.outboundAddress(),
-                        message.runtimeContext(),
-                        message)
-                .flatMap(reply -> sendReply(route.outboundAddress(), reply).thenReturn(reply));
+        String openMsgId = inboundMetadata(message, "channelMessageId");
+        String openConversationId = inboundConversationId(message);
+        Mono<Void> attachThinking = attachThinking(openMsgId, openConversationId);
+        Mono<Void> recallThinking = recallThinking(openMsgId, openConversationId);
+        return attachThinking.then(
+                g.run(
+                                route.context(),
+                                message.messages(),
+                                route.outboundAddress(),
+                                message.runtimeContext(),
+                                message)
+                        .flatMap(
+                                reply ->
+                                        sendReply(route.outboundAddress(), message, reply)
+                                                .thenReturn(reply))
+                        .flatMap(reply -> recallThinking.thenReturn(reply))
+                        .switchIfEmpty(recallThinking.then(Mono.empty()))
+                        .onErrorResume(err -> recallThinking.then(Mono.error(err))));
     }
 
     @Override
@@ -307,17 +333,58 @@ public final class ResilientDingTalkChannel implements Channel, ChannelRuntimeHe
                 .subscribe();
     }
 
-    private Mono<Void> sendReply(OutboundAddress address, Msg reply) {
+    private Mono<Void> attachThinking(String openMsgId, String openConversationId) {
+        return thinkingEmotion == null
+                ? Mono.empty()
+                : thinkingEmotion.attach(openMsgId, openConversationId);
+    }
+
+    private Mono<Void> recallThinking(String openMsgId, String openConversationId) {
+        return thinkingEmotion == null
+                ? Mono.empty()
+                : thinkingEmotion.recall(openMsgId, openConversationId);
+    }
+
+    private static String inboundConversationId(InboundMessage inbound) {
+        if (inbound == null || inbound.peer() == null) {
+            return "";
+        }
+        String fromMeta = inboundMetadata(inbound, "conversationId");
+        if (!fromMeta.isBlank()) {
+            return fromMeta;
+        }
+        return inbound.peer().kind() == PeerKind.GROUP ? inbound.peer().id() : "";
+    }
+
+    private static String inboundMetadata(InboundMessage inbound, String key) {
+        if (inbound == null || inbound.messages() == null) {
+            return "";
+        }
+        for (Msg msg : inbound.messages()) {
+            if (msg == null || msg.getMetadata() == null) {
+                continue;
+            }
+            Object value = msg.getMetadata().get(key);
+            if (value != null && !String.valueOf(value).isBlank()) {
+                return String.valueOf(value).trim();
+            }
+        }
+        return "";
+    }
+
+    private Mono<Void> sendReply(OutboundAddress address, InboundMessage inbound, Msg reply) {
         if (reply == null) {
             return Mono.empty();
         }
-        return outboundClient
-                .send(address, List.of(reply))
-                .doOnError(
-                        err ->
-                                log.warn(
-                                        "DingTalk channel '{}' reply send failed: {}",
-                                        channelId,
-                                        err.getClass().getSimpleName()));
+        Mono<Void> send =
+                quoteReply != null
+                        ? quoteReply.send(address, inbound, reply, outboundClient)
+                        : outboundClient.send(address, List.of(reply));
+        return send.doOnError(
+                err ->
+                        log.warn(
+                                "DingTalk channel '{}' reply send failed: {}",
+                                channelId,
+                                err.getClass().getSimpleName()));
     }
 }

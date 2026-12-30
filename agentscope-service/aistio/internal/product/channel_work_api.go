@@ -344,13 +344,7 @@ func (s *Server) receiveChannelInbound(c *gin.Context) {
 			}
 			callerUID := s.resolveDingTalkCallerUserID(ctx, ch.ChannelID, in.SenderStaffID, in.SenderID)
 			speaker := s.lookupChannelSpeaker(ctx, callerUID, in)
-			c.JSON(200, gin.H{
-				"chat":        true,
-				"ownerId":     agent.OwnerID,
-				"agentId":     agent.AgentID,
-				"externalKey": channelGroupExternalKey(ch, in),
-				"speaker":     speaker,
-			})
+			writeGroupChatIntake(c, ch, chProps, in, agent.OwnerID, agent.AgentID, speaker)
 			return
 		}
 		if !boolProp(chProps, "allowUnboundDm", "allow_unbound_dm") || !s.isPublicNamespaceOwner(ctx, ch.OwnerID) {
@@ -445,15 +439,15 @@ func (s *Server) receiveChannelInbound(c *gin.Context) {
 			return
 		}
 		speaker := s.lookupChannelSpeaker(ctx, user, in)
-		extKey := channelLegacyExternalKey(ch, in, user)
 		if isGroup {
-			extKey = channelGroupExternalKey(ch, in)
+			writeGroupChatIntake(c, ch, chProps, in, agent.OwnerID, agent.AgentID, speaker)
+			return
 		}
 		c.JSON(200, gin.H{
 			"chat":        true,
 			"ownerId":     agent.OwnerID,
 			"agentId":     agent.AgentID,
-			"externalKey": extKey,
+			"externalKey": channelLegacyExternalKey(ch, in, user),
 			"speaker":     speaker,
 		})
 		return
@@ -713,10 +707,6 @@ func channelGroupTarget(ch channelRow, chProps map[string]any, in ChannelInbound
 		}
 	}
 	return channelLegacyTarget(ch, in)
-}
-
-func channelGroupExternalKey(ch channelRow, in ChannelInbound) string {
-	return "channel:" + ch.ChannelID + ":group:" + strings.TrimSpace(in.PeerID)
 }
 
 func channelUnboundExternalKey(ch channelRow, in ChannelInbound) string {

@@ -17,9 +17,9 @@ package product
 import (
 	"context"
 	"encoding/json"
-	"log"
 	"errors"
 	"fmt"
+	"log"
 	"net/http"
 	"os"
 	"strconv"
@@ -87,11 +87,11 @@ type TeamMemberActivityHook func(ctx context.Context, sessionID, status string)
 
 type Server struct {
 	accountDisableGuard         func(context.Context, string) error
-	oauthHTTPClient             *http.Client       // Optional transport override for in-process provider tests.
-	connectorProbeClient        *http.Client            // Optional HTTP client override for global connector probe tests.
-	connectorProbeAllowLoopback *bool                   // Optional loopback override for global connector SSRF probe tests.
-	connectorTokenClient        *http.Client            // Optional HTTP client override for connector OAuth2 token exchange tests.
-	connectorProxyClient        *http.Client            // Optional HTTP client override for connector reverse proxy tests.
+	oauthHTTPClient             *http.Client // Optional transport override for in-process provider tests.
+	connectorProbeClient        *http.Client // Optional HTTP client override for global connector probe tests.
+	connectorProbeAllowLoopback *bool        // Optional loopback override for global connector SSRF probe tests.
+	connectorTokenClient        *http.Client // Optional HTTP client override for connector OAuth2 token exchange tests.
+	connectorProxyClient        *http.Client // Optional HTTP client override for connector reverse proxy tests.
 	connectorExchangeMu         sync.Mutex
 	connectorTokenCache         *connectorTokenCache
 	connectorProxyReg           *connectorProxyRegistry
@@ -99,10 +99,12 @@ type Server struct {
 	briefingWebhookURLOverride  string             // Optional endpoint override for DingTalk webhook tests.
 	briefingOpenAPIBaseOverride string             // Optional endpoint override for DingTalk OpenAPI tests.
 	dwsAvatarManager            *dwsavatar.Manager // Per-user personal DingTalk DWS avatar process manager.
-	dwsBotReplyFn               DWSBotReplyFunc    // Optional Bot reply generator override for DWS tests.
-	dwsBotReplyTimeout          time.Duration      // Optional timeout override for real DWS Bot replies (default 120s).
-	dwsBotReplyPollInterval     time.Duration      // Optional poll interval override for real DWS Bot replies (default 500ms).
-	dwsBotReplyHTTPClient       *http.Client       // Optional HTTP client override for data-plane event polling tests.
+	dwsGroupIntakeMu            sync.Mutex
+	dwsGroupIntakeCancel        map[string]context.CancelFunc
+	dwsBotReplyFn               DWSBotReplyFunc // Optional Bot reply generator override for DWS tests.
+	dwsBotReplyTimeout          time.Duration   // Optional timeout override for real DWS Bot replies (default 120s).
+	dwsBotReplyPollInterval     time.Duration   // Optional poll interval override for real DWS Bot replies (default 500ms).
+	dwsBotReplyHTTPClient       *http.Client    // Optional HTTP client override for data-plane event polling tests.
 	dwsSessionLocksMu           sync.Mutex
 	dwsSessionLocks             map[string]*sync.Mutex
 	dwsIdentityBackfillMu       sync.Mutex
@@ -204,8 +206,8 @@ func Open(ctx context.Context, cfg Config) (*Server, error) {
 	}
 
 	return &Server{
-		cfg:      cfg,
-		db:       db,
+		cfg:          cfg,
+		db:           db,
 		vaultKey:     vaultKey(cfg.VaultMasterKey, cfg.JWTSecret),
 		vaultKeyRing: newVaultKeyRing(cfg.VaultMasterKey, cfg.JWTSecret),
 	}, nil
@@ -293,6 +295,14 @@ func (s *Server) Close() {
 		if s.dwsAvatarManager != nil {
 			s.dwsAvatarManager.Close()
 		}
+		s.dwsGroupIntakeMu.Lock()
+		for ownerID, cancel := range s.dwsGroupIntakeCancel {
+			if cancel != nil {
+				cancel()
+			}
+			delete(s.dwsGroupIntakeCancel, ownerID)
+		}
+		s.dwsGroupIntakeMu.Unlock()
 		s.db.Close()
 	}
 }

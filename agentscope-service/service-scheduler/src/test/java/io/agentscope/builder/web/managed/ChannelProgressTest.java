@@ -984,6 +984,43 @@ class ChannelProgressTest {
     }
 
     @Test
+    void groupTurnSkipsAiCardSoQuotedMarkdownReplyCanBeSent() throws Exception {
+        List<RecordedRequest> dingCalls = new CopyOnWriteArrayList<>();
+        HttpServer dingServer = startMockDingTalkServer(dingCalls, 200);
+        try {
+            String dingBase = "http://127.0.0.1:" + dingServer.getAddress().getPort();
+            RecordingChannel channel = new RecordingChannel("dt-group-quote");
+            ChannelProgressNotifier notifier =
+                    buildNotifier(
+                            channel,
+                            Map.of(
+                                    "progressFeedback",
+                                    "card",
+                                    "aiCardTemplateId",
+                                    "tpl-1.schema",
+                                    "apiBase",
+                                    dingBase,
+                                    "appKey",
+                                    "ak-1",
+                                    "appSecret",
+                                    "as-1"),
+                            50L);
+            InboundMessage inbound = buildGroupInbound("dt-group-quote", "cid-group-99", "你好");
+            ChannelProgressNotifier.ProgressSession session = notifier.startTurn(inbound);
+            session.onTurnAccepted();
+            assertTrue(session.isNoop() || !session.isCardActive());
+            assertEquals(
+                    0,
+                    dingCalls.stream()
+                            .filter(r -> "/v1.0/card/instances/createAndDeliver".equals(r.path()))
+                            .count());
+            assertEquals("群聊最终回答", session.onFinalReply("群聊最终回答"));
+        } finally {
+            dingServer.stop(0);
+        }
+    }
+
+    @Test
     void e2eScenario6_sseDisconnectFallbackToPolling() throws Exception {
         List<RecordedRequest> dingCalls = new CopyOnWriteArrayList<>();
         AtomicInteger pollCount = new AtomicInteger();
@@ -1189,6 +1226,28 @@ class ChannelProgressTest {
                         .metadata(Map.of("senderStaffId", staffId))
                         .build();
         return InboundMessage.dm(channelId, "raw-user-id", List.of(msg));
+    }
+
+    private static InboundMessage buildGroupInbound(String channelId, String groupId, String text) {
+        Msg msg =
+                Msg.builder()
+                        .role(MsgRole.USER)
+                        .textContent(text)
+                        .metadata(
+                                Map.of(
+                                        "senderStaffId",
+                                        "staff-bob",
+                                        "channelMessageId",
+                                        "msg-origin-1",
+                                        "rawSenderId",
+                                        "$:LWCP_v1:$sender-open"))
+                        .build();
+        return InboundMessage.builder(
+                        channelId,
+                        io.agentscope.harness.agent.gateway.channel.Peer.group(groupId),
+                        List.of(msg))
+                .senderId("staff-bob")
+                .build();
     }
 
     private static int countOccurrences(String text, String sub) {

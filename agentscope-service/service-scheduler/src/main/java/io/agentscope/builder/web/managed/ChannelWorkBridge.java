@@ -92,6 +92,9 @@ public class ChannelWorkBridge {
         body.put("senderNick", stringMeta(metadata, "senderNick"));
         body.put("senderStaffId", stringMeta(metadata, "senderStaffId"));
         body.put("text", message.getTextContent());
+        if (metadata.containsKey("mentioned")) {
+            body.put("mentioned", mentionedFlag(metadata.get("mentioned")));
+        }
         return control.post()
                 .uri("/api/internal/channels/inbound")
                 .bodyValue(body)
@@ -101,8 +104,10 @@ public class ChannelWorkBridge {
                 .flatMap(
                         result -> {
                             if (Boolean.TRUE.equals(result.chat())) {
+                                String chatText = chatText(result, message.getTextContent());
+                                boolean autoAnswer = Boolean.TRUE.equals(result.autoAnswer());
                                 ChannelProgressNotifier.ProgressSession progress =
-                                        progressNotifier != null
+                                        !autoAnswer && progressNotifier != null
                                                 ? progressNotifier.startTurn(in)
                                                 : ChannelProgressNotifier.ProgressSession.noop();
                                 if (progress.isNoop()) {
@@ -110,9 +115,13 @@ public class ChannelWorkBridge {
                                                     result.ownerId(),
                                                     result.agentId(),
                                                     result.externalKey(),
-                                                    message.getTextContent(),
+                                                    chatText,
                                                     result.speaker())
-                                            .map(ChannelWorkBridge::reply);
+                                            .flatMap(
+                                                    text ->
+                                                            visibleReply(text)
+                                                                    ? Mono.just(reply(text))
+                                                                    : Mono.empty());
                                 }
                                 return Mono.fromRunnable(progress::onTurnAccepted)
                                         .subscribeOn(Schedulers.boundedElastic())
@@ -121,7 +130,7 @@ public class ChannelWorkBridge {
                                                         result.ownerId(),
                                                         result.agentId(),
                                                         result.externalKey(),
-                                                        message.getTextContent(),
+                                                        chatText,
                                                         result.speaker(),
                                                         progress::onEvent))
                                         .onErrorResume(
@@ -146,9 +155,9 @@ public class ChannelWorkBridge {
                                                                                 .boundedElastic()))
                                         .flatMap(
                                                 finalText ->
-                                                        finalText == null || finalText.isBlank()
-                                                                ? Mono.empty()
-                                                                : Mono.just(reply(finalText)));
+                                                        visibleReply(finalText)
+                                                                ? Mono.just(reply(finalText))
+                                                                : Mono.empty());
                             }
                             return result.reply() == null || result.reply().isBlank()
                                     ? Mono.empty()
@@ -229,9 +238,41 @@ public class ChannelWorkBridge {
         return val == null ? "" : String.valueOf(val).trim();
     }
 
+    static final String AUTO_ANSWER_SKIP = "__SKIP_GROUP_REPLY__";
+
+    static final String AUTO_ANSWER_PREFIX =
+            "[群聊自动答疑]\n这条消息没有@机器人。请先检索已接入的企业知识库。"
+                    + "若知识库能明确回答，直接给出简洁答案，不要提及本说明。"
+                    + "若知识库无法回答，请只回复："
+                    + AUTO_ANSWER_SKIP
+                    + "\n用户问题：\n";
+
+    static String chatText(Intake result, String original) {
+        if (result != null && Boolean.TRUE.equals(result.autoAnswer())) {
+            return AUTO_ANSWER_PREFIX + (original == null ? "" : original);
+        }
+        return original;
+    }
+
+    static boolean visibleReply(String text) {
+        if (text == null) {
+            return false;
+        }
+        String trimmed = text.trim();
+        return !trimmed.isEmpty() && !AUTO_ANSWER_SKIP.equals(trimmed);
+    }
+
+    private static boolean mentionedFlag(Object raw) {
+        if (raw instanceof Boolean b) {
+            return b;
+        }
+        return raw != null && Boolean.parseBoolean(String.valueOf(raw));
+    }
+
     record Intake(
             Boolean accepted,
             Boolean chat,
+            Boolean autoAnswer,
             String reply,
             String ownerId,
             String agentId,

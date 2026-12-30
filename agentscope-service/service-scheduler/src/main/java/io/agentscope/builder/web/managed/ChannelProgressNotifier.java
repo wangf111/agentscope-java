@@ -92,6 +92,11 @@ public class ChannelProgressNotifier {
         if (config.mode() == ChannelProgressConfig.Mode.OFF) {
             return ProgressSession.noop();
         }
+        // Group answers are delivered as a quoted Markdown reply on the original message. An AI
+        // card would appear as a separate bubble and break that association.
+        if (inbound.peer() != null && inbound.peer().kind() == PeerKind.GROUP) {
+            return ProgressSession.noop();
+        }
         OutboundAddress address = buildOutboundAddress(inbound);
         return new ProgressSession(
                 config, inbound.channelId(), address, aiCardClient, cardUpdateMinIntervalMs, clock);

@@ -45,10 +45,12 @@ export function DingTalkProgressFields({
   value,
   onChange,
   idPrefix = "ding",
+  hideTemplateId = false,
 }: {
   value: DingTalkProgressValue;
   onChange: (next: DingTalkProgressValue) => void;
   idPrefix?: string;
+  hideTemplateId?: boolean;
 }) {
   const selectValue: ProgressFeedbackMode = value.progressFeedback === "off" ? "off" : "card";
   return (
@@ -106,6 +108,7 @@ export function DingTalkProgressFields({
               }}
             />
           </div>
+          {hideTemplateId ? null : (
           <div className="cm-field">
             <label className="cm-label" htmlFor={`${idPrefix}-card-tpl`}>
               AI 卡片模板 ID（选填）
@@ -123,6 +126,7 @@ export function DingTalkProgressFields({
               未填模板时自动静默单条回复
             </p>
           </div>
+          )}
           <div className="cm-field">
             <label className="cm-label" htmlFor={`${idPrefix}-card-key`}>
               流式内容字段名

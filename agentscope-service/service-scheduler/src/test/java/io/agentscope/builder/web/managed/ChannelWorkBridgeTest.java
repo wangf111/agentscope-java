@@ -228,6 +228,7 @@ class ChannelWorkBridgeTest {
             assertEquals("你是张三", reply.getTextContent());
             assertEquals("钉钉张三", received.get().path("senderNick").asText());
             assertEquals("staff-1", received.get().path("senderStaffId").asText());
+            assertTrue(received.get().path("mentioned").asBoolean());
             verify(chat)
                     .dispatchAndAwaitReply(
                             eq("namespace:default:default"),
@@ -241,6 +242,49 @@ class ChannelWorkBridgeTest {
                                             "displayName", "张三",
                                             "dingtalkNick", "钉钉张三",
                                             "senderStaffId", "staff-1")));
+        } finally {
+            server.stop(0);
+        }
+    }
+
+    @Test
+    void autoAnswerPrefixesKnowledgeGateAndSuppressesSkipSentinel() throws Exception {
+        HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        AtomicReference<JsonNode> received = new AtomicReference<>();
+        server.createContext(
+                "/",
+                exchange -> {
+                    received.set(JSON.readTree(exchange.getRequestBody()));
+                    String resp =
+                            "{\"chat\":true,\"autoAnswer\":true,\"ownerId\":\"namespace:default:default\",\"agentId\":\"agent-1\",\"externalKey\":\"channel:ch-1:group:cid-9:msg:msg-g2\"}";
+                    byte[] response = resp.getBytes(StandardCharsets.UTF_8);
+                    exchange.getResponseHeaders().add("Content-Type", "application/json");
+                    exchange.sendResponseHeaders(200, response.length);
+                    exchange.getResponseBody().write(response);
+                    exchange.close();
+                });
+        server.start();
+        try {
+            var chat = mock(ManagedSessionChannelBridge.class);
+            when(chat.dispatchAndAwaitReply(
+                            eq("namespace:default:default"),
+                            eq("agent-1"),
+                            eq("channel:ch-1:group:cid-9:msg:msg-g2"),
+                            eq(ChannelWorkBridge.AUTO_ANSWER_PREFIX + "数据中台怎么用"),
+                            any()))
+                    .thenReturn(Mono.just(ChannelWorkBridge.AUTO_ANSWER_SKIP));
+            var bridge =
+                    new ChannelWorkBridge(
+                            WebClient.create(url(server)), chat, new ChannelManager());
+            String dtPayload =
+                    "{\"conversationId\":\"cid-9\",\"conversationType\":\"2\",\"msgId\":\"msg-g2\",\"senderStaffId\":\"staff-bob\",\"isInAtList\":false,\"msgtype\":\"text\",\"text\":{\"content\":\"数据中台怎么用\"}}";
+            var in =
+                    new DingTalkInboundMapper("ch-1", "app-1")
+                            .map(JSON.readTree(dtPayload))
+                            .orElseThrow();
+            Msg reply = bridge.receive(in).block(Duration.ofSeconds(5));
+            assertNull(reply);
+            assertFalse(received.get().path("mentioned").asBoolean());
         } finally {
             server.stop(0);
         }

@@ -569,6 +569,7 @@ func (s *Server) RestoreConnectedDWSAccounts(ctx context.Context) {
 			}, func() {
 				_, _ = s.db.Pool.Exec(context.Background(), `UPDATE cp.dws_avatar_accounts SET last_heartbeat_at = NOW() WHERE owner_user_id = $1`, oid)
 			})
+			s.startDWSGroupRobotIntake(oid, acct.ProfileName, dirs, acct)
 		}
 	}
 }
@@ -758,6 +759,9 @@ func (s *Server) plazaDWSStartLogin(c *gin.Context) {
 		}, func() {
 			_, _ = s.db.Pool.Exec(context.Background(), `UPDATE cp.dws_avatar_accounts SET last_heartbeat_at = NOW() WHERE owner_user_id = $1`, ownerID)
 		})
+		if acct, _, _, _, loadErr := s.loadDWSAccount(context.Background(), ownerID); loadErr == nil {
+			s.startDWSGroupRobotIntake(ownerID, res.ProfileName, listenDirs, acct)
+		}
 	})
 	if err != nil {
 		if errors.Is(err, dwsavatar.ErrDWSUnavailable) {
@@ -814,6 +818,7 @@ func (s *Server) plazaDWSEmergencyStop(c *gin.Context) {
 		return
 	}
 	s.getDWSManager().StopOwner(ownerID)
+	s.stopDWSGroupRobotIntake(ownerID)
 	if _, err := s.db.Pool.Exec(c.Request.Context(), `
 		UPDATE cp.dws_avatar_accounts
 		SET emergency_stopped = TRUE,
@@ -868,6 +873,7 @@ func (s *Server) plazaDWSResume(c *gin.Context) {
 				}, func() {
 					_, _ = s.db.Pool.Exec(context.Background(), `UPDATE cp.dws_avatar_accounts SET last_heartbeat_at = NOW() WHERE owner_user_id = $1`, ownerID)
 				})
+				s.startDWSGroupRobotIntake(ownerID, acct.ProfileName, dirs, acct)
 			}
 		}
 	}
@@ -884,6 +890,7 @@ func (s *Server) plazaDWSUnbindAccount(c *gin.Context) {
 	}
 	mgr := s.getDWSManager()
 	mgr.StopOwner(ownerID)
+	s.stopDWSGroupRobotIntake(ownerID)
 	if dirs, err := mgr.EnsureDirs(ownerID); err == nil {
 		_ = dwsavatar.RemoveUserDirs(dirs)
 	}

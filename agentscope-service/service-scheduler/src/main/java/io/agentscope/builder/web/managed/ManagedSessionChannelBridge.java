@@ -54,6 +54,20 @@ public class ManagedSessionChannelBridge {
     private static final ParameterizedTypeReference<List<SessionEventDto>> EVENT_LIST =
             new ParameterizedTypeReference<>() {};
 
+    static final List<String> POLL_EVENT_TYPES =
+            List.of(
+                    SessionEventTypes.AGENT_MESSAGE,
+                    SessionEventTypes.AGENT_THINKING,
+                    SessionEventTypes.AGENT_TOOL_USE,
+                    SessionEventTypes.AGENT_MCP_TOOL_USE,
+                    SessionEventTypes.AGENT_CUSTOM_TOOL_USE,
+                    SessionEventTypes.SESSION_STATUS_IDLE,
+                    SessionEventTypes.SESSION_STATUS_TERMINATED,
+                    SessionEventTypes.SESSION_REQUIRES_ACTION,
+                    SessionEventTypes.SESSION_ERROR);
+
+    static final String TIMEOUT_REPLY = "回答超时，请稍后再问一次。";
+
     private final WebClient controlPlane;
     private final WebClient dataPlane;
     private final DataPlaneSessionEventStreamClient eventStreamClient;
@@ -228,23 +242,12 @@ public class ManagedSessionChannelBridge {
             long deadline,
             EventListener listener) {
         String reply = initialReply;
+        final long startAfter = after;
         while (System.currentTimeMillis() < deadline) {
             List<SessionEventDto> events;
             final long afterSeq = after;
             try {
-                events =
-                        dataPlane
-                                .get()
-                                .uri(
-                                        uriBuilder ->
-                                                uriBuilder
-                                                        .path("/api/sessions/{id}/events")
-                                                        .queryParam("after", afterSeq)
-                                                        .build(sessionId))
-                                .header(InternalTokenAuthFilter.INTERNAL_USER_HEADER, ownerId)
-                                .retrieve()
-                                .bodyToMono(EVENT_LIST)
-                                .block(Duration.ofSeconds(30));
+                events = listEvents(ownerId, sessionId, afterSeq, POLL_EVENT_TYPES);
             } catch (Exception ex) {
                 log.warn("session event poll failed (session={}): {}", sessionId, ex.getMessage());
                 events = List.of();
@@ -280,9 +283,58 @@ public class ManagedSessionChannelBridge {
                 break;
             }
         }
-        return reply != null
-                ? reply
-                : "(still processing — the agent will keep running; ask again in a moment)";
+        String recovered = fetchLastAgentMessage(ownerId, sessionId, startAfter);
+        if (recovered != null) {
+            return recovered;
+        }
+        return reply != null ? reply : TIMEOUT_REPLY;
+    }
+
+    private List<SessionEventDto> listEvents(
+            String ownerId, String sessionId, long afterSeq, List<String> types) {
+        return dataPlane
+                .get()
+                .uri(
+                        uriBuilder -> {
+                            uriBuilder
+                                    .path("/api/sessions/{id}/events")
+                                    .queryParam("after", afterSeq);
+                            if (types != null) {
+                                for (String type : types) {
+                                    uriBuilder.queryParam("types", type);
+                                }
+                            }
+                            return uriBuilder.build(sessionId);
+                        })
+                .header(InternalTokenAuthFilter.INTERNAL_USER_HEADER, ownerId)
+                .retrieve()
+                .bodyToMono(EVENT_LIST)
+                .block(Duration.ofSeconds(30));
+    }
+
+    private String fetchLastAgentMessage(String ownerId, String sessionId, long after) {
+        try {
+            List<SessionEventDto> events =
+                    listEvents(ownerId, sessionId, after, List.of(SessionEventTypes.AGENT_MESSAGE));
+            String reply = null;
+            if (events != null) {
+                for (SessionEventDto e : events) {
+                    if (SessionEventTypes.AGENT_MESSAGE.equals(e.type())) {
+                        String text = payloadText(e.payload());
+                        if (text != null && !text.isBlank()) {
+                            reply = text;
+                        }
+                    }
+                }
+            }
+            return reply;
+        } catch (Exception ex) {
+            log.warn(
+                    "session agent.message fallback fetch failed (session={}): {}",
+                    sessionId,
+                    ex.getMessage());
+            return null;
+        }
     }
 
     private static String finishReply(String terminalType, String reply) {
@@ -290,10 +342,9 @@ public class ManagedSessionChannelBridge {
             return reply;
         }
         return switch (terminalType) {
-            case SessionEventTypes.SESSION_REQUIRES_ACTION ->
-                    "(the agent is waiting for a tool confirmation — confirm it from the console)";
-            case SessionEventTypes.SESSION_ERROR -> "(the agent run failed — check session events)";
-            default -> "(the agent finished without a text reply)";
+            case SessionEventTypes.SESSION_REQUIRES_ACTION -> "当前需要确认工具调用，请到控制台处理。";
+            case SessionEventTypes.SESSION_ERROR -> "这次回答失败了，请稍后再试。";
+            default -> "这次没有生成文字回复，请稍后再问一次。";
         };
     }
 

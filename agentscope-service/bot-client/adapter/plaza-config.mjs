@@ -238,6 +238,19 @@ function extractAllowUnboundGroup(body) {
   return undefined;
 }
 
+function extractAutoAnswerFromKnowledge(body) {
+  const props = body?.properties && typeof body.properties === "object" ? body.properties : {};
+  for (const candidate of [
+    props.autoAnswerFromKnowledge,
+    props.auto_answer_from_knowledge,
+    body?.autoAnswerFromKnowledge,
+    body?.auto_answer_from_knowledge,
+  ]) {
+    if (typeof candidate === "boolean") return candidate;
+  }
+  return undefined;
+}
+
 function extractGroupBindings(body) {
   const props = body?.properties && typeof body.properties === "object" ? body.properties : {};
   const raw = props.groupBindings ?? props.group_bindings ?? body?.groupBindings ?? body?.group_bindings;
@@ -325,6 +338,7 @@ export function buildDingtalkCreateProperties(body) {
     allowUnboundDm: Boolean(extractAllowUnboundDm(body)),
     allowGroupChat: Boolean(extractAllowGroupChat(body)),
     allowUnboundGroup: Boolean(extractAllowUnboundGroup(body)),
+    autoAnswerFromKnowledge: Boolean(extractAutoAnswerFromKnowledge(body)),
     allowedGroupIds: extractAllowedGroupIds(body) ?? [],
     groupBindings: extractGroupBindings(body) ?? {},
     progressFeedback: progress.progressFeedback ?? "card",
@@ -369,6 +383,10 @@ export function buildDingtalkUpdateProperties(body, currentProperties = {}) {
   const allowUnboundGroup = extractAllowUnboundGroup(body);
   if (typeof allowUnboundGroup === "boolean") {
     next.allowUnboundGroup = allowUnboundGroup;
+  }
+  const autoAnswerFromKnowledge = extractAutoAnswerFromKnowledge(body);
+  if (typeof autoAnswerFromKnowledge === "boolean") {
+    next.autoAnswerFromKnowledge = autoAnswerFromKnowledge;
   }
   const allowedGroupIds = extractAllowedGroupIds(body);
   if (Array.isArray(allowedGroupIds)) {

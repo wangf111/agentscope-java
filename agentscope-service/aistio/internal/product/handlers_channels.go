@@ -416,6 +416,15 @@ func normalizeAllowUnboundDmInput(props map[string]any) map[string]any {
 		out["groupBindings"] = normalizeGroupBindings(raw)
 		delete(out, "group_bindings")
 	}
+	if raw, ok := out["autoAnswerFromKnowledge"]; ok {
+		b, _ := raw.(bool)
+		out["autoAnswerFromKnowledge"] = b
+		delete(out, "auto_answer_from_knowledge")
+	} else if raw, ok := out["auto_answer_from_knowledge"]; ok {
+		b, _ := raw.(bool)
+		out["autoAnswerFromKnowledge"] = b
+		delete(out, "auto_answer_from_knowledge")
+	}
 	return out
 }
 
@@ -454,6 +463,12 @@ func normalizeDingTalkProperties(typ string, props map[string]any) map[string]an
 		out["groupBindings"] = normalizeGroupBindings(raw)
 	} else {
 		out["groupBindings"] = map[string]string{}
+	}
+	if raw, ok := out["autoAnswerFromKnowledge"]; ok {
+		b, _ := raw.(bool)
+		out["autoAnswerFromKnowledge"] = b
+	} else {
+		out["autoAnswerFromKnowledge"] = false
 	}
 	sameAsAppKey := boolProp(out, "robotCodeSameAsAppKey", "robot_code_same_as_app_key")
 	delete(out, "robotCodeSameAsAppKey")

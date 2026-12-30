@@ -582,6 +582,32 @@ func (r *ExecDWSRunner) SendMessage(ctx context.Context, dirs UserDirs, req Send
 	return extractSendMessageResult(raw, ""), nil
 }
 
+// ListGroupMessages reads recent messages from one group conversation.
+func (r *ExecDWSRunner) ListGroupMessages(ctx context.Context, dirs UserDirs, profile, conversationID string, limit int) (string, error) {
+	bin, err := r.resolveBinary()
+	if err != nil {
+		return "", err
+	}
+	if limit <= 0 {
+		limit = 20
+	}
+	cctx, cancel := context.WithTimeout(ctx, 20*time.Second)
+	defer cancel()
+	args := []string{"chat", "+chat-messages", "--group", strings.TrimSpace(conversationID), "--limit", fmt.Sprintf("%d", limit), "--no-reactions", "-f", "json"}
+	if p := strings.TrimSpace(profile); p != "" {
+		args = append(args, "--profile", p)
+	}
+	cmd := exec.CommandContext(cctx, bin, args...)
+	cmd.Env = r.isolatedEnv(dirs)
+	var stdoutBuf, stderrBuf bytes.Buffer
+	cmd.Stdout = &stdoutBuf
+	cmd.Stderr = &stderrBuf
+	if err := cmd.Run(); err != nil {
+		return "", fmt.Errorf("dws chat messages failed: %w (%s)", err, strings.TrimSpace(stderrBuf.String()))
+	}
+	return strings.TrimSpace(stdoutBuf.String()), nil
+}
+
 // QuerySendStatus runs `dws chat message query-send-status --open-task-id <id> -f json`.
 func (r *ExecDWSRunner) QuerySendStatus(ctx context.Context, dirs UserDirs, openTaskID string) (SendMessageResult, error) {
 	bin, err := r.resolveBinary()

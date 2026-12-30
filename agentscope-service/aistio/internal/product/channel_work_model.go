@@ -83,6 +83,7 @@ type ChannelInbound struct {
 	MessageID     string `json:"messageId"`
 	ReplyToID     string `json:"replyToId"`
 	Text          string `json:"text"`
+	Mentioned     *bool  `json:"mentioned,omitempty"`
 }
 
 func (v ChannelInbound) addressKey() string {

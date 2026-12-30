@@ -1,26 +1,15 @@
 import { useEffect, useState } from "react";
 import { api } from "./api";
 import { getEnterpriseRoles, type EnterpriseUserLike } from "./enterpriseRoles";
-import { DingTalkProgressFields, type DingTalkProgressValue } from "./components/DingTalkProgressFields";
+import { type DingTalkProgressValue } from "./components/DingTalkProgressFields";
 import { DwsPersonalAvatarPanel } from "./DwsPersonalAvatarPanel";
+import {
+  ChannelEditorModal,
+  type ChannelFormState,
+  type GroupRouteRow,
+} from "./ChannelEditorModal";
+import { channelNoticeHost } from "./channelNotice";
 import "./channel-center.css";
-
-type GroupRouteRow = { openConversationId: string; agentId: string };
-
-type ChannelFormState = {
-  channelId: string;
-  appKey: string;
-  appSecret: string;
-  robotCode: string;
-  useAppKeyAsRobotCode: boolean;
-  defaultAgentId: string;
-  allowUnboundDm: boolean;
-  allowGroupChat: boolean;
-  allowUnboundGroup: boolean;
-  allowedGroupIdsText: string;
-  groupRoutes: GroupRouteRow[];
-  progress: DingTalkProgressValue;
-};
 
 type TargetFormState = {
   id: string;
@@ -37,7 +26,7 @@ type TargetFormState = {
 
 const DEFAULT_PROGRESS: DingTalkProgressValue = {
   progressFeedback: "card",
-  showThinkingSummary: true,
+  showThinkingSummary: false,
   thinkingSummaryMaxChars: 600,
   aiCardTemplateId: "",
   aiCardContentKey: "content",
@@ -49,11 +38,12 @@ function emptyChannelForm(defaultAgentId = ""): ChannelFormState {
     appKey: "",
     appSecret: "",
     robotCode: "",
-    useAppKeyAsRobotCode: false,
+    useAppKeyAsRobotCode: true,
     defaultAgentId,
     allowUnboundDm: false,
     allowGroupChat: true,
     allowUnboundGroup: false,
+    autoAnswerFromKnowledge: true,
     allowedGroupIdsText: "",
     groupRoutes: [],
     progress: { ...DEFAULT_PROGRESS },
@@ -138,6 +128,7 @@ export function ChannelCenterView({
   const [showCreateChannel, setShowCreateChannel] = useState(false);
   const [chForm, setChForm] = useState<ChannelFormState>(() => emptyChannelForm(home?.bots?.[0]?.agent_id || ""));
   const [confirmDeleteCh, setConfirmDeleteCh] = useState("");
+  const [savingChannel, setSavingChannel] = useState(false);
 
   const [showTargetForm, setShowTargetForm] = useState(false);
   const [tForm, setTForm] = useState<TargetFormState>(() => emptyTargetForm(home?.user?.department || ""));
@@ -182,7 +173,7 @@ export function ChannelCenterView({
     const props = ch.properties || {};
     const ids = Array.isArray(props.allowedGroupIds) ? props.allowedGroupIds.join(", ") : "";
     setEditingChannelId(ch.channel_id);
-    setShowCreateChannel(false);
+    setShowCreateChannel(true);
     setChForm({
       channelId: ch.channel_id,
       appKey: "",
@@ -193,6 +184,7 @@ export function ChannelCenterView({
       allowUnboundDm: Boolean(props.allowUnboundDm),
       allowGroupChat: Boolean(props.allowGroupChat),
       allowUnboundGroup: Boolean(props.allowUnboundGroup),
+      autoAnswerFromKnowledge: Boolean(props.autoAnswerFromKnowledge),
       allowedGroupIdsText: ids,
       groupRoutes: routesFromMap(props.groupBindings),
       progress: {
@@ -218,6 +210,7 @@ export function ChannelCenterView({
       allowUnboundDm: chForm.allowUnboundDm,
       allowGroupChat: chForm.allowGroupChat,
       allowUnboundGroup: defaultIsPrivate ? false : chForm.allowUnboundGroup,
+      autoAnswerFromKnowledge: chForm.autoAnswerFromKnowledge,
       allowedGroupIds,
       groupBindings,
       progressFeedback: chForm.progress.progressFeedback,
@@ -230,6 +223,7 @@ export function ChannelCenterView({
     if (chForm.appSecret && chForm.appSecret !== "********") properties.appSecret = chForm.appSecret;
     if (!chForm.useAppKeyAsRobotCode && chForm.robotCode.trim()) properties.robotCode = chForm.robotCode.trim();
 
+    setSavingChannel(true);
     try {
       if (editingChannelId) {
         await api.patchPlazaChannel(editingChannelId, {
@@ -238,10 +232,11 @@ export function ChannelCenterView({
           properties,
         });
         setEditingChannelId(null);
+        setShowCreateChannel(false);
         setNotice({ kind: "ok", text: `通道 ${editingChannelId} 已保存更新。` });
       } else {
-        if (!chForm.appKey.trim() || !chForm.appSecret) {
-          setNotice({ kind: "err", text: "新建企业钉钉通道必须填写 App Key 和 App Secret。" });
+        if (!chForm.defaultAgentId.trim() || !chForm.appKey.trim() || !chForm.appSecret) {
+          setNotice({ kind: "err", text: "请填写默认接待 Bot、App Key 和 App Secret。" });
           return;
         }
         await api.createPlazaChannel({
@@ -257,6 +252,8 @@ export function ChannelCenterView({
       await refreshAll();
     } catch (error: any) {
       setNotice({ kind: "err", text: error?.message || "保存钉钉通道失败" });
+    } finally {
+      setSavingChannel(false);
     }
   }
 
@@ -356,10 +353,11 @@ export function ChannelCenterView({
                 onClick={() => {
                   setEditingChannelId(null);
                   setChForm(emptyChannelForm(bots[0]?.agent_id || ""));
-                  setShowCreateChannel((v) => !v);
+                  setNotice(null);
+                  setShowCreateChannel(true);
                 }}
               >
-                {showCreateChannel ? "收起表单" : "＋ 新增企业钉钉通道"}
+                ＋ 新增企业钉钉通道
               </button>
             ) : tab === "targets" ? (
               <button
@@ -407,9 +405,9 @@ export function ChannelCenterView({
           </button>
         </div>
 
-        {notice ? (
-          <div className={`cc-banner ${notice.kind === "ok" ? "cc-banner--ok" : "cc-banner--err"}`}>
-            {notice.text}
+        {channelNoticeHost(isEnterpriseAdmin && (showCreateChannel || Boolean(editingChannelId)), notice) === "page" ? (
+          <div className={`cc-banner ${notice?.kind === "ok" ? "cc-banner--ok" : "cc-banner--err"}`}>
+            {notice?.text}
           </div>
         ) : null}
 
@@ -417,219 +415,28 @@ export function ChannelCenterView({
           <DwsPersonalAvatarPanel home={home} />
         ) : tab === "channels" ? (
           <>
-            {isEnterpriseAdmin && (showCreateChannel || editingChannelId) ? (
-              <section className="cc-card" aria-label="编辑企业钉钉通道">
-                <div className="cc-card-head">
-                  <h2 className="cc-card-title">
-                    {editingChannelId ? `编辑通道：${editingChannelId}` : "新增企业钉钉机器人通道"}
-                  </h2>
-                  <button
-                    type="button"
-                    className="soft-btn"
-                    onClick={() => {
-                      setShowCreateChannel(false);
-                      setEditingChannelId(null);
-                    }}
-                  >
-                    取消
-                  </button>
-                </div>
-
-                <div className="cc-form-grid">
-                  {!editingChannelId ? (
-                    <div className="cc-field">
-                      <label>通道 ID（可选，留空自动生成）</label>
-                      <input
-                        className="cc-input"
-                        placeholder="例如 dingtalk-public-live"
-                        value={chForm.channelId}
-                        onChange={(e) => setChForm((f) => ({ ...f, channelId: e.target.value }))}
-                      />
-                    </div>
-                  ) : null}
-                  <div className="cc-field">
-                    <label>默认接待 Bot（未命中群路由时回落）</label>
-                    <select
-                      className="cc-select"
-                      value={chForm.defaultAgentId}
-                      onChange={(e) => setChForm((f) => ({ ...f, defaultAgentId: e.target.value }))}
-                    >
-                      <option value="">请选择默认 Bot</option>
-                      {bots.map((b) => (
-                        <option key={b.agent_id} value={b.agent_id}>
-                          {b.name}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-                  <div className="cc-field">
-                    <label>App Key{editingChannelId ? "（留空保持不变）" : ""}</label>
-                    <input
-                      className="cc-input"
-                      placeholder={editingChannelId ? "已加密存储，留空则不改" : "输入钉钉应用 App Key"}
-                      value={chForm.appKey}
-                      onChange={(e) => setChForm((f) => ({ ...f, appKey: e.target.value }))}
-                    />
-                  </div>
-                  <div className="cc-field">
-                    <label>App Secret{editingChannelId ? "（留空保持不变）" : ""}</label>
-                    <input
-                      type="password"
-                      autoComplete="new-password"
-                      className="cc-input"
-                      placeholder={editingChannelId ? "已加密存储，留空则不改" : "输入钉钉应用 App Secret"}
-                      value={chForm.appSecret}
-                      onChange={(e) => setChForm((f) => ({ ...f, appSecret: e.target.value }))}
-                    />
-                  </div>
-                  <div className="cc-field">
-                    <label>Robot Code（留空默认同 App Key）</label>
-                    <input
-                      className="cc-input"
-                      disabled={chForm.useAppKeyAsRobotCode}
-                      placeholder={chForm.useAppKeyAsRobotCode ? "将恢复为 App Key" : "可选，留空默认使用 App Key"}
-                      value={chForm.useAppKeyAsRobotCode ? "" : chForm.robotCode}
-                      onChange={(e) => setChForm((f) => ({ ...f, robotCode: e.target.value }))}
-                    />
-                  </div>
-                  <div className="cc-field">
-                    <label>群聊白名单 openConversationId（可选，逗号分隔）</label>
-                    <input
-                      className="cc-input"
-                      placeholder="留空则不限制群；示例：cidA1b2C3, cidX9y8Z7"
-                      value={chForm.allowedGroupIdsText}
-                      onChange={(e) => setChForm((f) => ({ ...f, allowedGroupIdsText: e.target.value }))}
-                    />
-                  </div>
-                </div>
-
-                <div className="cc-check-row">
-                  <label className="cc-check-label">
-                    <input
-                      type="checkbox"
-                      checked={chForm.useAppKeyAsRobotCode}
-                      onChange={(e) => setChForm((f) => ({ ...f, useAppKeyAsRobotCode: e.target.checked }))}
-                    />
-                    使用 App Key 作为 Robot Code
-                  </label>
-                  <label className="cc-check-label">
-                    <input
-                      type="checkbox"
-                      checked={chForm.allowUnboundDm}
-                      onChange={(e) => setChForm((f) => ({ ...f, allowUnboundDm: e.target.checked }))}
-                    />
-                    允许未绑定私聊（免 /bind）
-                  </label>
-                  <label className="cc-check-label">
-                    <input
-                      type="checkbox"
-                      checked={chForm.allowGroupChat}
-                      onChange={(e) => setChForm((f) => ({ ...f, allowGroupChat: e.target.checked }))}
-                    />
-                    允许群聊 @Bot
-                  </label>
-                  <label className={`cc-check-label${defaultIsPrivate ? " is-disabled" : ""}`}>
-                    <input
-                      type="checkbox"
-                      disabled={defaultIsPrivate}
-                      checked={defaultIsPrivate ? false : chForm.allowUnboundGroup}
-                      onChange={(e) => setChForm((f) => ({ ...f, allowUnboundGroup: e.target.checked }))}
-                    />
-                    允许未绑定群成员 @Bot（仅公共/组织空间 Bot）
-                  </label>
-                </div>
-                {defaultIsPrivate ? (
-                  <div className="cc-hint">
-                    安全策略：个人私有 Bot 严禁开启免绑定群聊，仅放行已完成私聊 /bind 的成员。
-                  </div>
-                ) : null}
-
-                <div className="cc-route-box">
-                  <div className="cc-route-head">
-                    <div>
-                      <strong>按群路由映射（groupBindings）</strong>
-                      <div className="cc-hint">指定某个钉钉群 openConversationId 专属路由到特定 Bot；未指定的群自动回落默认 Bot。</div>
-                    </div>
-                    <button
-                      type="button"
-                      className="soft-btn"
-                      onClick={() =>
-                        setChForm((f) => ({
-                          ...f,
-                          groupRoutes: [...f.groupRoutes, { openConversationId: "", agentId: bots[0]?.agent_id || "" }],
-                        }))
-                      }
-                    >
-                      ＋ 添加群路由
-                    </button>
-                  </div>
-                  {chForm.groupRoutes.length === 0 ? (
-                    <div className="cc-hint">暂未配置专项群路由，所有允许的群聊均由默认 Bot 接待。</div>
-                  ) : (
-                    chForm.groupRoutes.map((row, idx) => (
-                      <div key={idx} className="cc-route-row">
-                        <input
-                          className="cc-input"
-                          placeholder="钉钉群 openConversationId（如 cidXxx...）"
-                          value={row.openConversationId}
-                          onChange={(e) =>
-                            setChForm((f) => ({
-                              ...f,
-                              groupRoutes: f.groupRoutes.map((item, i) =>
-                                i === idx ? { ...item, openConversationId: e.target.value } : item,
-                              ),
-                            }))
-                          }
-                        />
-                        <select
-                          className="cc-select"
-                          value={row.agentId}
-                          onChange={(e) =>
-                            setChForm((f) => ({
-                              ...f,
-                              groupRoutes: f.groupRoutes.map((item, i) =>
-                                i === idx ? { ...item, agentId: e.target.value } : item,
-                              ),
-                            }))
-                          }
-                        >
-                          <option value="">选择目标 Bot</option>
-                          {bots.map((b) => (
-                            <option key={b.agent_id} value={b.agent_id}>
-                              {b.name}
-                            </option>
-                          ))}
-                        </select>
-                        <button
-                          type="button"
-                          className="soft-btn danger"
-                          onClick={() =>
-                            setChForm((f) => ({
-                              ...f,
-                              groupRoutes: f.groupRoutes.filter((_, i) => i !== idx),
-                            }))
-                          }
-                        >
-                          移除
-                        </button>
-                      </div>
-                    ))
-                  )}
-                </div>
-
-                <DingTalkProgressFields
-                  idPrefix={editingChannelId || "cc-new"}
-                  value={chForm.progress}
-                  onChange={(next) => setChForm((f) => ({ ...f, progress: next }))}
-                />
-
-                <div className="cc-actions">
-                  <button type="button" className="cc-btn-primary" onClick={saveChannel}>
-                    保存通道配置
-                  </button>
-                </div>
-              </section>
-            ) : null}
+            <ChannelEditorModal
+              open={isEnterpriseAdmin && (showCreateChannel || Boolean(editingChannelId))}
+              editingChannelId={editingChannelId}
+              form={chForm}
+              bots={bots}
+              defaultIsPrivate={defaultIsPrivate}
+              saving={savingChannel}
+              notice={
+                channelNoticeHost(true, notice) === "modal"
+                  ? notice
+                  : null
+              }
+              onChange={setChForm}
+              onNotice={setNotice}
+              onClose={() => {
+                if (savingChannel) return;
+                setShowCreateChannel(false);
+                setEditingChannelId(null);
+                setNotice(null);
+              }}
+              onSave={saveChannel}
+            />
 
             {loading && channels.length === 0 ? (
               <div className="cc-card"><div className="cc-hint">正在加载企业钉钉通道…</div></div>
@@ -657,6 +464,9 @@ export function ChannelCenterView({
                           </span>
                           {props.allowUnboundGroup ? (
                             <span className="cc-badge cc-badge--blue">免绑定群聊</span>
+                          ) : null}
+                          {props.autoAnswerFromKnowledge ? (
+                            <span className="cc-badge cc-badge--green">知识库免 @ 作答</span>
                           ) : null}
                           {whitelist.length > 0 ? (
                             <span className="cc-badge">群白名单 {whitelist.length} 个</span>

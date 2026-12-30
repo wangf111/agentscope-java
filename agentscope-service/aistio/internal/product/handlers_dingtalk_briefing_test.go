@@ -102,7 +102,6 @@ func TestFormatBriefingMarkdown_Safe4000RuneTruncation(t *testing.T) {
 	}
 }
 
-
 func openTestBriefingDB(t *testing.T) (*DB, store.Store) {
 	t.Helper()
 	dsn := os.Getenv("AISTIO_TEST_POSTGRES_DSN")
@@ -321,9 +320,10 @@ func TestDingTalkGroupChatPolicyAndIsolation(t *testing.T) {
 	if !r1.Chat || !r2.Chat || !r3.Chat {
 		t.Fatalf("expected chat=true for whitelisted groups")
 	}
-	wantKey1 := "channel:" + pubChOpen + ":group:cid-ok-1"
-	wantKey2 := "channel:" + pubChOpen + ":group:cid-ok-2"
-	if r1.ExternalKey != wantKey1 || r2.ExternalKey != wantKey1 || r3.ExternalKey != wantKey2 {
+	wantKey1 := "channel:" + pubChOpen + ":group:cid-ok-1:msg:m-grp-1"
+	wantKey2 := "channel:" + pubChOpen + ":group:cid-ok-1:msg:m-grp-2"
+	wantKey3 := "channel:" + pubChOpen + ":group:cid-ok-2:msg:m-grp-3"
+	if r1.ExternalKey != wantKey1 || r2.ExternalKey != wantKey2 || r3.ExternalKey != wantKey3 {
 		t.Fatalf("unexpected group externalKeys: %q, %q, %q", r1.ExternalKey, r2.ExternalKey, r3.ExternalKey)
 	}
 	if r1.Speaker.DingtalkNick != "张三" || r1.Speaker.SenderStaffID != "staff-001" || r2.Speaker.DingtalkNick != "李四" {
@@ -365,7 +365,7 @@ func TestDingTalkBriefingTargets_RBAC_Encryption_Delivery_And_TimeoutIsolation(t
 		name  string
 	}{
 		{adminAutoID, adminID, shortID("超管每日数据质检-")},
-		{memberAutoID, memberID, shortID("成员个人巡检-")}, 
+		{memberAutoID, memberID, shortID("成员个人巡检-")},
 	} {
 		if _, err := db.Pool.Exec(ctx, `
 			INSERT INTO public.automations (id, tenant, namespace, name, description, enabled, trigger_type, trigger_config, action_type, action_config, created_by_type, created_by_ref)
@@ -756,8 +756,8 @@ func TestChannelGroupTargetRouting(t *testing.T) {
 		DefaultAgentID: &defAgent,
 	}
 	props := normalizeDingTalkProperties("dingtalk", map[string]any{
-		"appKey":        "k1",
-		"appSecret":     "s1",
+		"appKey":         "k1",
+		"appSecret":      "s1",
 		"group_bindings": map[string]any{" cid-alpha ": " ag-alpha ", "cid-empty": "  "},
 	})
 	gb, ok := props["groupBindings"].(map[string]string)

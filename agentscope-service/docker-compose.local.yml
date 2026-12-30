@@ -6,6 +6,24 @@ services:
     ports:
       - "5433:5432"
 
+  control:
+    build:
+      context: D:/git_info_all/dws-local
+      dockerfile: Dockerfile.control.local
+    image: agentscope-service-control-local-dws
+    environment:
+      # Dataplane reaches the control plane by its compose service name.
+      AISTIO_INTERNAL_BASE_URL: http://control:8081
+      # Channel secrets require a dedicated vault key; local default is for compose only.
+      BUILDER_VAULT_MASTER_KEY: ${BUILDER_VAULT_MASTER_KEY:-compose-local-vault-master-key-32chars}
+      AISTIO_DWS_BIN: /usr/local/bin/dws
+      BUILDER_SCHEDULER_URL: http://scheduler:8083
+      BUILDER_INTERNAL_TOKEN: ${BUILDER_INTERNAL_TOKEN:-compose-local-internal-token-at-least-32chars}
+      AISTIO_DWS_GROUP_INTAKE_CHANNEL_ID: ch_128ddaa1ddd2
+      AISTIO_DWS_GROUP_INTAKE_CONVERSATION_ID: cid2i0f1luH2viCzkWxc8SjdA==
+      AISTIO_DWS_GROUP_INTAKE_BOT_NAME: 测试-wgf-1
+      AISTIO_DWS_GROUP_INTAKE_ROBOT_OPEN_ID: D7cMvzcSSr0BE6XB12ut8qZ0wqyIbx7MV
+
   data:
     ports:
       - "18082:8082"
@@ -13,6 +31,14 @@ services:
       SPRING_PROFILES_ACTIVE: jdbc,fork
       FORK_OPENAI_BASE_URL: https://dcsapi.dcs.cloud/api/aigress/unified/v1
       FORK_OPENAI_MODEL_NAME: deepseek-v4-flash
+      BUILDER_VAULT_MASTER_KEY: ${BUILDER_VAULT_MASTER_KEY:-compose-local-vault-master-key-32chars}
+      # Dataplane runs in Docker; the Bot adapter listens on the host loopback.
+      BUILDER_BOT_MANAGEMENT_ADAPTER_URL: http://host.docker.internal:52775
+      PLAZA_BOT_COMM_MCP_URL: http://host.docker.internal:52775/mcp/bot-comm
+
+  scheduler:
+    environment:
+      BUILDER_VAULT_MASTER_KEY: ${BUILDER_VAULT_MASTER_KEY:-compose-local-vault-master-key-32chars}
 
   gateway:
     ports: !override

@@ -33,6 +33,22 @@ describe("dingtalk group chat properties in plaza-config", () => {
     assert.deepEqual(full.allowedGroupIds, ["cid-1", "cid-2"]);
   });
 
+  it("buildDingtalkCreateProperties forwards autoAnswerFromKnowledge", () => {
+    const omitted = buildDingtalkCreateProperties({
+      properties: { appKey: "k1", appSecret: "s1" },
+    });
+    assert.equal(omitted.autoAnswerFromKnowledge, false);
+
+    const enabled = buildDingtalkCreateProperties({
+      properties: {
+        appKey: "k2",
+        appSecret: "s2",
+        autoAnswerFromKnowledge: true,
+      },
+    });
+    assert.equal(enabled.autoAnswerFromKnowledge, true);
+  });
+
   it("buildDingtalkUpdateProperties forwards group chat fields cleanly", () => {
     const upd = buildDingtalkUpdateProperties({
       properties: {
@@ -46,6 +62,13 @@ describe("dingtalk group chat properties in plaza-config", () => {
       allowUnboundGroup: false,
       allowedGroupIds: ["cid-a", "cid-b"],
     });
+  });
+
+  it("buildDingtalkUpdateProperties forwards autoAnswerFromKnowledge", () => {
+    const upd = buildDingtalkUpdateProperties({
+      properties: { auto_answer_from_knowledge: true },
+    });
+    assert.equal(upd.autoAnswerFromKnowledge, true);
   });
 });
 
@@ -142,6 +165,7 @@ describe("POST /bot-plaza/channels (handlePlazaChannelCreate)", () => {
           appSecret: "super_secret_xyz",
           allowGroupChat: true,
           allowUnboundGroup: false,
+          autoAnswerFromKnowledge: true,
           allowedGroupIds: "cid-1, cid-2",
         },
       }),
@@ -155,6 +179,7 @@ describe("POST /bot-plaza/channels (handlePlazaChannelCreate)", () => {
     assert.equal(sentPayload.disabled, true);
     assert.equal(sentPayload.properties.allowGroupChat, true);
     assert.equal(sentPayload.properties.allowUnboundGroup, false);
+    assert.equal(sentPayload.properties.autoAnswerFromKnowledge, true);
     assert.deepEqual(sentPayload.properties.allowedGroupIds, ["cid-1", "cid-2"]);
     assert.ok(!JSON.stringify(out.data).includes("super_secret_xyz"), "response must redact appSecret");
   });

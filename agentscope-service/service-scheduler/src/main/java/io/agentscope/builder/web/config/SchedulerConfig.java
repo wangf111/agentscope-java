@@ -44,6 +44,7 @@ import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.transaction.support.TransactionTemplate;
+import org.springframework.web.reactive.function.client.ExchangeStrategies;
 import org.springframework.web.reactive.function.client.WebClient;
 
 /**
@@ -150,8 +151,20 @@ public class SchedulerConfig {
         return internalClient(baseUrl, internalToken);
     }
 
+    private static final int DATA_PLANE_BUFFER_BYTES = 8 * 1024 * 1024;
+
     private static WebClient internalClient(String baseUrl, String internalToken) {
-        WebClient.Builder builder = WebClient.builder().baseUrl(baseUrl);
+        WebClient.Builder builder =
+                WebClient.builder()
+                        .baseUrl(baseUrl)
+                        .exchangeStrategies(
+                                ExchangeStrategies.builder()
+                                        .codecs(
+                                                codecs ->
+                                                        codecs.defaultCodecs()
+                                                                .maxInMemorySize(
+                                                                        DATA_PLANE_BUFFER_BYTES))
+                                        .build());
         if (internalToken != null && !internalToken.isBlank()) {
             builder.defaultHeader(InternalTokenAuthFilter.INTERNAL_TOKEN_HEADER, internalToken);
         }

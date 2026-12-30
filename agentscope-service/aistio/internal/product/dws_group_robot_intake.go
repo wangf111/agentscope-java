@@ -1,0 +1,254 @@
+// Copyright 2024-2026 the original author or authors.
+// Licensed under the Apache License, Version 2.0.
+package product
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net/http"
+	"os"
+	"strings"
+	"time"
+
+	"github.com/spring-ai-alibaba/aistio/internal/dwsavatar"
+)
+
+type dwsGroupRobotIntakeConfig struct {
+	ChannelID       string
+	ConversationID  string
+	BotDisplayName  string
+	BotOpenDingTalk string
+	OwnerOpenID     string
+	OwnerStaffID    string
+	SchedulerURL    string
+	InternalToken   string
+}
+
+type dwsGroupChatMessage struct {
+	ConversationID string `json:"conversationId"`
+	MessageID      string `json:"messageId"`
+	Sender         string `json:"sender"`
+	SenderID       string `json:"senderId"`
+	Text           string `json:"text"`
+	MessageType    string `json:"messageType"`
+}
+
+type dwsGroupRobotPayload struct {
+	ChannelID            string `json:"channelId"`
+	ConversationID       string `json:"conversationId"`
+	MessageID            string `json:"messageId"`
+	SenderNick           string `json:"senderNick"`
+	SenderOpenDingTalkID string `json:"senderOpenDingTalkId"`
+	SenderStaffID        string `json:"senderStaffId"`
+	Text                 string `json:"text"`
+	BotDisplayName       string `json:"botDisplayName"`
+	BotOpenDingTalkID    string `json:"botOpenDingTalkId"`
+}
+
+type dwsGroupRobotPoller struct {
+	cfg    dwsGroupRobotIntakeConfig
+	list   func() ([]dwsGroupChatMessage, error)
+	post   func(dwsGroupRobotPayload) error
+	seen   map[string]struct{}
+	seeded bool
+}
+
+func loadDWSGroupRobotIntakeConfig() (dwsGroupRobotIntakeConfig, bool) {
+	cfg := dwsGroupRobotIntakeConfig{
+		ChannelID:       strings.TrimSpace(os.Getenv("AISTIO_DWS_GROUP_INTAKE_CHANNEL_ID")),
+		ConversationID:  strings.TrimSpace(os.Getenv("AISTIO_DWS_GROUP_INTAKE_CONVERSATION_ID")),
+		BotDisplayName:  strings.TrimSpace(os.Getenv("AISTIO_DWS_GROUP_INTAKE_BOT_NAME")),
+		BotOpenDingTalk: strings.TrimSpace(os.Getenv("AISTIO_DWS_GROUP_INTAKE_ROBOT_OPEN_ID")),
+		SchedulerURL:    strings.TrimSpace(os.Getenv("BUILDER_SCHEDULER_URL")),
+		InternalToken:   strings.TrimSpace(os.Getenv("BUILDER_INTERNAL_TOKEN")),
+	}
+	if cfg.SchedulerURL == "" {
+		cfg.SchedulerURL = "http://scheduler:8083"
+	}
+	if cfg.ChannelID == "" || cfg.ConversationID == "" || cfg.BotDisplayName == "" {
+		return cfg, false
+	}
+	return cfg, true
+}
+
+func acceptDWSGroupRobotMessage(cfg dwsGroupRobotIntakeConfig, msg dwsGroupChatMessage) (dwsGroupRobotPayload, bool) {
+	text := strings.TrimSpace(msg.Text)
+	messageID := strings.TrimSpace(msg.MessageID)
+	conversationID := strings.TrimSpace(msg.ConversationID)
+	if conversationID == "" {
+		conversationID = cfg.ConversationID
+	}
+	if text == "" || messageID == "" || conversationID != cfg.ConversationID {
+		return dwsGroupRobotPayload{}, false
+	}
+	senderOpenID := strings.TrimSpace(msg.SenderID)
+	senderNick := strings.TrimSpace(msg.Sender)
+	if cfg.BotOpenDingTalk != "" && senderOpenID == cfg.BotOpenDingTalk {
+		return dwsGroupRobotPayload{}, false
+	}
+	if cfg.BotDisplayName != "" && senderNick == cfg.BotDisplayName {
+		return dwsGroupRobotPayload{}, false
+	}
+	if cfg.BotDisplayName != "" && strings.Contains(text, "@"+cfg.BotDisplayName) {
+		return dwsGroupRobotPayload{}, false
+	}
+	staffID := senderOpenID
+	if cfg.OwnerOpenID != "" && senderOpenID == cfg.OwnerOpenID && cfg.OwnerStaffID != "" {
+		staffID = cfg.OwnerStaffID
+	}
+	return dwsGroupRobotPayload{
+		ChannelID:            cfg.ChannelID,
+		ConversationID:       conversationID,
+		MessageID:            messageID,
+		SenderNick:           senderNick,
+		SenderOpenDingTalkID: senderOpenID,
+		SenderStaffID:        staffID,
+		Text:                 text,
+		BotDisplayName:       cfg.BotDisplayName,
+		BotOpenDingTalkID:    cfg.BotOpenDingTalk,
+	}, true
+}
+
+func newDWSGroupRobotPoller(
+	cfg dwsGroupRobotIntakeConfig,
+	list func() ([]dwsGroupChatMessage, error),
+	post func(dwsGroupRobotPayload) error,
+) *dwsGroupRobotPoller {
+	return &dwsGroupRobotPoller{
+		cfg:  cfg,
+		list: list,
+		post: post,
+		seen: make(map[string]struct{}),
+	}
+}
+
+func (p *dwsGroupRobotPoller) pollOnce() error {
+	messages, err := p.list()
+	if err != nil {
+		return err
+	}
+	if !p.seeded {
+		for _, msg := range messages {
+			if id := strings.TrimSpace(msg.MessageID); id != "" {
+				p.seen[id] = struct{}{}
+			}
+		}
+		p.seeded = true
+		return nil
+	}
+	for _, msg := range messages {
+		id := strings.TrimSpace(msg.MessageID)
+		if id == "" {
+			continue
+		}
+		if _, ok := p.seen[id]; ok {
+			continue
+		}
+		p.seen[id] = struct{}{}
+		payload, ok := acceptDWSGroupRobotMessage(p.cfg, msg)
+		if !ok {
+			continue
+		}
+		if err := p.post(payload); err != nil {
+			delete(p.seen, id)
+			return err
+		}
+	}
+	return nil
+}
+
+func parseDWSGroupChatMessages(raw string) ([]dwsGroupChatMessage, error) {
+	var envelope struct {
+		Messages []dwsGroupChatMessage `json:"messages"`
+	}
+	if err := json.Unmarshal([]byte(strings.TrimSpace(raw)), &envelope); err != nil {
+		return nil, err
+	}
+	return envelope.Messages, nil
+}
+
+func postDWSGroupRobotPayload(ctx context.Context, cfg dwsGroupRobotIntakeConfig, payload dwsGroupRobotPayload) error {
+	body, err := json.Marshal(payload)
+	if err != nil {
+		return err
+	}
+	url := strings.TrimRight(cfg.SchedulerURL, "/") + "/api/internal/channels/dingtalk/user-group"
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, url, bytes.NewReader(body))
+	if err != nil {
+		return err
+	}
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Accept", "application/json")
+	if cfg.InternalToken != "" {
+		req.Header.Set("X-Builder-Internal-Token", cfg.InternalToken)
+	}
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	_, _ = io.Copy(io.Discard, resp.Body)
+	if resp.StatusCode >= 300 {
+		return fmt.Errorf("scheduler user-group intake HTTP %d", resp.StatusCode)
+	}
+	return nil
+}
+
+func (s *Server) startDWSGroupRobotIntake(ownerID, profile string, dirs dwsavatar.UserDirs, acct DWSAccountDTO) {
+	cfg, ok := loadDWSGroupRobotIntakeConfig()
+	if !ok || s == nil {
+		return
+	}
+	cfg.OwnerOpenID = strings.TrimSpace(acct.OpenDingTalkID)
+	cfg.OwnerStaffID = strings.TrimSpace(acct.DingTalkUserID)
+	s.stopDWSGroupRobotIntake(ownerID)
+
+	ctx, cancel := context.WithCancel(context.Background())
+	s.dwsGroupIntakeMu.Lock()
+	if s.dwsGroupIntakeCancel == nil {
+		s.dwsGroupIntakeCancel = make(map[string]context.CancelFunc)
+	}
+	s.dwsGroupIntakeCancel[ownerID] = cancel
+	s.dwsGroupIntakeMu.Unlock()
+
+	runner := dwsavatar.NewExecDWSRunner("")
+	poller := newDWSGroupRobotPoller(cfg, func() ([]dwsGroupChatMessage, error) {
+		raw, err := runner.ListGroupMessages(ctx, dirs, profile, cfg.ConversationID, 20)
+		if err != nil {
+			return nil, err
+		}
+		return parseDWSGroupChatMessages(raw)
+	}, func(payload dwsGroupRobotPayload) error {
+		return postDWSGroupRobotPayload(ctx, cfg, payload)
+	})
+
+	go func() {
+		ticker := time.NewTicker(2 * time.Second)
+		defer ticker.Stop()
+		_ = poller.pollOnce()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-ticker.C:
+				_ = poller.pollOnce()
+			}
+		}
+	}()
+}
+
+func (s *Server) stopDWSGroupRobotIntake(ownerID string) {
+	if s == nil {
+		return
+	}
+	s.dwsGroupIntakeMu.Lock()
+	cancel := s.dwsGroupIntakeCancel[ownerID]
+	delete(s.dwsGroupIntakeCancel, ownerID)
+	s.dwsGroupIntakeMu.Unlock()
+	if cancel != nil {
+		cancel()
+	}
+}

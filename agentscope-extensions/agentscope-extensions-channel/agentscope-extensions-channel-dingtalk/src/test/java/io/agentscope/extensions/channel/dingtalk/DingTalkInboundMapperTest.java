@@ -215,4 +215,37 @@ class DingTalkInboundMapperTest {
         assertTrue(!metadata.containsKey("senderNick"));
         assertEquals("staff-alice", metadata.get("senderStaffId"));
     }
+
+    @Test
+    void groupMessageWithoutAtFlagStaysMentionedForCompatibility() throws Exception {
+        InboundMessage inbound =
+                map(
+                        MAPPER.readTree(
+                                "{"
+                                        + "\"conversationId\":\"cid-9\","
+                                        + "\"conversationType\":\"2\","
+                                        + "\"msgId\":\"msg-g1\","
+                                        + "\"senderStaffId\":\"staff-bob\","
+                                        + "\"msgtype\":\"text\","
+                                        + "\"text\":{\"content\":\"总结一下\"}"
+                                        + "}"));
+        assertEquals(Boolean.TRUE, inbound.messages().get(0).getMetadata().get("mentioned"));
+    }
+
+    @Test
+    void groupMessageHonorsExplicitUnmentionedFlag() throws Exception {
+        InboundMessage inbound =
+                map(
+                        MAPPER.readTree(
+                                "{"
+                                        + "\"conversationId\":\"cid-9\","
+                                        + "\"conversationType\":\"2\","
+                                        + "\"msgId\":\"msg-g2\","
+                                        + "\"senderStaffId\":\"staff-bob\","
+                                        + "\"isInAtList\":false,"
+                                        + "\"msgtype\":\"text\","
+                                        + "\"text\":{\"content\":\"数据中台怎么用\"}"
+                                        + "}"));
+        assertEquals(Boolean.FALSE, inbound.messages().get(0).getMetadata().get("mentioned"));
+    }
 }

@@ -195,6 +195,7 @@ public final class DingTalkInboundMapper {
         if (rawSenderId != null && !rawSenderId.isBlank()) {
             metadata.put("rawSenderId", rawSenderId.strip());
         }
+        metadata.put("mentioned", detectMentioned(payload, conversationType));
 
         Peer peer;
         String senderId;
@@ -231,6 +232,23 @@ public final class DingTalkInboundMapper {
         }
         String id = textValue(payload, "msgId");
         return (id == null || id.isBlank()) ? Optional.empty() : Optional.of(id);
+    }
+
+    static boolean detectMentioned(JsonNode payload, String conversationType) {
+        if (!"2".equals(conversationType)) {
+            return true;
+        }
+        JsonNode flag = payload == null ? null : payload.get("isInAtList");
+        if (flag != null && !flag.isNull()) {
+            if (flag.isBoolean()) {
+                return flag.asBoolean();
+            }
+            if (flag.isTextual()) {
+                return Boolean.parseBoolean(flag.asText());
+            }
+        }
+        // Current DingTalk Stream delivery is mention-triggered; omitted flag stays compatible.
+        return true;
     }
 
     private static String textValue(JsonNode payload, String field) {
