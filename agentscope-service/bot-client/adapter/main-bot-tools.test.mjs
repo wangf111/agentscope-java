@@ -21,6 +21,66 @@ test("containsSuspectedSecret catches PAT / API keys / Bearer tokens", () => {
   assert.equal(containsSuspectedSecret({ nested: ["sk-abcdefghijklm"] }), true);
 });
 
+test("handleInternalMainBotToolExecute lets the bot owner train the current non-primary bot", async () => {
+  process.env.BUILDER_INTERNAL_TOKEN = "test-tok";
+  const calls = [];
+  const srv = http.createServer((req, res) => {
+    let raw = "";
+    req.on("data", (c) => (raw += c));
+    req.on("end", () => {
+      calls.push({ method: req.method, url: req.url, body: raw ? JSON.parse(raw) : null });
+      res.writeHead(200, { "Content-Type": "application/json" });
+      if (req.url === "/bot-plaza/home") {
+        res.end(JSON.stringify({ bots: [{ agent_id: "qa-bot", name: "答疑" }], folders: [], groups: [] }));
+        return;
+      }
+      res.end(JSON.stringify({ ok: true }));
+    });
+  });
+  await new Promise((r) => srv.listen(0, "127.0.0.1", r));
+  const port = srv.address().port;
+  try {
+    const owner = mockRes();
+    await handleInternalMainBotToolExecute({
+      req: { headers: { "x-builder-internal-token": "test-tok" } },
+      res: owner.res,
+      readBody: async () => ({
+        sessionId: "s-qa",
+        toolName: "save_bot_memory_item",
+        args: { path: "rules/style.md", content: "只回答知识库问题" },
+      }),
+      json: owner.json,
+      botManagementService: { resolveOwner: async () => ({ userId: "u1", agentId: "qa-bot" }) },
+      store: { state: { primaryBots: { u1: "main-bot" }, profiles: { "qa-bot": { owner_id: "u1" } } } },
+      getUserToken: () => "jwt-u1",
+      adapterBaseUrl: "http://127.0.0.1:" + port,
+    });
+    assert.equal(owner.out.status, 200, JSON.stringify(owner.out.body));
+    assert.equal(calls[1].method, "PUT");
+    assert.equal(calls[1].url, "/bot-plaza/bots/qa-bot/memory/items");
+
+    const visitor = mockRes();
+    await handleInternalMainBotToolExecute({
+      req: { headers: { "x-builder-internal-token": "test-tok" } },
+      res: visitor.res,
+      readBody: async () => ({
+        sessionId: "s-qa",
+        toolName: "save_bot_memory_item",
+        args: { bot: "qa-bot", path: "rules/style.md", content: "hack" },
+      }),
+      json: visitor.json,
+      botManagementService: { resolveOwner: async () => ({ userId: "visitor", agentId: "qa-bot" }) },
+      store: { state: { primaryBots: { visitor: "visitor-main" }, profiles: { "qa-bot": { owner_id: "u1" } } } },
+      getUserToken: () => "jwt-visitor",
+      adapterBaseUrl: "http://127.0.0.1:" + port,
+    });
+    assert.equal(visitor.out.status, 403);
+    assert.match(visitor.out.body.error, /主人/);
+  } finally {
+    srv.close();
+  }
+});
+
 test("handleInternalMainBotToolExecute rejects non-primary Bot and nested delegation with 403", async () => {
   process.env.BUILDER_INTERNAL_TOKEN = "test-tok";
   const m1 = mockRes();
@@ -35,7 +95,7 @@ test("handleInternalMainBotToolExecute rejects non-primary Bot and nested delega
     adapterBaseUrl: "http://127.0.0.1:1",
   });
   assert.equal(m1.out.status, 403);
-  assert.match(m1.out.body.error, /主 Bot/);
+  assert.match(m1.out.body.error, /主人|主 Bot/);
 
   const m2 = mockRes();
   await handleInternalMainBotToolExecute({

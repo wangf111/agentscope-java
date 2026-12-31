@@ -5,6 +5,7 @@ import { resolveAdapterBase } from "./control-plane-base.mjs";
 // 3. 复用 adapter 自身 /bot-plaza/* /schedule/* /api/* 路由，100% 沿用页面 RBAC 与语义
 // 4. 拒绝疑似明文密钥，引导调用 request_credential 安全凭证卡片
 import { internalTokenMatches } from "./bot-management.mjs";
+import { botOwnerIdFromStore, ownerCanTrainSessionBot } from "./owner-bot-train.mjs";
 
 export const MAIN_BOT_TOOL_EXECUTE_PATH = "/internal/main-bot-tools/execute";
 
@@ -1490,6 +1491,7 @@ export async function handleInternalMainBotToolExecute({
   botManagementService,
   store,
   resolvePrimaryBotId,
+  resolveBotOwnerId,
   getUserToken,
   adapterBaseUrl,
 }) {
@@ -1543,9 +1545,28 @@ export async function handleInternalMainBotToolExecute({
       primaryBotId = "";
     }
   }
-  if (!primaryBotId || !agentId || primaryBotId !== agentId) {
-    json(res, 403, { ok: false, error: "管理工具仅对本人的主 Bot 开放" });
+  const isPrimary = Boolean(primaryBotId && agentId && primaryBotId === agentId);
+  let ownerId = botOwnerIdFromStore(store, agentId);
+  if (!ownerId && typeof resolveBotOwnerId === "function") {
+    try {
+      ownerId = String((await resolveBotOwnerId(agentId)) || "").trim();
+    } catch {
+      ownerId = "";
+    }
+  }
+  const train = ownerCanTrainSessionBot({
+    userId,
+    agentId,
+    ownerId,
+    toolName,
+    isPrimary,
+  });
+  if (!train.ok) {
+    json(res, 403, { ok: false, error: train.error || "管理工具仅对本人的主 Bot 开放" });
     return true;
+  }
+  if (train.forceBotId) {
+    args.bot = train.forceBotId;
   }
 
   const userToken = typeof getUserToken === "function" ? getUserToken(userId) : "";

@@ -956,6 +956,46 @@ async function resolvePersistedPrimaryBotId(userId) {
   return String(id || "");
 }
 
+async function resolvePersistedBotOwnerId(agentId) {
+  const id = String(agentId || "").trim();
+  if (!id) return "";
+  if (plazaDb && typeof plazaDb.getBotOwner === "function") {
+    try {
+      const data = await plazaDb.getBotOwner(id);
+      const owner = String(data?.owner_id || "").trim();
+      if (owner) return owner;
+    } catch {}
+  }
+  if (plazaDb && typeof plazaDb.listKV === "function") {
+    try {
+      const kv = await plazaDb.listKV("private_bot_meta");
+      const items = kv?.items && typeof kv.items === "object" ? kv.items : kv;
+      let meta = items?.[id];
+      if (typeof meta === "string" && meta.trim().startsWith("{")) {
+        try { meta = JSON.parse(meta); } catch {}
+      }
+      const owner = String(meta?.owner_id || "").trim();
+      if (owner) return owner;
+    } catch {}
+  }
+  if (plazaDb && typeof plazaDb.listPortalListings === "function") {
+    try {
+      const data = await plazaDb.listPortalListings({ includeArchived: true });
+      const items = Array.isArray(data?.items) ? data.items : Array.isArray(data) ? data : [];
+      const hit = items.find((item) => String(item?.public_agent_id || item?.agent_id || "") === id);
+      const owner = String(hit?.publisher_id || hit?.owner_id || "").trim();
+      if (owner) return owner;
+    } catch {}
+  }
+  try {
+    const detail = await getAgent(await getAistioAdminToken(), id);
+    const labels = detail?.catalog?.labels && typeof detail.catalog.labels === "object" ? detail.catalog.labels : {};
+    const owner = String(labels["plaza.owner_id"] || "").trim();
+    if (owner) return owner;
+  } catch {}
+  return "";
+}
+
 // M3：凭证卡片保存后，向原会话发送一条内部续跑消息（前端隐藏），由智能体调用 test_global_connector 并在同一会话汇报结果。
 async function continueCredentialFormInSession(user, sessionId, info) {
   const sid = String(sessionId || "").trim();
@@ -1000,7 +1040,7 @@ async function handle(req, res) {
 
   // 数据面内部调用（X-Builder-Internal-Token 鉴权），必须在浏览器登录校验之前处理。
   if (pathname === TOOL_APPROVAL_EVALUATE_PATH && method === "POST") {
-    await handleInternalToolApprovalEvaluate({ req, res, readBody: readJson, json, botManagementService, store, resolvePrimaryBotId: resolvePersistedPrimaryBotId });
+    await handleInternalToolApprovalEvaluate({ req, res, readBody: readJson, json, botManagementService, store, resolvePrimaryBotId: resolvePersistedPrimaryBotId, resolveBotOwnerId: resolvePersistedBotOwnerId });
     return;
   }
   if (pathname === MAIN_BOT_TOOL_EXECUTE_PATH && method === "POST") {
@@ -1012,6 +1052,7 @@ async function handle(req, res) {
       botManagementService,
       store,
       resolvePrimaryBotId: resolvePersistedPrimaryBotId,
+      resolveBotOwnerId: resolvePersistedBotOwnerId,
       getUserToken: (uid) => usersById.get(String(uid))?.token || "",
       adapterBaseUrl: resolveAdapterBase(req),
     });

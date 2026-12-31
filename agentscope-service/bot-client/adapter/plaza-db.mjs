@@ -174,6 +174,9 @@ export class PlazaDbClient {
   reviewPortalSubmission(submissionId, payload) {
     return this.request("POST", `/bot-submissions/${encodeURIComponent(submissionId)}/review`, payload);
   }
+  getBotOwner(agentId) {
+    return this.request("GET", `/bots/${encodeURIComponent(agentId)}/owner`);
+  }
   listPortalListings({ q = "", category = "", includeArchived = false } = {}) {
     const qs = new URLSearchParams();
     if (q) qs.set("q", q);

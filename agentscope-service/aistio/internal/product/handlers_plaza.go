@@ -167,6 +167,7 @@ func (s *Server) registerPlaza(r gin.IRouter) {
 		p.GET("/kv/:ns", s.plazaListKV)
 		p.PUT("/kv/:ns/:key", s.plazaPutKV)
 		p.DELETE("/kv/:ns/:key", s.plazaDeleteKV)
+		p.GET("/bots/:agentId/owner", s.plazaGetBotOwner)
 
 		p.GET("/prefs/:userId", s.plazaListUserPrefs)
 		p.GET("/prefs/:userId/:agentId", s.plazaGetUserPref)

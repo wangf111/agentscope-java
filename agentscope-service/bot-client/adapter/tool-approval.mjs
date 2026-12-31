@@ -2,6 +2,7 @@ import { resolveControlPlaneBase } from "./control-plane-base.mjs";
 // M2 审批框架：adapter 路由与数据面内部评估代理。
 // 所有工具调用均经 resolveOwner 按会话真实用户鉴权，绝不信任模型参数里的用户身份。
 import { internalTokenMatches } from "./bot-management.mjs";
+import { botOwnerIdFromStore } from "./owner-bot-train.mjs";
 
 export const TOOL_APPROVAL_EVALUATE_PATH = "/internal/bot-management/tool-approval/evaluate";
 
@@ -47,6 +48,7 @@ export async function handleInternalToolApprovalEvaluate({
   botManagementService,
   store,
   resolvePrimaryBotId,
+  resolveBotOwnerId,
 }) {
   const provided = String(req.headers["x-builder-internal-token"] || "");
   if (!internalTokenMatches(provided, internalToken())) {
@@ -80,6 +82,7 @@ export async function handleInternalToolApprovalEvaluate({
   const userId = String(ownerInfo?.userId || "").trim();
   const agentId = String(ownerInfo?.agentId || "").trim();
   let isMainBot = false;
+  let isBotOwner = false;
   if (userId && agentId && store) {
     const primaryMap = store.state?.primaryBots || {};
     let primaryId = String(primaryMap[userId] || "").trim();
@@ -97,6 +100,15 @@ export async function handleInternalToolApprovalEvaluate({
       const prof = store.state?.profiles?.[agentId];
       isMainBot = Boolean(prof?.isPrimaryBot || prof?.is_primary_bot || prof?.primaryOwnerId === userId);
     }
+    let ownerId = botOwnerIdFromStore(store, agentId);
+    if (!ownerId && typeof resolveBotOwnerId === "function") {
+      try {
+        ownerId = String((await resolveBotOwnerId(agentId)) || "").trim();
+      } catch {
+        ownerId = "";
+      }
+    }
+    isBotOwner = Boolean(ownerId && ownerId === userId);
   }
 
   const evalPayload = {
@@ -111,6 +123,7 @@ export async function handleInternalToolApprovalEvaluate({
     resourceScope: String(body.resourceScope || "personal"),
     botVisibility: String(body.botVisibility || "private"),
     isMainBot,
+    isBotOwner,
     isDelegated,
     argsSummary: body.argsSummary || {},
   };

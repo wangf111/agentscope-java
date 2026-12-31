@@ -730,6 +730,7 @@ type evaluateToolApprovalReq struct {
 	ResourceScope   string         `json:"resourceScope"`
 	BotVisibility   string         `json:"botVisibility"`
 	IsMainBot       bool           `json:"isMainBot"`
+	IsBotOwner      bool           `json:"isBotOwner"`
 	IsDelegated     bool           `json:"isDelegated"`
 	ArgsSummary     map[string]any `json:"argsSummary"`
 }
@@ -776,9 +777,10 @@ func (s *Server) internalEvaluateToolApproval(c *gin.Context) {
 		c.JSON(http.StatusOK, gin.H{"decision": "deny", "source": "guard", "reason": "派活子会话不允许调用管理工具", "displayName": displayName, "impactScope": impactScope, "hardBoundary": false})
 		return
 	}
-	if !req.IsMainBot {
-		s.recordAuditFromContext(c, uid, "tool_approval.denied", "tool", req.ToolName, "denied", "runtime", map[string]any{"reason": "non_main_bot", "sessionId": req.SessionID})
-		c.JSON(http.StatusOK, gin.H{"decision": "deny", "source": "guard", "reason": "管理工具仅对本人的主 Bot 开放", "displayName": displayName, "impactScope": impactScope, "hardBoundary": false})
+	if !ownerMayTrainCurrentBot(req.IsMainBot, req.IsBotOwner, req.ToolName) {
+		reason := ownerTrainDenyReason(req.IsBotOwner, req.ToolName)
+		s.recordAuditFromContext(c, uid, "tool_approval.denied", "tool", req.ToolName, "denied", "runtime", map[string]any{"reason": "non_main_bot", "sessionId": req.SessionID, "isBotOwner": req.IsBotOwner})
+		c.JSON(http.StatusOK, gin.H{"decision": "deny", "source": "guard", "reason": reason, "displayName": displayName, "impactScope": impactScope, "hardBoundary": false})
 		return
 	}
 
