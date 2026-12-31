@@ -91,7 +91,13 @@ function mergeAssistantPair(prev: ChatMessageLike, next: ChatMessageLike): ChatM
     }
     merged.push(block);
   }
-  return { ...prev, content: merged };
+  const startedAt = prev.started_at || prev.created_at || next.started_at || "";
+  const endedAt = next.ended_at || next.created_at || prev.ended_at || prev.created_at || "";
+  const startMs = Date.parse(String(startedAt || ""));
+  const endMs = Date.parse(String(endedAt || ""));
+  const durationMs =
+    Number.isFinite(startMs) && Number.isFinite(endMs) && endMs >= startMs ? endMs - startMs : (next.durationMs ?? prev.durationMs ?? null);
+  return { ...prev, content: merged, started_at: startedAt, ended_at: endedAt, created_at: endedAt || prev.created_at, durationMs };
 }
 
 /**

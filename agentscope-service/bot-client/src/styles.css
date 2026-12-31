@@ -713,6 +713,20 @@ img { display: block; }
 /* --- Thinking / Reasoning Trace --- */
 .think { margin: 0 0 8px; }
 .think:last-child { margin-bottom: 0; }
+.think-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.turn-duration {
+  color: var(--text-2);
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
 .think-toggle {
   display: inline-flex;
   align-items: center;

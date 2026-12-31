@@ -3,6 +3,28 @@ import { describe, it } from "node:test";
 import { createStreamTranslator, eventsToMessages, isRunning } from "./src/javaChat.ts";
 import { mergeSessionEventPages, sessionEventsPath } from "./src/sessionEvents.ts";
 
+describe("javaChat turn duration", () => {
+  it("records wall-clock duration from the user message to the final reply", () => {
+    const messages = eventsToMessages([
+      { id: 1, seq: 1, eventType: "user.message", content: "导出项目", occurredAt: "2026-12-31T15:42:58.000Z" },
+      { id: 2, seq: 2, eventType: "agent.tool_use", toolName: "execute", occurredAt: "2026-12-31T15:43:02.000Z" },
+      { id: 3, seq: 3, eventType: "agent.message", content: "生成完成", occurredAt: "2026-12-31T15:43:31.000Z" },
+      { id: 4, seq: 4, eventType: "session.status_idle", occurredAt: "2026-12-31T15:43:31.000Z" },
+    ]);
+    assert.equal(messages[1].started_at, "2026-12-31T15:42:58.000Z");
+    assert.equal(messages[1].ended_at, "2026-12-31T15:43:31.000Z");
+    assert.equal(messages[1].durationMs, 33000);
+  });
+
+  it("does not invent a duration when timestamps are missing", () => {
+    const messages = eventsToMessages([
+      { id: 1, seq: 1, eventType: "user.message", content: "你好" },
+      { id: 2, seq: 2, eventType: "agent.message", content: "你好" },
+    ]);
+    assert.equal(messages[1].durationMs, null);
+  });
+});
+
 describe("javaChat confirmation mapping", () => {
   const pending = [
     { id: 1, seq: 1, eventType: "user.message", content: "发起oa申请", occurredAt: "t1" },

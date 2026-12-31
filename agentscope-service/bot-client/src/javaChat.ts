@@ -1,3 +1,5 @@
+import { durationBetweenMs } from "./turnDuration.ts";
+
 function visiblePersonaUserText(text: string): string {
   const value = String(text || "");
   if (!value.includes("[[BOT_PERSONA_SETUP]]")) return value;
@@ -75,14 +77,24 @@ export function eventsToMessages(events: any[]): any[] {
     return content;
   };
 
+  let turnStartedAt = "";
+  let turnEndedAt = "";
+  const markTurnTime = (event: any) => {
+    if (event?.occurredAt) turnEndedAt = String(event.occurredAt);
+  };
+
   const flush = () => {
     if (!pending && !thinking && !tools.length && !confirmations.length) return;
+    const endedAt = turnEndedAt || pending?.created_at || "";
     messages.push({
       id: pending?.id || `assistant-${messages.length + 1}`,
       role: "assistant",
       name: "assistant",
       content: assistantContent(),
-      created_at: pending?.created_at || "",
+      created_at: endedAt,
+      started_at: turnStartedAt,
+      ended_at: endedAt,
+      durationMs: durationBetweenMs(turnStartedAt, endedAt),
     });
     pending = null;
     thinking = "";
@@ -94,6 +106,8 @@ export function eventsToMessages(events: any[]): any[] {
     const type = event?.eventType;
     if (type === "user.message") {
       flush();
+      turnStartedAt = event.occurredAt || "";
+      turnEndedAt = turnStartedAt;
       messages.push({
         id: String(event.id || event.seq),
         role: "user",
@@ -103,6 +117,7 @@ export function eventsToMessages(events: any[]): any[] {
       });
       continue;
     }
+    markTurnTime(event);
     if (type === "agent.thinking") {
       thinking = String(event.content || thinking);
       continue;

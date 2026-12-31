@@ -58,6 +58,11 @@ import {
   type ToolStep,
 } from "./toolSteps";
 import {
+  lastUserStartedAt,
+  liveTurnDurationMs,
+  turnDurationLabel,
+} from "./turnDuration";
+import {
   mergeConsecutiveAssistantMessages,
   persistedCurrentTurnContent,
   suppressedHistoryBubbleIndexes,
@@ -152,6 +157,7 @@ function BotBubble({
   liveToolSteps,
   hideToolSteps,
   running,
+  durationMs,
   onRetry,
   onOpenFile,
   busyFile,
@@ -163,6 +169,7 @@ function BotBubble({
   liveToolSteps?: ToolStep[];
   hideToolSteps?: boolean;
   running?: boolean;
+  durationMs?: number | null;
   onRetry?: () => void;
   onOpenFile?: (filename: string) => void;
   busyFile?: string;
@@ -172,6 +179,7 @@ function BotBubble({
   const toolSteps = liveToolSteps ?? (hideToolSteps ? [] : toolStepsFromContent(content));
   const text = naturalizeAssistantText(liveText ?? textOf(content));
   const turnErrors = running ? [] : errorBlocksOf(content);
+  const durationText = turnDurationLabel(durationMs, Boolean(running));
   const [open, setOpen] = useState(Boolean(running));
 
   useEffect(() => {
@@ -180,18 +188,23 @@ function BotBubble({
 
   return (
     <div className={`bubble bot${running ? " live" : ""}`}>
-      {thinking || running ? (
+      {thinking || running || durationText ? (
         <div className={`think${open ? " open" : ""}`}>
-          <button
-            type="button"
-            className="think-toggle"
-            onClick={() => setOpen((value) => !value)}
-          >
-            <span className="think-dot" />
-            <span>{running ? "正在思考" : "思考过程"}</span>
-            <span className="think-caret">{open ? "▾" : "▸"}</span>
-          </button>
-          {open ? (
+          <div className="think-head">
+            {thinking || running ? (
+              <button
+                type="button"
+                className="think-toggle"
+                onClick={() => setOpen((value) => !value)}
+              >
+                <span className="think-dot" />
+                <span>{running ? "正在思考" : "思考过程"}</span>
+                <span className="think-caret">{open ? "▾" : "▸"}</span>
+              </button>
+            ) : null}
+            {durationText ? <span className="turn-duration">{durationText}</span> : null}
+          </div>
+          {open && (thinking || running) ? (
             <div className="think-body">
               {thinking || (running ? "正在组织回复…" : "")}
             </div>
@@ -964,6 +977,8 @@ function BotChat({
     }
   }
   const [running, setRunning] = useState(false);
+  const [turnStartedAt, setTurnStartedAt] = useState("");
+  const [nowMs, setNowMs] = useState(() => Date.now());
   const [interrupting, setInterrupting] = useState(false);
   const [liveThinking, setLiveThinking] = useState("");
   const [liveText, setLiveText] = useState("");
@@ -1063,6 +1078,7 @@ function BotChat({
         await api.readInbox("bot", agentId).catch(() => undefined);
       }
       if (!data.is_running) {
+        setTurnStartedAt("");
         void refreshMemoryNotices(sessionRef.current);
       }
       return next;
@@ -1070,6 +1086,13 @@ function BotChat({
     void refreshMemoryNotices("");
     return [];
   }
+
+  useEffect(() => {
+    if (!running) return;
+    setNowMs(Date.now());
+    const timer = window.setInterval(() => setNowMs(Date.now()), 1000);
+    return () => window.clearInterval(timer);
+  }, [running]);
 
   useEffect(() => {
     sessionRef.current = "";
@@ -1269,6 +1292,8 @@ function BotChat({
     setSending(true);
     turnBaselineIdsRef.current = new Set(messages.map((msg) => String(msg?.id ?? "")));
     setBusy(true);
+    setTurnStartedAt(new Date().toISOString());
+    setNowMs(Date.now());
     setLiveThinking("");
     setLiveText("");
     setLiveToolSteps([]);
@@ -1300,6 +1325,8 @@ function BotChat({
     setSending(true);
     turnBaselineIdsRef.current = new Set(messages.map((msg) => String(msg?.id ?? "")));
     setBusy(true);
+    setTurnStartedAt(new Date().toISOString());
+    setNowMs(Date.now());
     setLiveThinking("");
     setLiveText("");
     setLiveToolSteps([]);
@@ -1429,6 +1456,10 @@ function BotChat({
     liveToolSteps.length || !currentTurnSuppressed.size
       ? liveToolSteps
       : toolStepsFromContent(persistedTurn.tools.map((tool) => ({ ...tool, type: "tool" })));
+  const liveStartedAt = turnStartedAt || lastUserStartedAt(messages);
+  const liveDurationMs = running || liveThinking || liveText || liveToolSteps.length
+    ? liveTurnDurationMs(liveStartedAt, nowMs)
+    : null;
   return (
     <>
       <div className="chat-top bot-chat-top">
@@ -1487,6 +1518,7 @@ function BotChat({
                     <BotBubble
                       content={msg.content}
                       hideToolSteps={running && liveToolSteps.length > 0 && index === messages.length - 1}
+                      durationMs={typeof msg.durationMs === "number" ? msg.durationMs : null}
                       onRetry={index === messages.length - 1 ? () => void retryLastTurn() : undefined}
                       onOpenFile={(filename) => void openWorkspaceFile(filename)}
                       busyFile={busyFile}
@@ -1653,6 +1685,7 @@ function BotChat({
                     liveText={liveTextShown}
                     liveToolSteps={liveToolStepsShown}
                     running={running}
+                    durationMs={liveDurationMs}
                     onOpenFile={(filename) => void openWorkspaceFile(filename)}
                     busyFile={busyFile}
                     fileError={fileError}
