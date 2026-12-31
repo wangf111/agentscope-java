@@ -50,7 +50,7 @@ export function ChannelEditorModal({
   onSave: () => void;
   onNotice?: (notice: ChannelNotice | null) => void;
 }) {
-  const [step, setStep] = useState<1 | 2>(1);
+  const [step, setStep] = useState<1 | 2 | 3>(1);
   const [showMore, setShowMore] = useState(false);
 
   useEffect(() => {
@@ -79,7 +79,7 @@ export function ChannelEditorModal({
 
   const goNext = () => {
     const error = validateChannelWizardStep({
-      step: 1,
+      step,
       editing,
       defaultAgentId: form.defaultAgentId,
       appKey: form.appKey,
@@ -90,8 +90,15 @@ export function ChannelEditorModal({
       return;
     }
     onNotice?.(null);
-    setStep(2);
+    setStep((prev) => (prev === 1 ? 2 : 3));
   };
+
+  const stepHint =
+    step === 1
+      ? "先选由哪个 Bot 来接待钉钉里的提问。"
+      : step === 2
+        ? "到钉钉开放平台，复制这个应用的 App Key 和 App Secret。"
+        : "再决定群里怎么提问，以及回答时用谁的资料。";
 
   return (
     <div className="cc-modal-backdrop" role="presentation" onClick={() => !saving && onClose()}>
@@ -105,16 +112,13 @@ export function ChannelEditorModal({
         <header className="cc-modal-head">
           <div>
             <h2 id="cc-channel-editor-title" className="cc-modal-title">
-              {editing ? "编辑钉钉通道" : "新增钉钉通道"}
+              {editing ? "设置机器人" : "接入机器人"}
             </h2>
-            <p className="cc-modal-subtitle">
-              {step === 1
-                ? "先填写接待 Bot 和钉钉凭证。"
-                : "再确认群聊接待方式，然后保存。"}
-            </p>
+            <p className="cc-modal-subtitle">{stepHint}</p>
             <div className="cc-wizard-steps" aria-label="填写步骤">
-              <span className={`cc-wizard-step${step === 1 ? " is-active" : ""}`}>1 接入</span>
-              <span className={`cc-wizard-step${step === 2 ? " is-active" : ""}`}>2 接待</span>
+              <span className={`cc-wizard-step${step === 1 ? " is-active" : ""}`}>1 选 Bot</span>
+              <span className={`cc-wizard-step${step === 2 ? " is-active" : ""}`}>2 填凭证</span>
+              <span className={`cc-wizard-step${step === 3 ? " is-active" : ""}`}>3 接待方式</span>
             </div>
           </div>
           <button type="button" className="cc-modal-close" aria-label="关闭" disabled={saving} onClick={onClose}>
@@ -125,29 +129,32 @@ export function ChannelEditorModal({
         <div className="cc-modal-body">
           {step === 1 ? (
             <section className="cc-modal-section">
+              <div className="cc-field cc-field--full">
+                <label htmlFor="cc-default-bot">哪个 Bot 来接待</label>
+                <select
+                  id="cc-default-bot"
+                  className="cc-select"
+                  value={form.defaultAgentId}
+                  onChange={(e) => setForm({ defaultAgentId: e.target.value })}
+                >
+                  <option value="">请选择 Bot</option>
+                  {bots.map((b) => (
+                    <option key={b.agent_id} value={b.agent_id}>
+                      {b.name}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            </section>
+          ) : step === 2 ? (
+            <section className="cc-modal-section">
               <div className="cc-form-grid">
-                <div className="cc-field cc-field--full">
-                  <label htmlFor="cc-default-bot">默认接待 Bot</label>
-                  <select
-                    id="cc-default-bot"
-                    className="cc-select"
-                    value={form.defaultAgentId}
-                    onChange={(e) => setForm({ defaultAgentId: e.target.value })}
-                  >
-                    <option value="">请选择默认 Bot</option>
-                    {bots.map((b) => (
-                      <option key={b.agent_id} value={b.agent_id}>
-                        {b.name}
-                      </option>
-                    ))}
-                  </select>
-                </div>
                 <div className="cc-field">
                   <label htmlFor="cc-app-key">App Key{editing ? "（留空保持不变）" : ""}</label>
                   <input
                     id="cc-app-key"
                     className="cc-input"
-                    placeholder={editing ? "已加密存储，留空则不改" : "输入钉钉应用 App Key"}
+                    placeholder={editing ? "已保存，留空则不改" : "粘贴钉钉应用 App Key"}
                     value={form.appKey}
                     onChange={(e) => setForm({ appKey: e.target.value })}
                   />
@@ -159,7 +166,7 @@ export function ChannelEditorModal({
                     type="password"
                     autoComplete="new-password"
                     className="cc-input"
-                    placeholder={editing ? "已加密存储，留空则不改" : "输入钉钉应用 App Secret"}
+                    placeholder={editing ? "已保存，留空则不改" : "粘贴钉钉应用 App Secret"}
                     value={form.appSecret}
                     onChange={(e) => setForm({ appSecret: e.target.value })}
                   />
@@ -177,8 +184,8 @@ export function ChannelEditorModal({
                       onChange={(e) => setForm({ allowGroupChat: e.target.checked })}
                     />
                     <span>
-                      <strong>允许群聊 @Bot</strong>
-                      <em>群成员 @ 机器人后即可提问。</em>
+                      <strong>群里可以 @ 机器人提问</strong>
+                      <em>同事在群里 @ 它，就能直接问。</em>
                     </span>
                   </label>
                   <label className="cc-policy">
@@ -188,8 +195,8 @@ export function ChannelEditorModal({
                       onChange={(e) => setForm({ autoAnswerFromKnowledge: e.target.checked })}
                     />
                     <span>
-                      <strong>知识库命中时免 @ 自动回答</strong>
-                      <em>未 @ 时，只有知识库能明确回答才回复。需要先完成个人钉钉 DWS 授权，并选择要监听的群。</em>
+                      <strong>指定群里可以不 @ 也回答</strong>
+                      <em>没 @ 时，只有知识库能明确回答才会回复。需要先连接你的钉钉，并选出要监听的群。</em>
                     </span>
                   </label>
                 </div>
@@ -206,7 +213,7 @@ export function ChannelEditorModal({
                   }
                 />
                 <div className="cc-field">
-                  <label>数据范围</label>
+                  <label>回答时用谁的资料</label>
                   <div className="cc-policy-list">
                     <label className="cc-policy">
                       <input
@@ -216,8 +223,8 @@ export function ChannelEditorModal({
                         onChange={() => setForm({ dataScopeMode: "shared" })}
                       />
                       <span>
-                        <strong>公共</strong>
-                        <em>所有人共用这个 Bot 的公开资料。</em>
+                        <strong>大家共用这个 Bot 的公开资料</strong>
+                        <em>适合全员答疑。所有人看到的资料范围一样。</em>
                       </span>
                     </label>
                     <label className="cc-policy">
@@ -228,32 +235,20 @@ export function ChannelEditorModal({
                         onChange={() => setForm({ dataScopeMode: "caller" })}
                       />
                       <span>
-                        <strong>按对话人</strong>
-                        <em>按当前发言人的权限查数。未绑定需先绑定。</em>
+                        <strong>按提问的人来查</strong>
+                        <em>适合数字员工。按当前发言人自己的权限查资料。</em>
                       </span>
                     </label>
                     {form.dataScopeMode === "" ? (
                       <label className="cc-policy">
                         <input type="radio" name="cc-data-scope" checked readOnly />
                         <span>
-                          <strong>保持当前规则</strong>
-                          <em>这个通道还没单独设置数据范围，继续按原来的规则运行。</em>
+                          <strong>保持现在的规则</strong>
+                          <em>这个机器人还没单独设置资料范围，继续按原来的规则运行。</em>
                         </span>
                       </label>
                     ) : null}
                   </div>
-                </div>
-                <div className="cc-field">
-                  <label htmlFor="cc-card-tpl">AI 卡片模板 ID（选填）</label>
-                  <input
-                    id="cc-card-tpl"
-                    className="cc-input"
-                    placeholder="没有模板可留空"
-                    value={form.progress.aiCardTemplateId}
-                    onChange={(e) =>
-                      setForm({ progress: { ...form.progress, aiCardTemplateId: e.target.value } })
-                    }
-                  />
                 </div>
               </section>
 
@@ -268,6 +263,18 @@ export function ChannelEditorModal({
                   </button>
                   {showMore ? (
                     <div className="cc-more-panel">
+                      <div className="cc-field">
+                        <label htmlFor="cc-card-tpl">AI 卡片模板 ID（选填）</label>
+                        <input
+                          id="cc-card-tpl"
+                          className="cc-input"
+                          placeholder="没有模板可留空"
+                          value={form.progress.aiCardTemplateId}
+                          onChange={(e) =>
+                            setForm({ progress: { ...form.progress, aiCardTemplateId: e.target.value } })
+                          }
+                        />
+                      </div>
                       <div className="cc-field">
                         <label htmlFor="cc-robot-code">Robot Code</label>
                         <input
@@ -286,7 +293,7 @@ export function ChannelEditorModal({
                             onChange={(e) => setForm({ allowUnboundDm: e.target.checked })}
                           />
                           <span>
-                            <strong>允许未绑定私聊</strong>
+                            <strong>未绑定的人也可以私聊</strong>
                           </span>
                         </label>
                         <label className={`cc-policy${defaultIsPrivate ? " is-disabled" : ""}`}>
@@ -297,22 +304,22 @@ export function ChannelEditorModal({
                             onChange={(e) => setForm({ allowUnboundGroup: e.target.checked })}
                           />
                           <span>
-                            <strong>允许未绑定群成员提问</strong>
+                            <strong>未绑定的群成员也可以提问</strong>
                           </span>
                         </label>
                       </div>
                       <div className="cc-field">
-                        <label htmlFor="cc-group-whitelist">群聊白名单</label>
+                        <label htmlFor="cc-group-whitelist">只允许这些群提问（选填）</label>
                         <input
                           id="cc-group-whitelist"
                           className="cc-input"
-                          placeholder="可选，逗号分隔；留空则不限制群"
+                          placeholder="留空则不限制群"
                           value={form.allowedGroupIdsText}
                           onChange={(e) => setForm({ allowedGroupIdsText: e.target.value })}
                         />
                       </div>
                       <div className="cc-route-head">
-                        <strong>按群路由</strong>
+                        <strong>某个群交给另一个 Bot</strong>
                         <button
                           type="button"
                           className="soft-btn"
@@ -333,7 +340,7 @@ export function ChannelEditorModal({
                         <div key={idx} className="cc-route-row">
                           <input
                             className="cc-input"
-                            placeholder="钉钉群 openConversationId"
+                            placeholder="群会话编号"
                             value={row.openConversationId}
                             onChange={(e) =>
                               onChange((prev) => ({
@@ -356,7 +363,7 @@ export function ChannelEditorModal({
                               }))
                             }
                           >
-                            <option value="">选择目标 Bot</option>
+                            <option value="">选择 Bot</option>
                             {bots.map((b) => (
                               <option key={b.agent_id} value={b.agent_id}>
                                 {b.name}
@@ -410,13 +417,22 @@ export function ChannelEditorModal({
                 下一步
               </button>
             </>
-          ) : (
+          ) : step === 2 ? (
             <>
               <button type="button" className="soft-btn" disabled={saving} onClick={() => setStep(1)}>
                 上一步
               </button>
+              <button type="button" className="cc-btn-primary" disabled={saving} onClick={goNext}>
+                下一步
+              </button>
+            </>
+          ) : (
+            <>
+              <button type="button" className="soft-btn" disabled={saving} onClick={() => setStep(2)}>
+                上一步
+              </button>
               <button type="button" className="cc-btn-primary" disabled={saving} onClick={onSave}>
-                {saving ? "保存中…" : editing ? "保存修改" : "创建"}
+                {saving ? "保存中…" : editing ? "保存" : "完成接入"}
               </button>
             </>
           )}

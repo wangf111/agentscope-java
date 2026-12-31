@@ -60,6 +60,7 @@ export function ChannelAutoAnswerFields({
   const [query, setQuery] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const [showManual, setShowManual] = useState(false);
 
   const ready = dwsReady(account);
 
@@ -90,7 +91,7 @@ export function ChannelAutoAnswerFields({
         const acct = await refreshAccount();
         if (!cancelled && dwsReady(acct)) await refreshGroups();
       } catch (err: any) {
-        if (!cancelled) setError(err?.message || "读取 DWS 授权状态失败");
+        if (!cancelled) setError(err?.message || "读取钉钉连接状态失败");
       }
     })();
     return () => {
@@ -126,16 +127,16 @@ export function ChannelAutoAnswerFields({
   return (
     <div className="cc-auto-answer">
       <div className="cc-auto-answer-status">
-        <strong>个人钉钉 DWS 授权</strong>
+        <strong>连接你的钉钉</strong>
         {ready ? (
-          <em>已连接{account?.displayName ? `：${account.displayName}` : ""}。免 @ 读群将使用你本人的 DWS 分身。</em>
+          <em>已连接{account?.displayName ? `：${account.displayName}` : ""}。免 @ 读群会用你本人的钉钉。</em>
         ) : (
           <em>
             {account?.emergencyStopped
-              ? "DWS 分身已暂停，恢复后才能读取群消息。"
+              ? "分身已暂停，恢复后才能读取群消息。"
               : account?.status === "authorizing"
-                ? "正在等待扫码授权。"
-                : "免 @ 自动回答需要先完成个人钉钉 DWS 分身授权。"}
+                ? "正在等待扫码。"
+                : "不 @ 也回答，需要先用手机钉钉扫码连接。"}
           </em>
         )}
         {!ready ? (
@@ -150,13 +151,13 @@ export function ChannelAutoAnswerFields({
                 const res = await dwsReq<any>("POST", "/login/start", {});
                 setLoginInfo(res.login || null);
               } catch (err: any) {
-                setError(err?.message || "发起扫码授权失败");
+                setError(err?.message || "发起扫码失败");
               } finally {
                 setBusy(false);
               }
             }}
           >
-            去扫码授权
+            扫码连接
           </button>
         ) : null}
         {loginInfo?.verificationUriComplete || loginInfo?.verificationUri ? (
@@ -167,27 +168,46 @@ export function ChannelAutoAnswerFields({
       </div>
 
       <div className="cc-field">
-        <label htmlFor="cc-auto-bot-name">机器人在群里的显示名</label>
+        <label htmlFor="cc-auto-bot-name">群里看到的机器人名字</label>
         <input
           id="cc-auto-bot-name"
           className="cc-input"
           disabled={disabled || !ready}
-          placeholder="例如群里看到的机器人名称"
+          placeholder="和钉钉群里显示的名字保持一致"
           value={botName}
           onChange={(e) => onChange({ botName: e.target.value })}
         />
       </div>
 
       <div className="cc-field">
-        <label htmlFor="cc-auto-group-search">免 @ 生效群</label>
+        <label htmlFor="cc-auto-group-search">哪些群可以不 @ 提问</label>
         <input
           id="cc-auto-group-search"
           className="cc-input"
           disabled={disabled || !ready}
-          placeholder={ready ? "搜索群名" : "请先完成 DWS 授权"}
+          placeholder={ready ? "搜索群名" : "请先连接钉钉"}
           value={query}
           onChange={(e) => setQuery(e.target.value)}
         />
+        {groups.length > 0 ? (
+          <div className="cc-selected-groups">
+            {groups.map((group) => (
+              <button
+                key={group.conversationId}
+                type="button"
+                className="cc-selected-group"
+                disabled={disabled || !ready}
+                onClick={() =>
+                  onChange({
+                    groups: groups.filter((item) => item.conversationId !== group.conversationId),
+                  })
+                }
+              >
+                {group.name || "未命名群"} ×
+              </button>
+            ))}
+          </div>
+        ) : null}
         <div className="cc-auto-group-list">
           {filtered.map((group) => (
             <label key={group.conversationId} className={`cc-policy${ready ? "" : " is-disabled"}`}>
@@ -203,40 +223,49 @@ export function ChannelAutoAnswerFields({
                 }}
               />
               <span>
-                <strong>{group.name || group.conversationId}</strong>
-                <em>{group.conversationId}</em>
+                <strong>{group.name || "未命名群"}</strong>
               </span>
             </label>
           ))}
-          {ready && filtered.length === 0 ? <div className="cc-hint">没有匹配的群。可在下方手动填写会话 ID。</div> : null}
+          {ready && filtered.length === 0 ? <div className="cc-hint">没有找到这个群。可以在下方手动添加。</div> : null}
         </div>
-        <div className="cc-auto-manual">
-          <input
-            className="cc-input"
-            disabled={disabled || !ready}
-            placeholder="找不到群时，填写 openConversationId"
-            value={manualId}
-            onChange={(e) => setManualId(e.target.value)}
-          />
-          <button
-            type="button"
-            className="soft-btn"
-            disabled={disabled || !ready || !manualId.trim()}
-            onClick={() => {
-              const conversationId = manualId.trim();
-              if (!selectedIds.has(conversationId)) {
-                onChange({ groups: [...groups, { conversationId, name: conversationId }] });
-              }
-              setManualId("");
-            }}
-          >
-            添加
-          </button>
-        </div>
+        <button
+          type="button"
+          className="cc-more-toggle"
+          disabled={disabled || !ready}
+          onClick={() => setShowManual((v) => !v)}
+        >
+          {showManual ? "收起手动添加" : "列表里找不到这个群？"}
+        </button>
+        {showManual ? (
+          <div className="cc-auto-manual">
+            <input
+              className="cc-input"
+              disabled={disabled || !ready}
+              placeholder="填写群会话编号"
+              value={manualId}
+              onChange={(e) => setManualId(e.target.value)}
+            />
+            <button
+              type="button"
+              className="soft-btn"
+              disabled={disabled || !ready || !manualId.trim()}
+              onClick={() => {
+                const conversationId = manualId.trim();
+                if (!selectedIds.has(conversationId)) {
+                  onChange({ groups: [...groups, { conversationId, name: conversationId }] });
+                }
+                setManualId("");
+              }}
+            >
+              添加
+            </button>
+          </div>
+        ) : null}
         {groups.length > 0 ? (
-          <div className="cc-hint">已选 {groups.length} 个群。配置人必须已在这些群里，否则读不到消息。</div>
+          <div className="cc-hint">已选 {groups.length} 个群。你需要已经在这些群里，否则读不到消息。</div>
         ) : (
-          <div className="cc-hint">请至少选择一个群。未选群时不能开启免 @ 自动回答。</div>
+          <div className="cc-hint">请至少选择一个群。</div>
         )}
       </div>
       {error ? <div className="cc-hint">{error}</div> : null}
@@ -246,8 +275,8 @@ export function ChannelAutoAnswerFields({
 
 export function autoAnswerReady(enabled: boolean, groups: AutoAnswerGroup[], botName: string, dwsConnected: boolean): string | null {
   if (!enabled) return null;
-  if (!dwsConnected) return "开启免 @ 自动回答前，请先完成个人钉钉 DWS 分身授权。";
-  if (!botName.trim()) return "开启免 @ 自动回答前，请填写机器人在群里的显示名。";
-  if (!groups.length) return "开启免 @ 自动回答前，请先选择要监听的群。";
+  if (!dwsConnected) return "开启免 @ 提问前，请先连接你的钉钉。";
+  if (!botName.trim()) return "请填写群里看到的机器人名字。";
+  if (!groups.length) return "请至少选择一个要监听的群。";
   return null;
 }

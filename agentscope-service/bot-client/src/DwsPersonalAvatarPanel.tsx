@@ -2,14 +2,13 @@ import React, { useEffect, useMemo, useState } from "react";
 import { getToken } from "./api";
 import { QrCodeSvg } from "./QrCodeSvg";
 import {
-  actionModeLabel,
   buildDefaultDwsRouteName,
   describeDwsSchedule,
   formatBeijingTime,
-  triggerSourceLabel,
   type DwsScheduleConfig,
   type DwsScheduleMode,
 } from "./dwsSchedule";
+import { dwsRuleSentence, dwsStatusLabel } from "./channelCenterCopy";
 
 type BinaryStatus = {
   available: boolean;
@@ -176,12 +175,12 @@ function emptyRouteForm(defaultBot?: { id: string; name: string }): RouteFormSta
 }
 
 function accountStatusBadge(acct: DwsAccount | null): { label: string; cls: string } {
-  if (acct?.emergencyStopped) return { label: "已急停（托管暂停）", cls: "cc-badge cc-badge--red" };
-  if (!acct || acct.status === "unbound") return { label: "未绑定", cls: "cc-badge" };
-  if (acct.status === "connected") return { label: "已连接 · 个人分身就绪", cls: "cc-badge cc-badge--green" };
-  if (acct.status === "authorizing") return { label: "等待扫码授权", cls: "cc-badge cc-badge--amber" };
-  if (acct.status === "paused") return { label: "已暂停", cls: "cc-badge cc-badge--amber" };
-  return { label: "异常 / 需重新授权", cls: "cc-badge cc-badge--red" };
+  const label = dwsStatusLabel(acct);
+  if (acct?.emergencyStopped || acct?.status === "paused") return { label, cls: "cc-badge cc-badge--amber" };
+  if (!acct || acct.status === "unbound") return { label, cls: "cc-badge" };
+  if (acct.status === "connected") return { label, cls: "cc-badge cc-badge--green" };
+  if (acct.status === "authorizing") return { label, cls: "cc-badge cc-badge--amber" };
+  return { label, cls: "cc-badge cc-badge--red" };
 }
 
 function auditEventLabel(evType: string): string {
@@ -307,7 +306,7 @@ export function DwsPersonalAvatarPanel({ home }: { home: any }) {
       });
       setAuditLogs(Array.isArray(logData.logs) ? logData.logs : []);
     } catch (err: any) {
-      setNotice({ kind: "err", text: err?.message || "加载个人钉钉 DWS 分身数据失败" });
+      setNotice({ kind: "err", text: err?.message || "加载钉钉分身失败" });
     } finally {
       setLoading(false);
     }
@@ -337,7 +336,7 @@ export function DwsPersonalAvatarPanel({ home }: { home: any }) {
     try {
       const res = await dwsReq<any>("POST", "/login/start", { profileName });
       setLoginInfo(res.login || null);
-      setNotice({ kind: "ok", text: "已发起钉钉设备扫码授权，请使用本人钉钉扫描下方二维码并确认。" });
+      setNotice({ kind: "ok", text: "请用本人手机钉钉扫描下方二维码。" });
       await refreshAll();
     } catch (err: any) {
       setNotice({ kind: "err", text: err?.message || "发起扫码授权失败" });
@@ -353,7 +352,7 @@ export function DwsPersonalAvatarPanel({ home }: { home: any }) {
       const res = await dwsReq<any>("GET", "/login/status");
       if (res.account?.status === "connected") {
         setLoginInfo(null);
-        setNotice({ kind: "ok", text: "扫码授权已生效，个人钉钉 DWS 分身已连接并加密托管凭证。" });
+        setNotice({ kind: "ok", text: "钉钉已连接，分身可以开始帮忙。" });
       } else {
         setNotice({ kind: "ok", text: "已刷新状态：当前状态为「" + accountStatusBadge(res.account).label + "」。" });
       }
@@ -377,7 +376,7 @@ export function DwsPersonalAvatarPanel({ home }: { home: any }) {
         allowSelfChatTest,
         profileName,
       });
-      setNotice({ kind: "ok", text: "高级护栏参数已保存并立即生效。" });
+      setNotice({ kind: "ok", text: "保护设置已保存。" });
       await refreshAll();
     } catch (err: any) {
       setNotice({ kind: "err", text: err?.message || "保存护栏配置失败" });
@@ -391,7 +390,7 @@ export function DwsPersonalAvatarPanel({ home }: { home: any }) {
     setNotice(null);
     try {
       await dwsReq("POST", "/emergency-stop", { reason: "用户点击一键急停" });
-      setNotice({ kind: "ok", text: "已触发一键急停：已向本人的 DWS 监听子进程发送优雅退出信号并暂停全部托管。" });
+      setNotice({ kind: "ok", text: "分身已暂停，不会再自动处理消息。" });
       await refreshAll();
     } catch (err: any) {
       setNotice({ kind: "err", text: err?.message || "急停失败" });
@@ -405,7 +404,7 @@ export function DwsPersonalAvatarPanel({ home }: { home: any }) {
     setNotice(null);
     try {
       await dwsReq("POST", "/resume");
-      setNotice({ kind: "ok", text: "已恢复个人钉钉 DWS 分身托管。" });
+      setNotice({ kind: "ok", text: "分身已恢复。" });
       await refreshAll();
     } catch (err: any) {
       setNotice({ kind: "err", text: err?.message || "恢复托管失败" });
@@ -421,7 +420,7 @@ export function DwsPersonalAvatarPanel({ home }: { home: any }) {
       await dwsReq("DELETE", "/account");
       setConfirmUnbind(false);
       setLoginInfo(null);
-      setNotice({ kind: "ok", text: "已解绑个人钉钉 DWS 分身，本地隔离目录与加密凭证已彻底销毁。" });
+      setNotice({ kind: "ok", text: "已断开钉钉连接。帮忙规则还在，重新连接后可以继续用。" });
       await refreshAll();
     } catch (err: any) {
       setNotice({ kind: "err", text: err?.message || "解绑失败" });
@@ -487,10 +486,10 @@ export function DwsPersonalAvatarPanel({ home }: { home: any }) {
       };
       if (routeForm.id) {
         await dwsReq("PUT", "/routes/" + encodeURIComponent(routeForm.id), payload);
-        setNotice({ kind: "ok", text: "托管路由规则「" + payload.name + "」已更新。" });
+        setNotice({ kind: "ok", text: "帮忙规则「" + payload.name + "」已更新。" });
       } else {
         await dwsReq("POST", "/routes", payload);
-        setNotice({ kind: "ok", text: "已新增托管路由规则「" + payload.name + "」。" });
+        setNotice({ kind: "ok", text: "已添加帮忙规则「" + payload.name + "」。" });
       }
       setShowRouteForm(false);
       setRouteForm(emptyRouteForm(bots[0]));
@@ -524,7 +523,7 @@ export function DwsPersonalAvatarPanel({ home }: { home: any }) {
     try {
       await dwsReq("DELETE", "/routes/" + encodeURIComponent(id));
       setConfirmDeleteRouteId(null);
-      setNotice({ kind: "ok", text: "已删除该托管路由规则。" });
+      setNotice({ kind: "ok", text: "已删除这条帮忙规则。" });
       await refreshAll();
     } catch (err: any) {
       setNotice({ kind: "err", text: err?.message || "删除规则失败" });
@@ -539,7 +538,7 @@ export function DwsPersonalAvatarPanel({ home }: { home: any }) {
     try {
       const finalReply = (draftEdits[d.id] ?? d.suggestedReply).trim();
       await dwsReq("POST", "/drafts/" + encodeURIComponent(d.id) + "/send", { finalReply });
-      setNotice({ kind: "ok", text: "草稿已通过 DWS 带「通过 AI 发送」角标发出，回执已入库去重。" });
+      setNotice({ kind: "ok", text: "回复已发出。" });
       await refreshAll();
     } catch (err: any) {
       setNotice({ kind: "err", text: err?.message || "发送草稿失败" });
@@ -594,86 +593,58 @@ export function DwsPersonalAvatarPanel({ home }: { home: any }) {
 
       {dwsStatus && !dwsStatus.available ? (
         <div className="cc-dws-degrade" role="status" data-testid="dws-degrade-banner">
-          <div className="cc-dws-degrade-title">DWS CLI 当前未就绪（优雅降级模式）</div>
+          <div className="cc-dws-degrade-title">钉钉分身暂时不可用</div>
           <div className="cc-dws-degrade-desc">{dwsStatus.message}</div>
         </div>
       ) : null}
 
-      {/* 1. Minimal Personal Avatar Main Card */}
-      <section className="cc-card" aria-label="我的个人钉钉 DWS 分身">
+      <section className="cc-card" aria-label="我的钉钉分身">
         <div className="cc-card-head">
           <div>
-            <h2 className="cc-card-title">我的个人钉钉 DWS 分身</h2>
+            <h2 className="cc-card-title">
+              {account?.status === "connected" && !account?.emergencyStopped ? "钉钉已连接" : "连接你的钉钉"}
+            </h2>
+            <p className="cc-card-lead">
+              {account?.emergencyStopped
+                ? "分身已暂停，恢复后才会继续帮忙。"
+                : account?.status === "connected"
+                  ? `分身可以帮你看消息${account.displayName ? ` · ${account.displayName}` : ""}。只有你自己能用。`
+                  : "用本人手机钉钉扫码。连好后，分身才能帮你看消息。"}
+            </p>
             <div className="cc-card-meta">
               <span className={badge.cls} data-testid="dws-account-status">{badge.label}</span>
-              <span className="cc-badge cc-badge--blue">严格仅本人可用 · 管理员不可查看或借用</span>
-              {dwsStatus?.available ? (
-                <span className="cc-badge cc-badge--green">{formatDwsVersionBadge(dwsStatus.version)}</span>
-              ) : null}
-              {account?.hasCredentials ? (
-                <span className="cc-badge cc-badge--green">凭证已 AES-GCM 加密托管</span>
-              ) : null}
-              {account?.displayName ? (
-                <span className="cc-badge">已绑定：{account.displayName}</span>
-              ) : null}
             </div>
           </div>
 
           <div className="cc-actions">
-            <button
-              type="button"
-              className="cc-btn-primary"
-              data-testid="dws-start-login-btn"
-              disabled={busy || !dwsStatus?.available}
-              onClick={() => void handleStartLogin()}
-            >
-              {account?.status === "connected" ? "重新扫码授权" : "发起扫码授权"}
-            </button>
-            {(account?.hasCredentials || account?.status === "connected" || account?.emergencyStopped) ? (
-              <>
-                {account?.emergencyStopped ? (
-                  <button
-                    type="button"
-                    className="cc-btn-primary"
-                    data-testid="dws-resume-btn"
-                    disabled={busy}
-                    onClick={() => void handleResume()}
-                  >
-                    恢复托管
-                  </button>
-                ) : (
-                  <button
-                    type="button"
-                    className="cc-btn-danger"
-                    data-testid="dws-emergency-stop-btn"
-                    disabled={busy}
-                    onClick={() => void handleEmergencyStop()}
-                  >
-                    一键急停分身
-                  </button>
-                )}
-                <button
-                  type="button"
-                  className="soft-btn"
-                  data-testid="dws-unbind-trigger-btn"
-                  disabled={busy}
-                  onClick={() => setConfirmUnbind((v) => !v)}
-                >
-                  解绑并销毁凭证
-                </button>
-              </>
-            ) : null}
+            {account?.emergencyStopped ? (
+              <button
+                type="button"
+                className="cc-btn-primary"
+                data-testid="dws-resume-btn"
+                disabled={busy}
+                onClick={() => void handleResume()}
+              >
+                恢复分身
+              </button>
+            ) : account?.status === "connected" ? null : (
+              <button
+                type="button"
+                className="cc-btn-primary"
+                data-testid="dws-start-login-btn"
+                disabled={busy || !dwsStatus?.available}
+                onClick={() => void handleStartLogin()}
+              >
+                扫码连接
+              </button>
+            )}
           </div>
         </div>
 
-        <div className="dws-guardrail-summary-hint" data-testid="dws-guardrail-hint">
-          平台已默认开启防抢话静默（{autoMuteMinutes} 分钟）与连续回复保护（{maxConsecutiveReplies} 轮），并保留官方 AI 标记防死循环。
-        </div>
-
         {confirmUnbind ? (
-          <div className="cc-dws-confirm-box" role="alertdialog" aria-label="确认解绑个人分身">
+          <div className="cc-dws-confirm-box" role="alertdialog" aria-label="确认断开钉钉连接">
             <div className="cc-dws-confirm-text">
-              确认解绑并销毁本人的 DWS 凭证？这将立即停止监听子进程、删除物理隔离双目录并清空加密密文（托管规则会保留以便重新授权后复用）。
+              确认断开连接？分身会立刻停止看消息。帮忙规则会保留，重新连接后可以继续用。
             </div>
             <div className="cc-actions">
               <button
@@ -683,7 +654,7 @@ export function DwsPersonalAvatarPanel({ home }: { home: any }) {
                 disabled={busy}
                 onClick={() => void handleConfirmUnbind()}
               >
-                确认销毁并解绑
+                确认断开
               </button>
               <button type="button" className="soft-btn" onClick={() => setConfirmUnbind(false)}>
                 取消
@@ -698,16 +669,13 @@ export function DwsPersonalAvatarPanel({ home }: { home: any }) {
               <QrCodeSvg value={loginInfo.verificationUriComplete || loginInfo.verificationUri} />
             </div>
             <div className="cc-dws-qr-info">
-              <div className="cc-dws-qr-title">请使用本人手机钉钉扫描二维码完成设备授权</div>
+              <div className="cc-dws-qr-title">请用本人手机钉钉扫描二维码</div>
               <div className="cc-dws-qr-code-row">
-                <span>授权码：</span>
+                <span>验证码：</span>
                 <strong className="cc-dws-user-code">{loginInfo.userCode}</strong>
                 <span className="cc-badge cc-badge--amber">
                   剩余 {Math.floor(countdownSec / 60)} 分 {countdownSec % 60} 秒
                 </span>
-              </div>
-              <div className="cc-hint">
-                授权链接：{loginInfo.verificationUriComplete || loginInfo.verificationUri}
               </div>
               <div className="cc-actions">
                 <button
@@ -715,7 +683,7 @@ export function DwsPersonalAvatarPanel({ home }: { home: any }) {
                   className="soft-btn"
                   onClick={() => void handleCopyUrl(loginInfo.verificationUriComplete || loginInfo.verificationUri)}
                 >
-                  复制授权链接
+                  复制链接
                 </button>
                 <button
                   type="button"
@@ -723,20 +691,60 @@ export function DwsPersonalAvatarPanel({ home }: { home: any }) {
                   disabled={busy}
                   onClick={() => void handleRefreshLoginStatus()}
                 >
-                  我已完成扫码，刷新状态
+                  我已扫码
                 </button>
               </div>
             </div>
           </div>
         ) : null}
 
-        {/* 5 engineering guardrail settings collapsed by default */}
         <details className="dws-advanced-details" data-testid="dws-guardrails-details">
-          <summary data-testid="dws-guardrails-summary">高级护栏设置（选填）</summary>
+          <summary data-testid="dws-guardrails-summary">更多</summary>
           <div className="dws-advanced-body">
+            <div className="cc-actions">
+              {account?.status === "connected" ? (
+                <button
+                  type="button"
+                  className="soft-btn"
+                  data-testid="dws-start-login-btn"
+                  disabled={busy || !dwsStatus?.available}
+                  onClick={() => void handleStartLogin()}
+                >
+                  重新扫码
+                </button>
+              ) : null}
+              {(account?.hasCredentials || account?.status === "connected" || account?.emergencyStopped) && !account?.emergencyStopped ? (
+                <button
+                  type="button"
+                  className="cc-btn-danger"
+                  data-testid="dws-emergency-stop-btn"
+                  disabled={busy}
+                  onClick={() => void handleEmergencyStop()}
+                >
+                  暂停分身
+                </button>
+              ) : null}
+              {(account?.hasCredentials || account?.status === "connected" || account?.emergencyStopped) ? (
+                <button
+                  type="button"
+                  className="soft-btn"
+                  data-testid="dws-unbind-trigger-btn"
+                  disabled={busy}
+                  onClick={() => setConfirmUnbind((v) => !v)}
+                >
+                  断开连接
+                </button>
+              ) : null}
+            </div>
+            {dwsStatus?.available ? (
+              <div className="cc-hint">{formatDwsVersionBadge(dwsStatus.version)}</div>
+            ) : null}
+            <div className="dws-guardrail-summary-hint" data-testid="dws-guardrail-hint">
+              默认会在你本人发言后安静 {autoMuteMinutes} 分钟，同一对话最多连续回复 {maxConsecutiveReplies} 轮。
+            </div>
             <div className="cc-form-grid">
               <label className="cc-field">
-                <span className="cc-label">本人发言后自动静默（分钟，防抢话）</span>
+                <span className="cc-label">你发言后，分身先安静几分钟</span>
                 <input
                   type="number"
                   className="cc-input"
@@ -748,7 +756,7 @@ export function DwsPersonalAvatarPanel({ home }: { home: any }) {
                 />
               </label>
               <label className="cc-field">
-                <span className="cc-label">单会话连续自动回复熔断上限（轮）</span>
+                <span className="cc-label">同一对话最多连续回复几轮</span>
                 <input
                   type="number"
                   className="cc-input"
@@ -760,7 +768,7 @@ export function DwsPersonalAvatarPanel({ home }: { home: any }) {
                 />
               </label>
               <label className="cc-field cc-field--full">
-                <span className="cc-label">熔断兜底转人工话术</span>
+                <span className="cc-label">连续回复到上限后，发给对方的话</span>
                 <input
                   type="text"
                   className="cc-input"
@@ -770,7 +778,7 @@ export function DwsPersonalAvatarPanel({ home }: { home: any }) {
                 />
               </label>
               <label className="cc-field">
-                <span className="cc-label">指定钉钉组织 Profile（多组织员工选填）</span>
+                <span className="cc-label">钉钉组织（多组织时选填）</span>
                 <input
                   type="text"
                   className="cc-input"
@@ -785,7 +793,7 @@ export function DwsPersonalAvatarPanel({ home }: { home: any }) {
                   checked={historyPollEnabled}
                   onChange={(e) => setHistoryPollEnabled(e.target.checked)}
                 />
-                <span>断线历史兜底轮询（预留开关，默认关闭）</span>
+                <span>断线后补读历史消息</span>
               </label>
               <div className="cc-field cc-field--full dws-self-chat-field">
                 <label className="cc-check">
@@ -795,10 +803,10 @@ export function DwsPersonalAvatarPanel({ home }: { home: any }) {
                     checked={allowSelfChatTest}
                     onChange={(e) => setAllowSelfChatTest(e.target.checked)}
                   />
-                  <span>允许本人自聊测试（测试专用，测完请关闭）</span>
+                  <span>允许自己给自己发消息做测试</span>
                 </label>
                 <p className="dws-self-chat-hint">
-                  开启后，本人发出的单聊消息将进入托管路由供单人测试（保留回执、AI 标记、去重与连续回复上限四道防死循环保护）；测完请关闭以恢复他人单聊会话的防抢话静默。
+                  只在测试时打开。测完请关掉，避免分身回你自己的消息。
                 </p>
               </div>
             </div>
@@ -810,7 +818,7 @@ export function DwsPersonalAvatarPanel({ home }: { home: any }) {
                 disabled={busy}
                 onClick={() => void handleSaveSettings()}
               >
-                保存护栏配置
+                保存保护设置
               </button>
             </div>
           </div>
@@ -818,12 +826,12 @@ export function DwsPersonalAvatarPanel({ home }: { home: any }) {
       </section>
 
       {/* 2. Minimal Unified Event Routing Rules Card */}
-      <section className="cc-card" aria-label="统一事件托管路由规则">
+      <section className="cc-card" aria-label="帮忙规则">
         <div className="cc-card-head">
           <div>
-            <h2 className="cc-card-title">统一事件托管路由（{routes.length}）</h2>
+            <h2 className="cc-card-title">帮忙规则{routes.length ? `（${routes.length}）` : ""}</h2>
             <p className="cc-subtitle">
-              3 步配置：选触发消息 → 选目标 Bot → 选处理方式，即可开启分身托管
+              告诉分身：什么消息交给它、交给哪个 Bot、直接回还是先给你看。
             </p>
           </div>
           <button
@@ -835,14 +843,14 @@ export function DwsPersonalAvatarPanel({ home }: { home: any }) {
               setShowRouteForm(true);
             }}
           >
-            + 新增托管规则
+            添加一条帮忙规则
           </button>
         </div>
 
         {showRouteForm ? (
           <div className="cc-dws-subcard dws-minimal-form" data-testid="dws-route-form">
             <div className="cc-card-head">
-              <h3 className="cc-card-title">{routeForm.id ? "编辑托管规则" : "新增托管规则"}</h3>
+              <h3 className="cc-card-title">{routeForm.id ? "编辑帮忙规则" : "添加帮忙规则"}</h3>
               <button type="button" className="soft-btn" onClick={() => setShowRouteForm(false)}>
                 收起
               </button>
@@ -927,7 +935,7 @@ export function DwsPersonalAvatarPanel({ home }: { home: any }) {
 
             {/* All advanced options collapsed by default */}
             <details className="dws-advanced-details" data-testid="dws-route-advanced-details">
-              <summary data-testid="dws-route-advanced-summary">更多条件与高级设置（选填）</summary>
+              <summary data-testid="dws-route-advanced-summary">更多条件（选填）</summary>
               <div className="dws-advanced-body">
                 <div className="cc-form-grid">
                   {/* Visual Beijing-time Hosting Schedule Picker */}
@@ -1091,7 +1099,7 @@ export function DwsPersonalAvatarPanel({ home }: { home: any }) {
                 disabled={busy}
                 onClick={() => void handleSaveRoute()}
               >
-                {routeForm.id ? "保存规则修改" : "创建托管规则"}
+                {routeForm.id ? "保存" : "添加"}
               </button>
               <button type="button" className="soft-btn" onClick={() => setShowRouteForm(false)}>
                 取消
@@ -1101,10 +1109,11 @@ export function DwsPersonalAvatarPanel({ home }: { home: any }) {
         ) : null}
 
         {loading && routes.length === 0 ? (
-          <div className="cc-hint">正在加载托管规则…</div>
+          <div className="cc-hint">正在加载帮忙规则…</div>
         ) : routes.length === 0 ? (
-          <div className="cc-hint">
-            尚未配置托管规则。点击上方「+ 新增托管规则」，3 步即可开启个人分身。
+          <div className="cc-empty">
+            <strong>还没有帮忙规则</strong>
+            <p>添加一条后，分身才知道哪些消息要帮你处理。</p>
           </div>
         ) : (
           <div className="cc-dws-list">
@@ -1119,9 +1128,14 @@ export function DwsPersonalAvatarPanel({ home }: { home: any }) {
                       </span>
                     </div>
                     <div className="cc-dws-rule-sentence">
-                      <strong>当</strong> [{triggerSourceLabel(r.triggerSource)}] + [{describeDwsSchedule(r.scheduleMode, r.scheduleConfig)}]{" "}
-                      <strong>→ 交给</strong> [{r.targetAgentName || r.targetAgentId}]{" "}
-                      <strong>→ 执行</strong> [{actionModeLabel(r.actionMode, r.replyPrefix)}]
+                      {dwsRuleSentence({
+                        triggerSource: r.triggerSource,
+                        botName: r.targetAgentName || r.targetAgentId,
+                        actionMode: r.actionMode,
+                      })}
+                      {r.scheduleMode && r.scheduleMode !== "always"
+                        ? ` · ${describeDwsSchedule(r.scheduleMode, r.scheduleConfig)}`
+                        : ""}
                     </div>
                     {(r.contactAllowlist?.length || r.contactBlocklist?.length || r.aiFlagPolicy === "ignore") ? (
                       <div className="cc-card-meta">
@@ -1191,12 +1205,12 @@ export function DwsPersonalAvatarPanel({ home }: { home: any }) {
       </section>
 
       {/* 3. Drafts & Summary Inbox Card */}
-      <section className="cc-card" aria-label="草稿待确认与汇总提醒箱">
+      <section className="cc-card" aria-label="待你确认的回复">
         <div className="cc-card-head">
           <div>
-            <h2 className="cc-card-title">草稿待确认 & 汇总提醒箱（{drafts.length}）</h2>
+            <h2 className="cc-card-title">待你确认的回复{drafts.length ? `（${drafts.length}）` : ""}</h2>
             <p className="cc-subtitle">
-              待确认草稿与 AI 标记降级消息将汇总于此，确认后带官方「通过 AI 发送」角标发出
+              分身写好的回复会先放在这里。你看过后再发出。
             </p>
           </div>
           <div className="vsp-freq-row">
@@ -1218,7 +1232,7 @@ export function DwsPersonalAvatarPanel({ home }: { home: any }) {
         </div>
 
         {drafts.length === 0 ? (
-          <div className="cc-hint">当前暂无待确认草稿或汇总提醒。</div>
+          <div className="cc-hint">现在没有需要你确认的回复。</div>
         ) : (
           <div className="cc-dws-list">
             {drafts.map((d) => (
@@ -1253,7 +1267,7 @@ export function DwsPersonalAvatarPanel({ home }: { home: any }) {
                         disabled={busy || !dwsStatus?.available}
                         onClick={() => void handleSendDraft(d)}
                       >
-                        确认发送（带 AI 角标）
+                        确认发送
                       </button>
                       <button
                         type="button"
@@ -1293,19 +1307,19 @@ export function DwsPersonalAvatarPanel({ home }: { home: any }) {
       {/* 4. Collapsible Personal Avatar Audit Logs */}
       <details className="cc-card dws-advanced-details dws-audit-details" data-testid="dws-audit-details">
         <summary className="dws-audit-summary" data-testid="dws-audit-summary">
-          <span>个人分身审计日志（最近 {auditLogs.length} 条）</span>
-          <span className="cc-hint">按北京时间（UTC+8）留痕 · 仅本人可见</span>
+          <span>操作记录{auditLogs.length ? `（最近 ${auditLogs.length} 条）` : ""}</span>
+          <span className="cc-hint">仅本人可见</span>
         </summary>
         <div className="dws-advanced-body">
           <div className="cc-card-head">
-            <p className="cc-subtitle">全部操作、防环拦截、静默、熔断与急停记录</p>
+            <p className="cc-subtitle">连接、暂停、回复和拦截都会记在这里。</p>
             <button type="button" className="soft-btn" disabled={busy} onClick={() => void refreshAll()}>
               刷新日志
             </button>
           </div>
 
           {auditLogs.length === 0 ? (
-            <div className="cc-hint">暂无审计记录。</div>
+            <div className="cc-hint">还没有操作记录。</div>
           ) : (
             <div className="cc-dws-audit-table-wrap">
               <table className="cc-dws-audit-table" data-testid="dws-audit-table">

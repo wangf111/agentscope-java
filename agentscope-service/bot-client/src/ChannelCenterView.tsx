@@ -9,6 +9,12 @@ import {
   type GroupRouteRow,
 } from "./ChannelEditorModal";
 import { channelNoticeHost } from "./channelNotice";
+import {
+  CHANNEL_CENTER_HINTS,
+  CHANNEL_CENTER_TABS,
+  channelAskSummary,
+  channelStatusLabel,
+} from "./channelCenterCopy";
 import "./channel-center.css";
 
 type TargetFormState = {
@@ -86,9 +92,9 @@ function routesToMap(rows: GroupRouteRow[]): Record<string, string> {
 }
 
 function scopeLabel(scope: string): string {
-  if (scope === "public") return "全企业公共";
-  if (scope === "department") return "部门共享";
-  return "个人专属";
+  if (scope === "public") return "全企业可用";
+  if (scope === "department") return "本部门可用";
+  return "仅自己可用";
 }
 
 export function canManageDingtalkTarget(
@@ -134,6 +140,7 @@ export function ChannelCenterView({
   const [savingChannel, setSavingChannel] = useState(false);
 
   const [showTargetForm, setShowTargetForm] = useState(false);
+  const [showTargetAdvanced, setShowTargetAdvanced] = useState(false);
   const [tForm, setTForm] = useState<TargetFormState>(() => emptyTargetForm(home?.user?.department || ""));
   const [confirmDeleteTarget, setConfirmDeleteTarget] = useState("");
   const [testingTargetId, setTestingTargetId] = useState("");
@@ -157,7 +164,7 @@ export function ChannelCenterView({
         api.plazaChannels().catch(() => ({ channels: [] })),
         api.dingtalkGroupTargets().catch(() => ({ items: [] })),
       ]);
-      setChannels(chData.channels || chData.items || []);
+      setChannels(chData.channels || ("items" in chData ? chData.items : []) || []);
       setTargets(tData.items || []);
     } finally {
       setLoading(false);
@@ -235,19 +242,19 @@ export function ChannelCenterView({
         const data = await res.json().catch(() => ({}));
         const connected = data?.account?.status === "connected" && !data?.account?.emergencyStopped;
         if (!connected) {
-          setNotice({ kind: "err", text: "开启免 @ 自动回答前，请先完成个人钉钉 DWS 分身授权。" });
+          setNotice({ kind: "err", text: "开启免 @ 提问前，请先连接你的钉钉。" });
           return;
         }
       } catch {
-        setNotice({ kind: "err", text: "无法确认个人钉钉 DWS 授权状态。" });
+        setNotice({ kind: "err", text: "无法确认钉钉连接状态，请稍后重试。" });
         return;
       }
       if (!chForm.autoAnswerBotName.trim()) {
-        setNotice({ kind: "err", text: "开启免 @ 自动回答前，请填写机器人在群里的显示名。" });
+        setNotice({ kind: "err", text: "请填写群里看到的机器人名字。" });
         return;
       }
       if (!chForm.autoAnswerGroups.length) {
-        setNotice({ kind: "err", text: "开启免 @ 自动回答前，请先选择要监听的群。" });
+        setNotice({ kind: "err", text: "请至少选择一个要监听的群。" });
         return;
       }
     }
@@ -281,10 +288,10 @@ export function ChannelCenterView({
         });
         setEditingChannelId(null);
         setShowCreateChannel(false);
-        setNotice({ kind: "ok", text: `通道 ${editingChannelId} 已保存更新。` });
+        setNotice({ kind: "ok", text: `${botNameOf(chForm.defaultAgentId)} 的接待设置已保存。` });
       } else {
         if (!chForm.defaultAgentId.trim() || !chForm.appKey.trim() || !chForm.appSecret) {
-          setNotice({ kind: "err", text: "请填写默认接待 Bot、App Key 和 App Secret。" });
+          setNotice({ kind: "err", text: "请选择 Bot，并填写钉钉应用的 App Key 和 App Secret。" });
           return;
         }
         await api.createPlazaChannel({
@@ -295,11 +302,11 @@ export function ChannelCenterView({
         });
         setShowCreateChannel(false);
         setChForm(emptyChannelForm(bots[0]?.agent_id || ""));
-        setNotice({ kind: "ok", text: "企业钉钉通道已创建（默认停用，核对无误后可启用）。" });
+        setNotice({ kind: "ok", text: "机器人已接入。核对无误后，点「开始接待」即可启用。" });
       }
       await refreshAll();
     } catch (error: any) {
-      setNotice({ kind: "err", text: error?.message || "保存钉钉通道失败" });
+      setNotice({ kind: "err", text: error?.message || "保存失败，请稍后重试。" });
     } finally {
       setSavingChannel(false);
     }
@@ -308,7 +315,7 @@ export function ChannelCenterView({
   async function saveTarget() {
     setNotice(null);
     if (!tForm.name.trim()) {
-      setNotice({ kind: "err", text: "请填写推群目标名称。" });
+      setNotice({ kind: "err", text: "请填写这个群的名字。" });
       return;
     }
     const payload: Record<string, any> = {
@@ -320,14 +327,14 @@ export function ChannelCenterView({
     };
     if (tForm.targetType === "webhook") {
       if (!tForm.id && !tForm.webhookUrl.trim()) {
-        setNotice({ kind: "err", text: "请填写钉钉自定义群机器人 Webhook URL（仅允许 https://oapi.dingtalk.com/robot/send）。" });
+        setNotice({ kind: "err", text: "请粘贴钉钉群机器人的 Webhook 地址。" });
         return;
       }
       if (tForm.webhookUrl.trim()) payload.webhookUrl = tForm.webhookUrl.trim();
       if (tForm.webhookSecret.trim()) payload.webhookSecret = tForm.webhookSecret.trim();
     } else {
       if (!tForm.channelId.trim() || !tForm.openConversationId.trim()) {
-        setNotice({ kind: "err", text: "应用机器人推群目标必须填写关联通道与群会话 openConversationId。" });
+        setNotice({ kind: "err", text: "请选择已接入的机器人，并填写群会话编号。" });
         return;
       }
       payload.channelId = tForm.channelId.trim();
@@ -337,16 +344,17 @@ export function ChannelCenterView({
     try {
       if (tForm.id) {
         await api.updateDingtalkGroupTarget(tForm.id, payload);
-        setNotice({ kind: "ok", text: `推群目标「${tForm.name}」已更新（凭据密文落库，不回显明文）。` });
+        setNotice({ kind: "ok", text: `「${tForm.name}」已更新。` });
       } else {
         await api.createDingtalkGroupTarget(payload);
-        setNotice({ kind: "ok", text: `推群目标「${tForm.name}」已创建并加密存储。` });
+        setNotice({ kind: "ok", text: `「${tForm.name}」已添加。可以先发一条测试看看。` });
       }
       setShowTargetForm(false);
+      setShowTargetAdvanced(false);
       setTForm(emptyTargetForm(home?.user?.department || ""));
       await refreshAll();
     } catch (error: any) {
-      setNotice({ kind: "err", text: error?.message || "保存推群目标失败" });
+      setNotice({ kind: "err", text: error?.message || "保存推群失败。" });
     }
   }
 
@@ -362,14 +370,14 @@ export function ChannelCenterView({
         [target.id]: {
           ok,
           text: ok
-            ? `已送达（HTTP ${d.httpStatus || 200}）· ${new Date().toLocaleTimeString("zh-CN")}`
-            : `推送失败：${d.errorMessage || "请检查 Webhook 与加签配置"}`,
+            ? `已发到群里 · ${new Date().toLocaleTimeString("zh-CN")}`
+            : `没有发出去：${d.errorMessage || "请检查 Webhook 和加签是否正确"}`,
         },
       }));
     } catch (error: any) {
       setTestReceipt((prev) => ({
         ...prev,
-        [target.id]: { ok: false, text: error?.message || "测试推群失败" },
+        [target.id]: { ok: false, text: error?.message || "测试发送失败" },
       }));
     } finally {
       setTestingTargetId("");
@@ -384,9 +392,7 @@ export function ChannelCenterView({
         <header className="cc-header">
           <div className="cc-title-group">
             <h1 className="cc-title">通道中心</h1>
-            <p className="cc-subtitle">
-              统一管理企业钉钉机器人通道、群聊 @Bot 路由映射与跨 Bot 复用的定时简报推群目标
-            </p>
+            <p className="cc-subtitle">把机器人接到钉钉、准备推送的群，或让分身帮你看消息。</p>
           </div>
           <div className="cc-header-actions">
             {onBack ? (
@@ -405,7 +411,7 @@ export function ChannelCenterView({
                   setShowCreateChannel(true);
                 }}
               >
-                ＋ 新增企业钉钉通道
+                接入机器人
               </button>
             ) : tab === "targets" ? (
               <button
@@ -413,10 +419,11 @@ export function ChannelCenterView({
                 className="cc-btn-primary"
                 onClick={() => {
                   setTForm(emptyTargetForm(home?.user?.department || ""));
+                  setShowTargetAdvanced(false);
                   setShowTargetForm((v) => !v);
                 }}
               >
-                {showTargetForm ? "收起表单" : "＋ 新增钉钉群推送目标"}
+                {showTargetForm ? "收起" : "添加推群"}
               </button>
             ) : null}
           </div>
@@ -430,7 +437,8 @@ export function ChannelCenterView({
             className={`cc-tab${tab === "channels" ? " active" : ""}`}
             onClick={() => setTab("channels")}
           >
-            企业钉钉机器人通道（{channels.length}）
+            {CHANNEL_CENTER_TABS.channels}
+            {channels.length ? `（${channels.length}）` : ""}
           </button>
           <button
             type="button"
@@ -439,7 +447,8 @@ export function ChannelCenterView({
             className={`cc-tab${tab === "targets" ? " active" : ""}`}
             onClick={() => setTab("targets")}
           >
-            钉钉群推送目标（{targets.length}）
+            {CHANNEL_CENTER_TABS.targets}
+            {targets.length ? `（${targets.length}）` : ""}
           </button>
           <button
             type="button"
@@ -449,9 +458,11 @@ export function ChannelCenterView({
             className={`cc-tab${tab === "personal" ? " active" : ""}`}
             onClick={() => setTab("personal")}
           >
-            个人钉钉 DWS 分身
+            {CHANNEL_CENTER_TABS.personal}
           </button>
         </div>
+
+        <p className="cc-tab-hint">{CHANNEL_CENTER_HINTS[tab]}</p>
 
         {channelNoticeHost(isEnterpriseAdmin && (showCreateChannel || Boolean(editingChannelId)), notice) === "page" ? (
           <div className={`cc-banner ${notice?.kind === "ok" ? "cc-banner--ok" : "cc-banner--err"}`}>
@@ -487,108 +498,77 @@ export function ChannelCenterView({
             />
 
             {loading && channels.length === 0 ? (
-              <div className="cc-card"><div className="cc-hint">正在加载企业钉钉通道…</div></div>
+              <div className="cc-card"><div className="cc-hint">正在加载已接入的机器人…</div></div>
             ) : channels.length === 0 ? (
-              <div className="cc-card"><div className="cc-hint">暂无已配置的企业钉钉通道，点击右上角「新增企业钉钉通道」开始配置。</div></div>
+              <div className="cc-empty">
+                <strong>还没有接入钉钉机器人</strong>
+                <p>点右上角「接入机器人」，按三步选 Bot、填钉钉凭证、选接待方式。</p>
+              </div>
             ) : (
               channels.map((ch) => {
                 const props = ch.properties || {};
-                const routes = routesFromMap(props.groupBindings);
-                const whitelist: string[] = Array.isArray(props.allowedGroupIds) ? props.allowedGroupIds : [];
+                const botName = botNameOf(ch.default_agent_id);
                 return (
                   <article key={ch.channel_id} className="cc-card">
                     <div className="cc-card-head">
                       <div>
-                        <h3 className="cc-card-title">{ch.channel_id}</h3>
-                        <div className="cc-card-meta">
-                          <span className={`cc-badge ${ch.disabled ? "cc-badge--amber" : "cc-badge--green"}`}>
-                            {ch.disabled ? "已停用" : "运行中"}
-                          </span>
-                          <span className="cc-badge cc-badge--blue">
-                            默认 Bot：{botNameOf(ch.default_agent_id)}
-                          </span>
-                          <span className={`cc-badge ${props.allowGroupChat ? "cc-badge--green" : ""}`}>
-                            {props.allowGroupChat ? "群聊 @Bot 已开启" : "群聊 @Bot 未开启"}
-                          </span>
-                          {props.allowUnboundGroup ? (
-                            <span className="cc-badge cc-badge--blue">免绑定群聊</span>
-                          ) : null}
-                          {props.autoAnswerFromKnowledge ? (
-                            <span className={`cc-badge ${Array.isArray(props.autoAnswerGroups) && props.autoAnswerGroups.length ? "cc-badge--green" : "cc-badge--amber"}`}>
-                              {Array.isArray(props.autoAnswerGroups) && props.autoAnswerGroups.length
-                                ? `知识库免 @ 作答 · ${props.autoAnswerGroups.length} 个群`
-                                : "免 @ 未就绪：请选择监听群并确认 DWS 授权"}
-                            </span>
-                          ) : null}
-                          {props.dataScopeMode === "shared" ? (
-                            <span className="cc-badge cc-badge--blue">公共资料</span>
-                          ) : props.dataScopeMode === "caller" ? (
-                            <span className="cc-badge cc-badge--blue">按对话人</span>
-                          ) : null}
-                          {whitelist.length > 0 ? (
-                            <span className="cc-badge">群白名单 {whitelist.length} 个</span>
-                          ) : null}
-                          <span className="cc-badge">专项群路由 {routes.length} 条</span>
-                        </div>
+                        <h3 className="cc-card-title">{botName}</h3>
+                        <p className="cc-card-lead">
+                          {channelStatusLabel(Boolean(ch.disabled))}
+                          {" · "}
+                          {channelAskSummary(props)}
+                        </p>
                       </div>
                       {isEnterpriseAdmin ? (
                       <div className="cc-actions">
-                        <button type="button" className="soft-btn" onClick={() => startEditChannel(ch)}>
-                          编辑与群路由
+                        <button type="button" className="cc-btn-primary" onClick={() => startEditChannel(ch)}>
+                          设置
                         </button>
-                        <button
-                          type="button"
-                          className="soft-btn"
-                          onClick={async () => {
-                            try {
-                              await api.patchPlazaChannel(ch.channel_id, { disabled: !ch.disabled });
-                              await refreshAll();
-                            } catch (e: any) {
-                              setNotice({ kind: "err", text: e?.message || "切换通道状态失败" });
-                            }
-                          }}
-                        >
-                          {ch.disabled ? "启用" : "停用"}
-                        </button>
-                        {confirmDeleteCh === ch.channel_id ? (
-                          <span className="cc-confirm-bar">
-                            确认删除？
+                        <details className="cc-more">
+                          <summary>更多</summary>
+                          <div className="cc-more-menu">
                             <button
                               type="button"
-                              className="soft-btn danger"
+                              className="soft-btn"
                               onClick={async () => {
-                                await api.deletePlazaChannel(ch.channel_id);
-                                setConfirmDeleteCh("");
-                                await refreshAll();
+                                try {
+                                  await api.patchPlazaChannel(ch.channel_id, { disabled: !ch.disabled });
+                                  await refreshAll();
+                                } catch (e: any) {
+                                  setNotice({ kind: "err", text: e?.message || "切换接待状态失败" });
+                                }
                               }}
                             >
-                              确认
+                              {ch.disabled ? "开始接待" : "暂停接待"}
                             </button>
-                            <button type="button" className="soft-btn" onClick={() => setConfirmDeleteCh("")}>
-                              取消
-                            </button>
-                          </span>
-                        ) : (
-                          <button type="button" className="soft-btn danger" onClick={() => setConfirmDeleteCh(ch.channel_id)}>
-                            删除
-                          </button>
-                        )}
+                            {confirmDeleteCh === ch.channel_id ? (
+                              <span className="cc-confirm-bar">
+                                确认删除？
+                                <button
+                                  type="button"
+                                  className="soft-btn danger"
+                                  onClick={async () => {
+                                    await api.deletePlazaChannel(ch.channel_id);
+                                    setConfirmDeleteCh("");
+                                    await refreshAll();
+                                  }}
+                                >
+                                  确认
+                                </button>
+                                <button type="button" className="soft-btn" onClick={() => setConfirmDeleteCh("")}>
+                                  取消
+                                </button>
+                              </span>
+                            ) : (
+                              <button type="button" className="soft-btn danger" onClick={() => setConfirmDeleteCh(ch.channel_id)}>
+                                删除
+                              </button>
+                            )}
+                          </div>
+                        </details>
                       </div>
                       ) : null}
                     </div>
-
-                    {routes.length > 0 ? (
-                      <div className="cc-route-box">
-                        <div className="cc-hint">当前群路由映射：</div>
-                        <div className="sched-target-pills">
-                          {routes.map((r) => (
-                            <span key={r.openConversationId} className="cc-badge cc-badge--blue">
-                              群 {r.openConversationId} → {botNameOf(r.agentId)}
-                            </span>
-                          ))}
-                        </div>
-                      </div>
-                    ) : null}
                   </article>
                 );
               })
@@ -597,9 +577,9 @@ export function ChannelCenterView({
         ) : (
           <>
             {showTargetForm ? (
-              <section className="cc-card" aria-label="编辑钉钉群推送目标">
+              <section className="cc-card" aria-label="添加推群">
                 <div className="cc-card-head">
-                  <h2 className="cc-card-title">{tForm.id ? "编辑钉钉群推送目标" : "新增钉钉群推送目标"}</h2>
+                  <h2 className="cc-card-title">{tForm.id ? "编辑推群" : "添加推群"}</h2>
                   <button type="button" className="soft-btn" onClick={() => setShowTargetForm(false)}>
                     取消
                   </button>
@@ -607,29 +587,29 @@ export function ChannelCenterView({
 
                 <div className="cc-form-grid">
                   <div className="cc-field">
-                    <label>目标名称</label>
+                    <label>这个群叫什么</label>
                     <input
                       className="cc-input"
-                      placeholder="例如：华大研究院研发早报群"
+                      placeholder="例如：研发早报群"
                       value={tForm.name}
                       onChange={(e) => setTForm((f) => ({ ...f, name: e.target.value }))}
                     />
                   </div>
                   <div className="cc-field">
-                    <label>可见范围</label>
+                    <label>谁能用</label>
                     <select
                       className="cc-select"
                       value={tForm.scope}
                       onChange={(e) => setTForm((f) => ({ ...f, scope: e.target.value as any }))}
                     >
-                      <option value="public">全企业公共（仅超管）</option>
-                      <option value="department">部门共享</option>
-                      <option value="personal">个人专属</option>
+                      <option value="public">全企业可用（仅管理员）</option>
+                      <option value="department">本部门可用</option>
+                      <option value="personal">仅自己可用</option>
                     </select>
                   </div>
                   {tForm.scope === "department" ? (
                     <div className="cc-field">
-                      <label>所属部门</label>
+                      <label>部门名称</label>
                       <input
                         className="cc-input"
                         placeholder="输入部门名称"
@@ -638,38 +618,27 @@ export function ChannelCenterView({
                       />
                     </div>
                   ) : null}
-                  <div className="cc-field">
-                    <label>推送方式</label>
-                    <select
-                      className="cc-select"
-                      value={tForm.targetType}
-                      onChange={(e) => setTForm((f) => ({ ...f, targetType: e.target.value as any }))}
-                    >
-                      <option value="webhook">自定义群机器人 Webhook（推荐，支持加签）</option>
-                      <option value="app_robot">企业应用机器人（按 openConversationId）</option>
-                    </select>
-                  </div>
 
                   {tForm.targetType === "webhook" ? (
                     <>
                       <div className="cc-field cc-field--full">
-                        <label>Webhook URL（安全校验：仅允许 https://oapi.dingtalk.com/robot/send）</label>
+                        <label>粘贴群机器人 Webhook</label>
                         <input
                           type="password"
                           autoComplete="new-password"
                           className="cc-input"
-                          placeholder={tForm.id ? "已 AES-GCM 加密存储，留空保持不变" : "https://oapi.dingtalk.com/robot/send?access_token=..."}
+                          placeholder={tForm.id ? "已保存，留空则不改" : "在钉钉群设置里复制机器人 Webhook"}
                           value={tForm.webhookUrl}
                           onChange={(e) => setTForm((f) => ({ ...f, webhookUrl: e.target.value }))}
                         />
                       </div>
                       <div className="cc-field cc-field--full">
-                        <label>加签 Secret（可选，HMAC-SHA256 密文存储永不回显）</label>
+                        <label>加签密码（选填）</label>
                         <input
                           type="password"
                           autoComplete="new-password"
                           className="cc-input"
-                          placeholder={tForm.id ? "已加密存储，留空保持不变" : "SEC..."}
+                          placeholder={tForm.id ? "已保存，留空则不改" : "如果群机器人开启了加签，把 SEC 开头的密码贴进来"}
                           value={tForm.webhookSecret}
                           onChange={(e) => setTForm((f) => ({ ...f, webhookSecret: e.target.value }))}
                         />
@@ -678,25 +647,25 @@ export function ChannelCenterView({
                   ) : (
                     <>
                       <div className="cc-field">
-                        <label>关联企业钉钉通道</label>
+                        <label>用哪个已接入的机器人</label>
                         <select
                           className="cc-select"
                           value={tForm.channelId}
                           onChange={(e) => setTForm((f) => ({ ...f, channelId: e.target.value }))}
                         >
-                          <option value="">请选择通道</option>
+                          <option value="">请选择</option>
                           {channels.map((ch) => (
                             <option key={ch.channel_id} value={ch.channel_id}>
-                              {ch.channel_id}
+                              {botNameOf(ch.default_agent_id)}
                             </option>
                           ))}
                         </select>
                       </div>
                       <div className="cc-field">
-                        <label>群会话 openConversationId</label>
+                        <label>群会话编号</label>
                         <input
                           className="cc-input"
-                          placeholder="cidXxx..."
+                          placeholder="找不到群名时再填这个编号"
                           value={tForm.openConversationId}
                           onChange={(e) => setTForm((f) => ({ ...f, openConversationId: e.target.value }))}
                         />
@@ -705,19 +674,39 @@ export function ChannelCenterView({
                   )}
                 </div>
 
+                <button
+                  type="button"
+                  className="cc-more-toggle"
+                  onClick={() => setShowTargetAdvanced((v) => !v)}
+                >
+                  {showTargetAdvanced ? "收起其他推送方式" : "其他推送方式"}
+                </button>
+                {showTargetAdvanced ? (
+                  <div className="cc-field">
+                    <label>推送方式</label>
+                    <select
+                      className="cc-select"
+                      value={tForm.targetType}
+                      onChange={(e) => setTForm((f) => ({ ...f, targetType: e.target.value as any }))}
+                    >
+                      <option value="webhook">群自定义机器人（推荐）</option>
+                      <option value="app_robot">企业应用机器人</option>
+                    </select>
+                  </div>
+                ) : null}
+
                 <div className="cc-actions">
                   <button type="button" className="cc-btn-primary" onClick={saveTarget}>
-                    加密保存推群目标
+                    保存
                   </button>
                 </div>
               </section>
             ) : null}
 
             {targets.length === 0 ? (
-              <div className="cc-card">
-                <div className="cc-hint">
-                  暂无钉钉群推送目标。新增后，所有 Bot 的定时任务均可直接勾选复用，实现定时简报自动推群。
-                </div>
+              <div className="cc-empty">
+                <strong>还没有推群</strong>
+                <p>添加后，Bot 的定时任务就能把简报发到这个群。</p>
               </div>
             ) : (
               targets.map((t) => {
@@ -727,27 +716,12 @@ export function ChannelCenterView({
                     <div className="cc-card-head">
                       <div>
                         <h3 className="cc-card-title">{t.name}</h3>
-                        <div className="cc-card-meta">
-                          <span className="cc-badge cc-badge--blue">{scopeLabel(t.scope)}</span>
-                          {t.department ? <span className="cc-badge">{t.department}</span> : null}
-                          <span className="cc-badge">
-                            {t.targetType === "webhook" ? "自定义 Webhook" : "企业应用机器人"}
-                          </span>
-                          <span className={`cc-badge ${t.status === "active" ? "cc-badge--green" : "cc-badge--amber"}`}>
-                            {t.status === "active" ? "已启用" : "已停用"}
-                          </span>
-                          {t.targetType === "webhook" && t.hasWebhook ? (
-                            <span className="cc-badge cc-badge--green">Webhook 已加密配置</span>
-                          ) : null}
-                          {t.targetType === "webhook" && t.hasSecret ? (
-                            <span className="cc-badge cc-badge--green">HMAC 加签已加密配置</span>
-                          ) : null}
-                          {t.targetType === "app_robot" ? (
-                            <span className="cc-badge">
-                              通道 {t.channelId} · 群 {t.openConversationId}
-                            </span>
-                          ) : null}
-                        </div>
+                        <p className="cc-card-lead">
+                          {t.status === "active" ? "可用" : "已停用"}
+                          {" · "}
+                          {scopeLabel(t.scope)}
+                          {t.department ? ` · ${t.department}` : ""}
+                        </p>
                       </div>
                       <div className="cc-actions">
                         <button
@@ -756,73 +730,77 @@ export function ChannelCenterView({
                           disabled={testingTargetId === t.id || t.status !== "active"}
                           onClick={() => void runTestPush(t)}
                         >
-                          {testingTargetId === t.id ? "推送中…" : "测试推群"}
+                          {testingTargetId === t.id ? "发送中…" : "发一条测试"}
                         </button>
                         {canManageDingtalkTarget(home?.user, t) ? (
-                          <>
-                        <button
-                          type="button"
-                          className="soft-btn"
-                          onClick={() => {
-                            setTForm({
-                              id: t.id,
-                              name: t.name,
-                              scope: t.scope,
-                              department: t.department || "",
-                              targetType: t.targetType,
-                              webhookUrl: "",
-                              webhookSecret: "",
-                              channelId: t.channelId || "",
-                              openConversationId: t.openConversationId || "",
-                              status: t.status,
-                            });
-                            setShowTargetForm(true);
-                          }}
-                        >
-                          编辑
-                        </button>
-                        <button
-                          type="button"
-                          className="soft-btn"
-                          onClick={async () => {
-                            await api.updateDingtalkGroupTarget(t.id, {
-                              status: t.status === "active" ? "disabled" : "active",
-                            });
-                            await refreshAll();
-                          }}
-                        >
-                          {t.status === "active" ? "停用" : "启用"}
-                        </button>
-                        {confirmDeleteTarget === t.id ? (
-                          <span className="cc-confirm-bar">
-                            确认删除？
-                            <button
-                              type="button"
-                              className="soft-btn danger"
-                              onClick={async () => {
-                                await api.deleteDingtalkGroupTarget(t.id);
-                                setConfirmDeleteTarget("");
-                                await refreshAll();
-                              }}
-                            >
-                              确认
-                            </button>
-                            <button type="button" className="soft-btn" onClick={() => setConfirmDeleteTarget("")}>
-                              取消
-                            </button>
-                          </span>
-                        ) : (
-                          <button type="button" className="soft-btn danger" onClick={() => setConfirmDeleteTarget(t.id)}>
-                            删除
-                          </button>
-                        )}
-                          </>
+                          <details className="cc-more">
+                            <summary>更多</summary>
+                            <div className="cc-more-menu">
+                              <button
+                                type="button"
+                                className="soft-btn"
+                                onClick={() => {
+                                  setTForm({
+                                    id: t.id,
+                                    name: t.name,
+                                    scope: t.scope,
+                                    department: t.department || "",
+                                    targetType: t.targetType,
+                                    webhookUrl: "",
+                                    webhookSecret: "",
+                                    channelId: t.channelId || "",
+                                    openConversationId: t.openConversationId || "",
+                                    status: t.status,
+                                  });
+                                  setShowTargetAdvanced(t.targetType === "app_robot");
+                                  setShowTargetForm(true);
+                                }}
+                              >
+                                编辑
+                              </button>
+                              <button
+                                type="button"
+                                className="soft-btn"
+                                onClick={async () => {
+                                  await api.updateDingtalkGroupTarget(t.id, {
+                                    status: t.status === "active" ? "disabled" : "active",
+                                  });
+                                  await refreshAll();
+                                }}
+                              >
+                                {t.status === "active" ? "停用" : "启用"}
+                              </button>
+                              {confirmDeleteTarget === t.id ? (
+                                <span className="cc-confirm-bar">
+                                  确认删除？
+                                  <button
+                                    type="button"
+                                    className="soft-btn danger"
+                                    onClick={async () => {
+                                      await api.deleteDingtalkGroupTarget(t.id);
+                                      setConfirmDeleteTarget("");
+                                      await refreshAll();
+                                    }}
+                                  >
+                                    确认
+                                  </button>
+                                  <button type="button" className="soft-btn" onClick={() => setConfirmDeleteTarget("")}>
+                                    取消
+                                  </button>
+                                </span>
+                              ) : (
+                                <button type="button" className="soft-btn danger" onClick={() => setConfirmDeleteTarget(t.id)}>
+                                  删除
+                                </button>
+                              )}
+                            </div>
+                          </details>
                         ) : null}
                       </div>
                     </div>
                     {receipt ? (
                       <div className={`cc-banner ${receipt.ok ? "cc-banner--ok" : "cc-banner--err"}`}>
-                        测试推群回执：{receipt.text}
+                        {receipt.text}
                       </div>
                     ) : null}
                   </article>
