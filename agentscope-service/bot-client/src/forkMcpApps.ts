@@ -24,6 +24,18 @@ export type ForkMcpAppResolution = {
   resourceUri?: string;
 };
 
+export async function loadForkMcpAppCatalog(sessionId: string): Promise<any | null> {
+  try {
+    const res = await fetch(`/api/sessions/${encodeURIComponent(sessionId)}/mcp-apps/catalog`, {
+      headers: headers(),
+    });
+    if (!res.ok) return null;
+    return await res.json();
+  } catch {
+    return null;
+  }
+}
+
 export async function resolveForkMcpApp(sessionId: string, toolName: string): Promise<ForkMcpAppResolution> {
   const params = new URLSearchParams({ toolName });
   try {

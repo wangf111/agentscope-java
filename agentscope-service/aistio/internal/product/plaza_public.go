@@ -38,6 +38,8 @@ func (s *Server) registerPlazaPublic(r gin.IRouter) {
 		p.POST("/bots/:agentId/preference", s.plazaPublicPreference)
 		p.POST("/bots/:agentId/inbox", s.plazaPublicTouchInbox)
 		p.GET("/bots/:agentId/artifacts", s.plazaPublicArtifacts)
+		p.GET("/bots/:agentId/artifacts/content", s.plazaPublicArtifactContent)
+		p.POST("/chats/:agentId/tool-confirmation", s.plazaPublicToolConfirmation)
 		p.POST("/primary", s.plazaPublicSetPrimary)
 		p.POST("/folders", s.plazaPublicCreateFolder)
 		p.PATCH("/folders/:id", s.plazaPublicRenameFolder)

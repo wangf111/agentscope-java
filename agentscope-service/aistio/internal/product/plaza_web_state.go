@@ -193,9 +193,6 @@ func (s *Server) plazaPublicMoveFolderItem(c *gin.Context) {
 	c.JSON(http.StatusOK, gin.H{"ok": true})
 }
 
-func (s *Server) plazaPublicArtifacts(c *gin.Context) {
-	c.JSON(http.StatusOK, gin.H{"items": []any{}})
-}
 
 func (s *Server) plazaPublicTemplates(c *gin.Context) {
 	c.JSON(http.StatusOK, gin.H{"items": []any{}})

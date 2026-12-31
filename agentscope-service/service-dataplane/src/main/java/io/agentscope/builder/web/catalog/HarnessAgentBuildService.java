@@ -147,12 +147,19 @@ public class HarnessAgentBuildService {
             io.agentscope.builder.web.contextopt.ContextCompactionProperties.defaults();
 
     private io.agentscope.builder.web.webtools.WebResearchTools webResearchTools;
+    private io.agentscope.builder.web.managed.ForkSandboxToolTokenService sandboxToolTokenService;
 
     /** Optional built-in web_fetch / web_search tools (registered only when enabled). */
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     public void setWebResearchTools(
             io.agentscope.builder.web.webtools.WebResearchTools webResearchTools) {
         this.webResearchTools = webResearchTools;
+    }
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setSandboxToolTokenService(
+            io.agentscope.builder.web.managed.ForkSandboxToolTokenService sandboxToolTokenService) {
+        this.sandboxToolTokenService = sandboxToolTokenService;
     }
 
     private io.agentscope.builder.web.contextopt.BotManagementProperties botManagementProperties;
@@ -577,6 +584,12 @@ public class HarnessAgentBuildService {
         b.middleware(new ToolNotificationMiddleware(toolEventBus));
         b.middleware(toolConfirmationMiddleware);
         b.middleware(new TurnModelOverrideMiddleware());
+        if (sandboxToolTokenService != null) {
+            b.middleware(
+                    new io.agentscope.builder.web.contextopt.ForkSandboxToolsGuidanceMiddleware());
+            b.middleware(
+                    new io.agentscope.builder.web.contextopt.ForkSandboxScriptFirstMiddleware());
+        }
         if (controlPlaneClient != null) {
             b.middleware(
                     new io.agentscope.builder.web.contextopt.BotDelegationGuidanceMiddleware());
@@ -843,6 +856,16 @@ public class HarnessAgentBuildService {
                 resolved.environment() != null ? resolved.environment() : spec.environment();
         if (environment != null) {
             environmentSpecFactory.applyEnvironment(b, environment);
+            String sandboxToolToken =
+                    sandboxToolTokenService == null
+                            ? null
+                            : sandboxToolTokenService.issue(
+                                    resolved.session() != null
+                                            ? resolved.session().ownerId()
+                                            : buildOwnerId,
+                                    sessionId);
+            io.agentscope.builder.web.managed.ForkDockerSandboxSupport.apply(
+                    b, environment, workspace, sandboxToolToken);
         } else {
             environmentSpecFactory.applyAgentSandboxFields(b, null, null);
         }

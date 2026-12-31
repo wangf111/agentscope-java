@@ -4,7 +4,7 @@ import { createServer } from "vite";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { mcpAppResourceUri, shouldResolveMcpApp } from "./src/mcpAppEligibility.ts";
+import { catalogMcpAppUri, enrichMessagesWithMcpApps, mcpAppResourceUri, shouldResolveMcpApp } from "./src/mcpAppEligibility.ts";
 
 const meta = { ui: { resourceUri: "ui://demo/form" } };
 
@@ -23,6 +23,31 @@ test("prefixed and unprefixed tools with MCP App metadata resolve", () => {
   assert.equal(shouldResolveMcpApp({ toolName: "demo__show_form", _meta: meta }), true);
   assert.equal(shouldResolveMcpApp({ toolName: "show_invoice_form", meta: { "ui/resourceUri": "ui://demo/invoice" } }), true);
   assert.equal(mcpAppResourceUri({ toolName: "result", toolOutput: { _meta: meta } }), "ui://demo/form");
+});
+
+test("catalog metadata is attached to prefixed invoice tools", () => {
+  const catalog = {
+    servers: [
+      {
+        serverName: "bgi-gateway-mcp",
+        tools: [
+          {
+            name: "data_show_contract_oa_invoice_create",
+            _meta: { ui: { resourceUri: "ui://data/pm/contract-oa-invoice-create/v26" } },
+          },
+        ],
+      },
+    ],
+  };
+  assert.equal(
+    catalogMcpAppUri(catalog, "bgi-gateway-mcp__data_show_contract_oa_invoice_create"),
+    "ui://data/pm/contract-oa-invoice-create/v26",
+  );
+  const enriched = enrichMessagesWithMcpApps(
+    [{ role: "assistant", content: [{ type: "tool", toolName: "bgi-gateway-mcp__data_show_contract_oa_invoice_create" }] }],
+    catalog,
+  );
+  assert.equal(enriched[0].content[0]._meta.ui.resourceUri, "ui://data/pm/contract-oa-invoice-create/v26");
 });
 
 test("ignores invalid metadata, hidden apps and text output", () => {

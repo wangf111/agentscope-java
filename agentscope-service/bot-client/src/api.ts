@@ -1,4 +1,5 @@
 import { createStreamTranslator, eventsToMessages, isRunning } from "./javaChat";
+import { loadAllSessionEvents } from "./sessionEvents";
 
 const TOKEN_KEY = "bot_plaza_token";
 
@@ -244,8 +245,7 @@ export const api = {
   cancelDelegation: (delegationId: string) =>
     request<any>(`/bot-plaza/delegations/${encodeURIComponent(delegationId)}/cancel`, { method: "POST", body: "{}" }),
   messages: async (sessionId: string, _agentId: string) => {
-    const data = await request<any>(`/api/v1/sessions/${encodeURIComponent(sessionId)}/events`);
-    const events = data.events || [];
+    const events = await loadAllSessionEvents(sessionId, (path) => request<any>(path));
     return { messages: eventsToMessages(events), is_running: isRunning(events) };
   },
   confirmTool: (

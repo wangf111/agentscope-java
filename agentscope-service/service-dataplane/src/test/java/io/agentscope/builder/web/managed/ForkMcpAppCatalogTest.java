@@ -52,6 +52,8 @@ class ForkMcpAppCatalogTest {
                         null);
         when(control.resolveSession("sess_1", "owner")).thenReturn(result);
         when(control.resolveSession("sess_1", "other")).thenReturn(result);
+        when(control.fetchAgentConnectorsRuntime(any(), any(), any(), any()))
+                .thenReturn(ControlPlaneClient.AgentConnectorsRuntimeResult.empty());
     }
 
     private static Map<String, Object> server(String name) {
@@ -104,10 +106,66 @@ class ForkMcpAppCatalogTest {
     @Test
     void sessionWithoutMcpServersReturnsEmptyCatalogAndOtherUsersAreDenied() {
         session(List.of());
+        when(control.fetchAgentConnectorsRuntime(any(), any(), any(), any()))
+                .thenReturn(ControlPlaneClient.AgentConnectorsRuntimeResult.empty());
         assertThat(service.catalog("owner", "sess_1").get("servers")).isEqualTo(List.of());
         assertThatThrownBy(() -> service.catalog("other", "sess_1"))
                 .isInstanceOf(ResponseStatusException.class);
         verify(client, never()).listTools(any());
+    }
+
+    @Test
+    void catalogIncludesRuntimeConnectorsWhenDefinitionHasNoMcpServers() throws Exception {
+        ManagedSessionDto dto =
+                mapper.convertValue(
+                        Map.of("id", "sess_1", "ownerId", "owner", "agentId", "bot-1"),
+                        ManagedSessionDto.class);
+        SessionResolveResult result =
+                new SessionResolveResult(
+                        dto,
+                        Map.of("name", "agent", "mcpServers", List.of()),
+                        null,
+                        null,
+                        null,
+                        null,
+                        null,
+                        List.of(),
+                        null,
+                        null,
+                        null);
+        when(control.resolveSession("sess_1", "owner")).thenReturn(result);
+        when(control.fetchAgentConnectorsRuntime(eq("owner"), eq("bot-1"), eq("owner"), any()))
+                .thenReturn(
+                        new ControlPlaneClient.AgentConnectorsRuntimeResult(
+                                "owner",
+                                "bot-1",
+                                "rev",
+                                List.of(
+                                        mapper.convertValue(
+                                                server("bgi-gateway-mcp"),
+                                                io.agentscope.builder.web.catalog.spec
+                                                        .AgentSpecTypes.McpServerSpec.class))));
+        when(client.listTools(any()))
+                .thenReturn(
+                        List.of(
+                                mapper.readTree(
+                                        """
+                                        {"name":"data_show_contract_oa_invoice_create","_meta":{"ui":{"resourceUri":"ui://data/pm/contract-oa-invoice-create/v26"}}}
+                                        """)));
+
+        var json = mapper.valueToTree(service.catalog("owner", "sess_1"));
+        assertThat(json.path("servers").path(0).path("serverName").asText())
+                .isEqualTo("bgi-gateway-mcp");
+        assertThat(
+                        json.path("servers")
+                                .path(0)
+                                .path("tools")
+                                .path(0)
+                                .path("_meta")
+                                .path("ui")
+                                .path("resourceUri")
+                                .asText())
+                .isEqualTo("ui://data/pm/contract-oa-invoice-create/v26");
     }
 
     @Test

@@ -1,9 +1,12 @@
 package product
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
+	"net/url"
 	"strings"
 
 	"github.com/gin-gonic/gin"
@@ -194,4 +197,155 @@ func (s *Server) plazaExecuteMainBotTool(c *gin.Context, userID, agentID, tool s
 	default:
 		return gin.H{"ok": true, "tool": tool, "message": "已受理"}, 200, nil
 	}
+}
+
+func (s *Server) plazaRuntimeSession(c *gin.Context, agentID string) (runtimeID, ownerID string, err error) {
+	_, _, runtimeID, err = s.plazaEnsureChat(c, agentID, agentID)
+	if err != nil {
+		return "", "", err
+	}
+	runtimeID = strings.TrimSpace(runtimeID)
+	if runtimeID == "" || runtimeID == "<nil>" {
+		return "", "", fmt.Errorf("runtime session missing")
+	}
+	sess, loadErr := s.loadSession(c.Request.Context(), runtimeID)
+	if loadErr != nil {
+		return runtimeID, "namespace:default:default", nil
+	}
+	return runtimeID, sess.OwnerID, nil
+}
+
+func (s *Server) plazaPublicToolConfirmation(c *gin.Context) {
+	agentID := c.Param("agentId")
+	var body struct {
+		ToolUseID   string `json:"tool_use_id"`
+		ToolUseID2  string `json:"toolUseId"`
+		Allow       *bool  `json:"allow"`
+		DenyMessage string `json:"denyMessage"`
+	}
+	if err := c.ShouldBindJSON(&body); err != nil {
+		plazaFail(c, 400, "确认内容无效")
+		return
+	}
+	toolUseID := strings.TrimSpace(body.ToolUseID)
+	if toolUseID == "" {
+		toolUseID = strings.TrimSpace(body.ToolUseID2)
+	}
+	if toolUseID == "" || body.Allow == nil {
+		plazaFail(c, 400, "缺少 tool_use_id 或 allow")
+		return
+	}
+	runtimeID, ownerID, err := s.plazaRuntimeSession(c, agentID)
+	if err != nil {
+		plazaFail(c, 404, "会话不存在")
+		return
+	}
+	if strings.TrimSpace(s.cfg.DataURL) == "" {
+		plazaFail(c, 503, "运行面不可用")
+		return
+	}
+	payload := map[string]any{
+		"events": []map[string]any{{
+			"type": "user.tool_confirmation",
+			"payload": map[string]any{
+				"tool_use_id": toolUseID,
+				"allow":       *body.Allow,
+				"denyMessage": body.DenyMessage,
+			},
+		}},
+	}
+	raw, _ := json.Marshal(payload)
+	endpoint := strings.TrimRight(s.cfg.DataURL, "/") + "/api/sessions/" + url.PathEscape(runtimeID) + "/events"
+	req, err := http.NewRequestWithContext(c.Request.Context(), http.MethodPost, endpoint, bytes.NewReader(raw))
+	if err != nil {
+		plazaFail(c, 500, "提交确认失败")
+		return
+	}
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("X-Builder-Internal-Token", s.cfg.InternalToken)
+	req.Header.Set("X-Builder-Internal-User", ownerID)
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		plazaFail(c, 502, "提交确认失败")
+		return
+	}
+	defer resp.Body.Close()
+	respBody, _ := io.ReadAll(io.LimitReader(resp.Body, 2048))
+	if resp.StatusCode >= 300 {
+		plazaFail(c, resp.StatusCode, strings.TrimSpace(string(respBody)))
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"ok": true, "tool_use_id": toolUseID, "allow": *body.Allow})
+}
+
+func (s *Server) plazaListRuntimeArtifacts(c *gin.Context, agentID string) []any {
+	runtimeID, _, err := s.plazaRuntimeSession(c, agentID)
+	if err != nil || strings.TrimSpace(s.cfg.DataURL) == "" {
+		return []any{}
+	}
+	endpoint := strings.TrimRight(s.cfg.DataURL, "/") + "/api/internal/sessions/" + url.PathEscape(runtimeID) + "/workspace-files"
+	req, err := http.NewRequestWithContext(c.Request.Context(), http.MethodGet, endpoint, nil)
+	if err != nil {
+		return []any{}
+	}
+	req.Header.Set("X-Builder-Internal-Token", s.cfg.InternalToken)
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		return []any{}
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode >= 300 {
+		return []any{}
+	}
+	var out struct {
+		Items []any `json:"items"`
+	}
+	if json.NewDecoder(resp.Body).Decode(&out) != nil || out.Items == nil {
+		return []any{}
+	}
+	return out.Items
+}
+
+func (s *Server) plazaPublicArtifacts(c *gin.Context) {
+	c.JSON(http.StatusOK, gin.H{"items": s.plazaListRuntimeArtifacts(c, c.Param("agentId"))})
+}
+
+func (s *Server) plazaPublicArtifactContent(c *gin.Context) {
+	agentID := c.Param("agentId")
+	rel := strings.TrimSpace(c.Query("path"))
+	if rel == "" {
+		plazaFail(c, 400, "缺少文件路径")
+		return
+	}
+	runtimeID, _, err := s.plazaRuntimeSession(c, agentID)
+	if err != nil || strings.TrimSpace(s.cfg.DataURL) == "" {
+		plazaFail(c, 404, "产物不存在")
+		return
+	}
+	endpoint := strings.TrimRight(s.cfg.DataURL, "/") + "/api/internal/sessions/" + url.PathEscape(runtimeID) +
+		"/workspace-files/content?path=" + url.QueryEscape(rel)
+	req, err := http.NewRequestWithContext(c.Request.Context(), http.MethodGet, endpoint, nil)
+	if err != nil {
+		plazaFail(c, 500, "读取产物失败")
+		return
+	}
+	req.Header.Set("X-Builder-Internal-Token", s.cfg.InternalToken)
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		plazaFail(c, 502, "读取产物失败")
+		return
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode >= 300 {
+		plazaFail(c, 404, "产物不存在")
+		return
+	}
+	if ct := resp.Header.Get("Content-Type"); ct != "" {
+		c.Header("Content-Type", ct)
+	}
+	if cd := resp.Header.Get("Content-Disposition"); cd != "" {
+		c.Header("Content-Disposition", cd)
+	}
+	c.Status(http.StatusOK)
+	_, _ = io.Copy(c.Writer, resp.Body)
 }

@@ -20,7 +20,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import io.agentscope.builder.control.ControlPlaneClient;
 import io.agentscope.builder.control.SessionResolveResult;
-import io.agentscope.builder.web.catalog.spec.AgentSpecCodec;
+import io.agentscope.builder.web.catalog.RuntimeConnectorSupport;
 import io.agentscope.builder.web.catalog.spec.AgentSpecTypes.AgentToolset;
 import io.agentscope.builder.web.catalog.spec.AgentSpecTypes.McpServerSpec;
 import io.agentscope.harness.agent.tools.McpServerConfig;
@@ -120,6 +120,42 @@ public class ForkMcpAppService {
         }
         Map<String, Object> out = new LinkedHashMap<>();
         out.put("servers", servers);
+        out.put("partial", partial);
+        return out;
+    }
+
+    public Map<String, Object> listSandboxTools(String ownerId, String sessionId) {
+        SessionMcp session = load(ownerId, sessionId);
+        java.util.List<Map<String, Object>> tools = new java.util.ArrayList<>();
+        boolean partial = false;
+        for (Map.Entry<String, McpServerConfig> entry : session.servers.entrySet()) {
+            try {
+                for (JsonNode tool : mcpClient.listTools(entry.getValue())) {
+                    String remote = text(tool, "name");
+                    if (remote == null) {
+                        continue;
+                    }
+                    Map<String, Object> item = new LinkedHashMap<>();
+                    item.put("name", entry.getKey() + "__" + remote);
+                    item.put("serverName", entry.getKey());
+                    item.put("remoteName", remote);
+                    String description = text(tool, "description");
+                    if (description != null) {
+                        item.put("description", description);
+                    }
+                    if (tool.has("inputSchema") && !tool.get("inputSchema").isNull()) {
+                        item.put(
+                                "inputSchema",
+                                objectMapper.convertValue(tool.get("inputSchema"), Map.class));
+                    }
+                    tools.add(item);
+                }
+            } catch (RuntimeException ex) {
+                partial = true;
+            }
+        }
+        Map<String, Object> out = new LinkedHashMap<>();
+        out.put("tools", tools);
         out.put("partial", partial);
         return out;
     }
@@ -233,7 +269,20 @@ public class ForkMcpAppService {
         SessionResolveResult resolved = controlPlaneClient.resolveSession(sessionId, ownerId);
         authorize(ownerId, resolved);
         AgentVersionSnapshotHolder snapshot = snapshotOf(resolved);
-        ToolsConfig toolsConfig = AgentSpecCodec.toToolsConfig(snapshot.tools, snapshot.mcpServers);
+        String connectorOwnerId =
+                RuntimeConnectorSupport.resolveConnectorOwnerId(resolved.session(), resolved);
+        String callerUserId = RuntimeConnectorSupport.resolveCallerUserId(resolved, ownerId);
+        ControlPlaneClient.AgentConnectorsRuntimeResult runtime =
+                controlPlaneClient.fetchAgentConnectorsRuntime(
+                        connectorOwnerId,
+                        resolved.session().agentId(),
+                        callerUserId,
+                        resolved.dataScopeMode());
+        ToolsConfig toolsConfig =
+                RuntimeConnectorSupport.mergeRuntimeConnectors(
+                        snapshot.tools,
+                        snapshot.mcpServers,
+                        runtime == null ? List.of() : runtime.safeServers());
         toolsConfig =
                 vaultCredentialResolver.resolveSessionToolsConfig(
                         toolsConfig, resolved.vaultCredentials());

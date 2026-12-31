@@ -21,6 +21,11 @@ services:
       BUILDER_INTERNAL_TOKEN: ${BUILDER_INTERNAL_TOKEN:-compose-local-internal-token-at-least-32chars}
 
   data:
+    build:
+      context: ..
+      dockerfile: agentscope-service/docker/Dockerfile.dataplane.local
+    image: agentscope-service-dataplane-local
+    user: "0:0"
     ports:
       - "18082:8082"
     environment:
@@ -31,6 +36,14 @@ services:
       # Dataplane runs in Docker; the Bot adapter listens on the host loopback.
       BUILDER_BOT_MANAGEMENT_ADAPTER_URL: http://control:8081
       PLAZA_BOT_COMM_MCP_URL: http://control:8081/mcp/bot-comm
+      BUILDER_SANDBOX_BACKEND: docker
+      BUILDER_DOCKER_SANDBOX_IMAGE: agentscope-python-sandbox:local
+      BUILDER_DOCKER_SANDBOX_VOLUME: agentscope-service_data-workspaces
+      BUILDER_DOCKER_SANDBOX_NETWORK: agentscope-service_default
+      BUILDER_SANDBOX_TOOL_PROXY_URL: http://data:8082
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+      - data-workspaces:/data
 
   scheduler:
     environment:
@@ -39,3 +52,6 @@ services:
   gateway:
     ports: !override
       - "28080:8080"
+
+volumes:
+  data-workspaces:

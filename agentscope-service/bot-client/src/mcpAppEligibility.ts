@@ -33,3 +33,45 @@ export function shouldResolveMcpApp(tool: unknown): boolean {
   const block = object(tool);
   return Boolean(block && typeof block.toolName === "string" && block.toolName.trim() && mcpAppResourceUri(block));
 }
+
+export function catalogMcpAppUri(catalog: any, toolName: string): string {
+  const name = String(toolName || "");
+  if (!name.trim() || !Array.isArray(catalog?.servers)) return "";
+  const servers = catalog.servers.filter((s: any) => s && typeof s.serverName === "string");
+  let selected = servers;
+  let remote = name;
+  const sep = name.indexOf("__");
+  if (sep > 0 && sep < name.length - 2) {
+    const prefix = name.substring(0, sep);
+    const server = servers.find((s: any) => s.serverName === prefix);
+    if (server) {
+      selected = [server];
+      remote = name.substring(sep + 2);
+    }
+  }
+  for (const server of selected) {
+    for (const tool of Array.isArray(server.tools) ? server.tools : []) {
+      if (!tool || typeof tool.name !== "string") continue;
+      if (tool.name === remote || tool.name === name) {
+        return mcpAppResourceUri({ toolName: tool.name, _meta: tool._meta || tool.meta });
+      }
+    }
+  }
+  return "";
+}
+
+export function enrichMessagesWithMcpApps(messages: any[], catalog: any): any[] {
+  if (!catalog) return messages;
+  return (messages || []).map((msg) => {
+    if (!Array.isArray(msg?.content)) return msg;
+    let changed = false;
+    const content = msg.content.map((block: any) => {
+      if (block?.type !== "tool" || !block.toolName || mcpAppResourceUri(block)) return block;
+      const uri = catalogMcpAppUri(catalog, block.toolName);
+      if (!uri) return block;
+      changed = true;
+      return { ...block, _meta: { ui: { resourceUri: uri } } };
+    });
+    return changed ? { ...msg, content } : msg;
+  });
+}

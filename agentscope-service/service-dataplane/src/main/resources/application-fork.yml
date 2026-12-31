@@ -6,3 +6,7 @@ fork:
     base-url: ${FORK_OPENAI_BASE_URL:${CLAW_OPENAI_BASE_URL:}}
     model-name: ${FORK_OPENAI_MODEL_NAME:${CLAW_OPENAI_MODEL_NAME:}}
     stream: true
+  sandbox:
+    backend: ${BUILDER_SANDBOX_BACKEND:}
+    docker-image: ${BUILDER_DOCKER_SANDBOX_IMAGE:agentscope-python-sandbox:local}
+    docker-volume: ${BUILDER_DOCKER_SANDBOX_VOLUME:agentscope-service_data-workspaces}

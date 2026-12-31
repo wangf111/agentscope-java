@@ -218,7 +218,7 @@ func (s *Server) plazaEnsureChat(c *gin.Context, agentID, title string) (session
 			for _, item := range items {
 				row, _ := item.(map[string]any)
 				if fmt.Sprint(row["agentId"]) == agentID && fmt.Sprint(row["status"]) == "active" {
-					return fmt.Sprint(row["sessionId"]), fmt.Sprint(row["id"]), fmt.Sprint(row["runtimeSession"]), nil
+					return fmt.Sprint(row["sessionId"]), fmt.Sprint(row["id"]), fmt.Sprint(firstNonEmpty(fmt.Sprint(row["runtimeSession"]), fmt.Sprint(row["runtimeSessionId"]))), nil
 				}
 			}
 		}
@@ -285,7 +285,7 @@ func (s *Server) plazaPublicGetBot(c *gin.Context) {
 		"system_prompt": fmt.Sprint(definition["system"]), "session_id": sessionID,
 		"chat_id": chatID, "runtime_session_id": runtimeID,
 		"profile": gin.H{"summary": fmt.Sprint(agent["description"]), "rules": pref["rules"], "avatar_url": s.plazaBotAvatar(c, agentID)},
-		"preference": "", "memory": gin.H{}, "handoffs": []any{}, "artifacts": []any{}, "skills": []any{},
+		"preference": "", "memory": gin.H{}, "handoffs": []any{}, "artifacts": s.plazaListRuntimeArtifacts(c, agentID), "skills": []any{},
 	})
 }
 

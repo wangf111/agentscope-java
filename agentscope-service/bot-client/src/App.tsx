@@ -46,6 +46,9 @@ import { startSerialPolling } from "./polling";
 import { DelegationPanel } from "./DelegationPanel";
 import { InlineMarkdown } from "./InlineMarkdown";
 import { ForkMcpAppHost, toolBlocks } from "./ForkMcpAppHost";
+import { loadForkMcpAppCatalog } from "./forkMcpApps";
+import { enrichMessagesWithMcpApps } from "./mcpAppEligibility";
+import { downloadWorkspaceFile, findArtifactForFilename } from "./workspaceFileLink";
 import { ToolStepsCard } from "./ToolStepsCard";
 import {
   applyToolCallStart,
@@ -150,6 +153,9 @@ function BotBubble({
   hideToolSteps,
   running,
   onRetry,
+  onOpenFile,
+  busyFile,
+  fileError,
 }: {
   content?: unknown;
   liveThinking?: string;
@@ -158,6 +164,9 @@ function BotBubble({
   hideToolSteps?: boolean;
   running?: boolean;
   onRetry?: () => void;
+  onOpenFile?: (filename: string) => void;
+  busyFile?: string;
+  fileError?: string;
 }) {
   const thinking = liveThinking ?? thinkingOf(content);
   const toolSteps = liveToolSteps ?? (hideToolSteps ? [] : toolStepsFromContent(content));
@@ -190,7 +199,12 @@ function BotBubble({
         </div>
       ) : null}
       {toolSteps.length ? <ToolStepsCard steps={toolSteps} /> : null}
-      {text ? <div className="bubble-text"><InlineMarkdown text={text} /></div> : null}
+      {text ? (
+        <div className="bubble-text">
+          <InlineMarkdown text={text} onOpenFile={onOpenFile} busyFile={busyFile} />
+          {fileError ? <div className="file-open-error" role="alert">{fileError}</div> : null}
+        </div>
+      ) : null}
       {turnErrors.map((err, idx) => (
         <div key={`turn-err-${idx}`} className="turn-error-card" role="alert">
           <div className="turn-error-head">
@@ -956,6 +970,9 @@ function BotChat({
   const [liveToolSteps, setLiveToolSteps] = useState<ToolStep[]>([]);
   const [liveConfirmations, setLiveConfirmations] = useState<ToolConfirmationBlock[]>([]);
   const [credentialForms, setCredentialForms] = useState<CredentialFormBlock[]>([]);
+  const [busyFile, setBusyFile] = useState("");
+  const [fileError, setFileError] = useState("");
+  const [fileErrorName, setFileErrorName] = useState("");
   useEffect(() => {
     let alive = true;
     const loadForms = () => {
@@ -978,6 +995,7 @@ function BotChat({
   const [renameValue, setRenameValue] = useState("");
   const [uploads, setUploads] = useState<Array<{ name: string; path: string }>>([]);
   const sessionRef = useRef("");
+  const runtimeSessionRef = useRef("");
   const runningRef = useRef(false);
   const abortedToolUseIdsRef = useRef<Set<string>>(new Set());
   const seenPendingConfirmIdsRef = useRef<Set<string>>(new Set());
@@ -1025,11 +1043,17 @@ function BotChat({
       bot = await api.bot(agentId);
       setDetail(bot);
       sessionRef.current = bot.session_id || "";
+      runtimeSessionRef.current = String(bot.runtime_session_id || "").trim();
     }
     if (sessionRef.current) {
       const data = await api.messages(sessionRef.current, agentId);
-      const next = mergeConsecutiveAssistantMessages(
-        applyAbortedConfirmationIdsToMessages<any>(data.messages || [], abortedToolUseIdsRef.current),
+      const runtimeId = String(bot?.runtime_session_id || runtimeSessionRef.current || "").trim();
+      const catalog = runtimeId ? await loadForkMcpAppCatalog(runtimeId) : null;
+      const next = enrichMessagesWithMcpApps(
+        mergeConsecutiveAssistantMessages(
+          applyAbortedConfirmationIdsToMessages<any>(data.messages || [], abortedToolUseIdsRef.current),
+        ),
+        catalog,
       );
       setMessages(next);
       if (typeof data.is_running === "boolean") setBusy(data.is_running);
@@ -1057,6 +1081,7 @@ function BotChat({
     setLiveConfirmations([]);
     setConfirmPopoverCollapsed(false);
     setBusy(false);
+    runtimeSessionRef.current = "";
     turnBaselineIdsRef.current = null;
     setMemoryNotices({ facts: [], pendingSuggestionsCount: 0, autoMemoryMode: "auto" });
     setConfirmNoticeDismissed(false);
@@ -1307,6 +1332,37 @@ function BotChat({
     }
   }
 
+  async function openWorkspaceFile(filename: string) {
+    if (busyFile) return;
+    setFileError("");
+    setFileErrorName("");
+    setBusyFile(filename);
+    try {
+      let artifacts = detail?.artifacts || [];
+      let hit = findArtifactForFilename(artifacts, filename);
+      if (!hit) {
+        const latest = await api.bot(agentId).catch(() => null);
+        if (latest) {
+          setDetail(latest);
+          artifacts = latest.artifacts || [];
+          hit = findArtifactForFilename(artifacts, filename);
+        }
+      }
+      if (!hit?.path) {
+        setFileErrorName(filename);
+        setFileError("这个文件已经不在工作区里");
+        return;
+      }
+      await downloadWorkspaceFile(agentId, hit.path, filename, getToken());
+    } catch (err) {
+      const missing = err instanceof Error && (err as Error & { code?: string }).code === "missing";
+      setFileErrorName(filename);
+      setFileError(missing ? "这个文件已经不在工作区里" : "文件下载失败，请稍后重试");
+    } finally {
+      setBusyFile("");
+    }
+  }
+
   async function handleToolDecision(toolUseId: string, allow: boolean, denyMessage?: string) {
     if (!detail?.session_id) throw new Error("会话尚未就绪");
     await api.confirmTool(agentId, detail.session_id, {
@@ -1432,6 +1488,9 @@ function BotChat({
                       content={msg.content}
                       hideToolSteps={running && liveToolSteps.length > 0 && index === messages.length - 1}
                       onRetry={index === messages.length - 1 ? () => void retryLastTurn() : undefined}
+                      onOpenFile={(filename) => void openWorkspaceFile(filename)}
+                      busyFile={busyFile}
+                      fileError={fileErrorName && textOf(msg.content).includes(fileErrorName) ? fileError : ""}
                     />
                   )}
                   {confirmations.map((conf) => (
@@ -1455,7 +1514,7 @@ function BotChat({
                   {mcpTools.map((tool, toolIndex) => (
                     <ForkMcpAppHost
                       key={`${msg.id || index}-${tool.toolName}-${toolIndex}`}
-                      sessionId={detail?.session_id}
+                      sessionId={detail?.runtime_session_id || detail?.session_id}
                       toolName={tool.toolName}
                       toolInput={tool.toolInput}
                       toolOutput={tool.toolOutput}
@@ -1594,6 +1653,9 @@ function BotChat({
                     liveText={liveTextShown}
                     liveToolSteps={liveToolStepsShown}
                     running={running}
+                    onOpenFile={(filename) => void openWorkspaceFile(filename)}
+                    busyFile={busyFile}
+                    fileError={fileError}
                   />
                 ) : null}
                 {visibleLiveConfs.map((conf) => (
@@ -2741,7 +2803,20 @@ function Detail({
                     const token = getToken();
                     if (token) headers.set("Authorization", `Bearer ${token}`);
                     const response = await fetch(api.artifactUrl(view.agentId, item.path), { headers });
-                    const text = await response.text();
+                    const blob = await response.blob();
+                    const lower = String(item.path || item.name || "").toLowerCase();
+                    if (/\.(xlsx|xls|pdf|zip|docx)$/.test(lower)) {
+                      const href = URL.createObjectURL(blob);
+                      const link = document.createElement("a");
+                      link.href = href;
+                      link.download = item.name || item.path;
+                      link.click();
+                      URL.revokeObjectURL(href);
+                      setArtifactName(item.path);
+                      setArtifactPreview("已开始下载 " + (item.name || item.path));
+                      return;
+                    }
+                    const text = await blob.text();
                     setArtifactName(item.path);
                     setArtifactPreview(text);
                   }}

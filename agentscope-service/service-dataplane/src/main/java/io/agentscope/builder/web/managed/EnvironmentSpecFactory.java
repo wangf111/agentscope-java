@@ -86,8 +86,7 @@ public class EnvironmentSpecFactory {
         IsolationScope scope = isolationFromConfig(environment.config());
         String type = environment.type() == null ? "local" : environment.type().toLowerCase();
         switch (type) {
-            case EnvironmentTypes.TYPE_SANDBOX ->
-                    applySandbox(builder, scope, environment.config());
+            case EnvironmentTypes.TYPE_SANDBOX -> applySandbox(builder, scope, environment);
             case EnvironmentTypes.TYPE_REMOTE -> applyRemote(builder, scope);
             case EnvironmentTypes.TYPE_SELF_HOSTED ->
                     applySelfHosted(builder, scope, environment.config());
@@ -105,7 +104,7 @@ public class EnvironmentSpecFactory {
         IsolationScope scope = parseScope(sandboxScope, IsolationScope.SESSION);
         String mode = sandboxMode == null ? "local" : sandboxMode.toLowerCase();
         switch (mode) {
-            case "sandbox" -> applySandbox(builder, scope, Map.of());
+            case "sandbox" -> applySandbox(builder, scope, null);
             case "remote" -> applyRemote(builder, scope);
             case "self_hosted" -> {
                 builder.disableFilesystemTools();
@@ -269,7 +268,12 @@ public class EnvironmentSpecFactory {
     }
 
     private void applySandbox(
-            HarnessAgent.Builder builder, IsolationScope scope, Map<String, Object> config) {
+            HarnessAgent.Builder builder, IsolationScope scope, EnvironmentDto environment) {
+        Map<String, Object> config = environment == null ? Map.of() : environment.config();
+        if (ForkDockerSandboxSupport.enabled(config)) {
+            ForkDockerSandboxSupport.apply(builder, config, null);
+            return;
+        }
         builder.filesystem(buildE2bFilesystemSpec(scope, config));
     }
 

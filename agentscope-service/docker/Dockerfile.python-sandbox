@@ -1,0 +1,29 @@
+# Local Docker sandbox image with Python and document libraries.
+# Used by fork Docker sandbox mode; not the data-plane runtime image.
+FROM ubuntu:24.04
+ENV DEBIAN_FRONTEND=noninteractive
+RUN apt-get update && apt-get install -y --no-install-recommends \
+        python3 \
+        python3-pip \
+        python3-venv \
+        python-is-python3 \
+        tar \
+        gzip \
+        ca-certificates \
+        curl \
+        grep \
+        sed \
+        findutils \
+        coreutils \
+    && rm -rf /var/lib/apt/lists/* \
+    && python3 -m pip install --break-system-packages --no-cache-dir \
+        pandas==2.2.3 \
+        openpyxl==3.1.5 \
+        python-docx==1.1.2 \
+        xlrd==2.0.1 \
+        reportlab==4.2.5
+RUN mkdir -p /workspace /data /opt/agentscope && chmod 777 /workspace /data
+COPY agentscope-service/docker/sandbox/agentscope_tools.py /opt/agentscope/agentscope_tools.py
+ENV PYTHONPATH=/opt/agentscope
+WORKDIR /workspace
+CMD ["sleep", "infinity"]

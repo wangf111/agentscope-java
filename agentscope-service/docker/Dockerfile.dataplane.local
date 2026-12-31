@@ -1,0 +1,23 @@
+# Local dataplane image: same as Dockerfile.service, plus Docker CLI so the
+# data plane can start sibling Python sandbox containers through the host engine.
+FROM --platform=$BUILDPLATFORM maven:3.9-eclipse-temurin-21 AS build
+ARG MODULE=service-dataplane
+WORKDIR /src
+COPY . .
+RUN --mount=type=cache,target=/root/.m2 \
+    mvn -B -ntp -pl agentscope-service/service-dataplane -am package -DskipTests \
+    && mkdir /out \
+    && find agentscope-service/service-dataplane/target -maxdepth 1 -name "service-dataplane-*.jar" \
+       ! -name '*sources*' ! -name '*javadoc*' -exec cp {} /out/app.jar \;
+
+FROM eclipse-temurin:21-jre
+RUN apt-get update && apt-get install -y --no-install-recommends curl docker.io \
+    && rm -rf /var/lib/apt/lists/* \
+    && groupadd --gid 65532 agentscope \
+    && useradd --uid 65532 --gid 65532 --home-dir /data --no-create-home agentscope \
+    && mkdir -p /data/workspaces /data/artifacts \
+    && chown -R 65532:65532 /data
+COPY --from=build /out/app.jar /app.jar
+ENV BUILDER_WORKSPACE_ROOT=/data/workspaces
+EXPOSE 8080
+ENTRYPOINT ["java", "-jar", "/app.jar"]
