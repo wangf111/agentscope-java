@@ -955,6 +955,27 @@ func (s *Server) loadBotConnectorPolicy(ctx context.Context, ownerID, agentID st
 }
 
 func (s *Server) loadCandidateGlobalConnectorsForBot(ctx context.Context, ownerID, agentID, callerUserID string) ([]globalConnectorRow, bool, error) {
+	return s.loadCandidateGlobalConnectorsForBotScope(ctx, ownerID, agentID, callerUserID, dataScopeModeLegacy)
+}
+
+func (s *Server) loadCandidateGlobalConnectorsForBotScope(ctx context.Context, ownerID, agentID, callerUserID, dataScopeMode string) ([]globalConnectorRow, bool, error) {
+	mode := strings.TrimSpace(dataScopeMode)
+	if mode == "" {
+		mode = dataScopeModeLegacy
+	}
+	if mode == dataScopeModeShared {
+		rows, err := s.loadVisibleGlobalConnectors(ctx, "", globalConnectorScopeOrg, true)
+		return rows, true, err
+	}
+	if mode == dataScopeModeCaller {
+		personalOwner := personalOwnerForScope(mode, ownerID, callerUserID)
+		if personalOwner != "" {
+			rows, err := s.loadVisibleGlobalConnectors(ctx, personalOwner, "all", true)
+			return rows, false, err
+		}
+		rows, err := s.loadVisibleGlobalConnectors(ctx, "", globalConnectorScopeOrg, true)
+		return rows, false, err
+	}
 	personalOwner, isPublic := s.resolveBotPersonalConnectorOwner(ctx, ownerID, agentID, callerUserID)
 	if personalOwner != "" {
 		rows, err := s.loadVisibleGlobalConnectors(ctx, personalOwner, "all", true)
@@ -1113,11 +1134,15 @@ type mergedRuntimeConnectorEntry struct {
 //
 //	bot historical binding (3) > personal global connector (2) > org global connector (1).
 func (s *Server) resolveRuntimeConnectors(ctx context.Context, ownerID, agentID, callerUserID string) ([]runtimeConnectorServer, string, bool, error) {
+	return s.resolveRuntimeConnectorsForScope(ctx, ownerID, agentID, callerUserID, dataScopeModeLegacy)
+}
+
+func (s *Server) resolveRuntimeConnectorsForScope(ctx context.Context, ownerID, agentID, callerUserID, dataScopeMode string) ([]runtimeConnectorServer, string, bool, error) {
 	policy, err := s.loadBotConnectorPolicy(ctx, ownerID, agentID)
 	if err != nil {
 		return nil, "", false, err
 	}
-	candidates, _, err := s.loadCandidateGlobalConnectorsForBot(ctx, ownerID, agentID, callerUserID)
+	candidates, _, err := s.loadCandidateGlobalConnectorsForBotScope(ctx, ownerID, agentID, callerUserID, dataScopeMode)
 	if err != nil {
 		return nil, "", false, err
 	}

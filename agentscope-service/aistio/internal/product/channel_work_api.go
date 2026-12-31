@@ -290,7 +290,7 @@ func (s *Server) receiveChannelInbound(c *gin.Context) {
 		c.JSON(200, gin.H{"reply": "账号绑定成功。"})
 		return
 	}
-	chProps := propsAsMap(parseJSONRaw(deref(ch.PropertiesJSON)))
+	chProps := s.decryptChannelPropertiesMap(ch)
 	isGroup := in.PeerKind == "GROUP"
 	var user string
 	err = s.db.Pool.QueryRow(ctx, `SELECT user_id FROM channel_identities WHERE channel_id=$1 AND account_id=$2 AND sender_id=$3`, ch.ChannelID, in.AccountID, in.SenderID).Scan(&user)
@@ -317,7 +317,13 @@ func (s *Server) receiveChannelInbound(c *gin.Context) {
 				c.JSON(200, gin.H{"reply": "当前群未在机器人允许的群聊白名单内。"})
 				return
 			}
-			if !boolProp(chProps, "allowUnboundGroup", "allow_unbound_group") || !s.isPublicNamespaceOwner(ctx, ch.OwnerID) {
+			mode := channelDataScopeMode(chProps)
+			callerUID := s.resolveDingTalkCallerUserID(ctx, ch.ChannelID, in.SenderStaffID, in.SenderID)
+			if callerModeRequiresBind(mode, callerUID) {
+				c.JSON(200, gin.H{"reply": "请先在控制台 Channel 页面生成绑定码，并私聊机器人完成账号绑定后再在群聊中 @机器人。"})
+				return
+			}
+			if mode == dataScopeModeLegacy && (!boolProp(chProps, "allowUnboundGroup", "allow_unbound_group") || !s.isPublicNamespaceOwner(ctx, ch.OwnerID)) {
 				c.JSON(200, gin.H{"reply": "请先在控制台 Channel 页面生成绑定码，并私聊机器人完成账号绑定后再在群聊中 @机器人。"})
 				return
 			}
@@ -327,7 +333,7 @@ func (s *Server) receiveChannelInbound(c *gin.Context) {
 				return
 			}
 			agent, loadErr := s.loadAgent(ctx, ch.OwnerID, agentID)
-			if loadErr != nil || agent.OwnerID != ch.OwnerID || !strings.HasPrefix(agent.OwnerID, "namespace:") {
+			if loadErr != nil || agent.OwnerID != ch.OwnerID || (!publishedChannelMode(mode) && !strings.HasPrefix(agent.OwnerID, "namespace:")) {
 				var existsElsewhere bool
 				_ = s.db.Pool.QueryRow(ctx, "SELECT EXISTS(SELECT 1 FROM agents WHERE agent_id=$1 AND archived_at IS NULL)", agentID).Scan(&existsElsewhere)
 				if existsElsewhere {
@@ -342,12 +348,18 @@ func (s *Server) receiveChannelInbound(c *gin.Context) {
 				c.JSON(200, gin.H{"reply": qRes.Message})
 				return
 			}
-			callerUID := s.resolveDingTalkCallerUserID(ctx, ch.ChannelID, in.SenderStaffID, in.SenderID)
+			callerUID = s.resolveDingTalkCallerUserID(ctx, ch.ChannelID, in.SenderStaffID, in.SenderID)
 			speaker := s.lookupChannelSpeaker(ctx, callerUID, in)
 			writeGroupChatIntake(c, ch, chProps, in, agent.OwnerID, agent.AgentID, speaker)
 			return
 		}
-		if !boolProp(chProps, "allowUnboundDm", "allow_unbound_dm") || !s.isPublicNamespaceOwner(ctx, ch.OwnerID) {
+		mode := channelDataScopeMode(chProps)
+		callerUID := s.resolveDingTalkCallerUserID(ctx, ch.ChannelID, in.SenderStaffID, in.SenderID)
+		if callerModeRequiresBind(mode, callerUID) {
+			c.JSON(200, gin.H{"reply": "请先在控制台 Channel 页面生成绑定码，并私聊机器人完成账号绑定。"})
+			return
+		}
+		if mode == dataScopeModeLegacy && (!boolProp(chProps, "allowUnboundDm", "allow_unbound_dm") || !s.isPublicNamespaceOwner(ctx, ch.OwnerID)) {
 			c.JSON(200, gin.H{"reply": "请先在控制台 Channel 页面生成绑定码，并私聊机器人完成账号绑定。"})
 			return
 		}
@@ -361,7 +373,7 @@ func (s *Server) receiveChannelInbound(c *gin.Context) {
 			return
 		}
 		agent, loadErr := s.loadAgent(ctx, ch.OwnerID, agentID)
-		if loadErr != nil || agent.OwnerID != ch.OwnerID || !strings.HasPrefix(agent.OwnerID, "namespace:") {
+		if loadErr != nil || agent.OwnerID != ch.OwnerID || (!publishedChannelMode(mode) && !strings.HasPrefix(agent.OwnerID, "namespace:")) {
 			var existsElsewhere bool
 			_ = s.db.Pool.QueryRow(ctx, "SELECT EXISTS(SELECT 1 FROM agents WHERE agent_id=$1 AND archived_at IS NULL)", agentID).Scan(&existsElsewhere)
 			if existsElsewhere {
@@ -376,7 +388,7 @@ func (s *Server) receiveChannelInbound(c *gin.Context) {
 			c.JSON(200, gin.H{"reply": qRes.Message})
 			return
 		}
-		callerUID := s.resolveDingTalkCallerUserID(ctx, ch.ChannelID, in.SenderStaffID, in.SenderID)
+		callerUID = s.resolveDingTalkCallerUserID(ctx, ch.ChannelID, in.SenderStaffID, in.SenderID)
 		speaker := s.lookupChannelSpeaker(ctx, callerUID, in)
 		c.JSON(200, gin.H{
 			"chat":        true,
@@ -387,14 +399,23 @@ func (s *Server) receiveChannelInbound(c *gin.Context) {
 		})
 		return
 	}
+	mode := channelDataScopeMode(chProps)
 	n, _, err := s.channelActor(ctx, ch, user, true)
 	if err != nil {
-		if !errors.Is(err, store.ErrNotFound) {
-			writeErr(c, 503, "namespace authority temporarily unavailable")
+		if publishedChannelMode(mode) {
+			var exists bool
+			if e := s.db.Pool.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM users WHERE user_id=$1 AND disabled=false)`, user).Scan(&exists); e != nil || !exists {
+				c.JSON(200, gin.H{"reply": "当前账号没有此 Channel 所属空间的工作权限。"})
+				return
+			}
+		} else {
+			if !errors.Is(err, store.ErrNotFound) {
+				writeErr(c, 503, "namespace authority temporarily unavailable")
+				return
+			}
+			c.JSON(200, gin.H{"reply": "当前账号没有此 Channel 所属空间的工作权限。"})
 			return
 		}
-		c.JSON(200, gin.H{"reply": "当前账号没有此 Channel 所属空间的工作权限。"})
-		return
 	}
 	cfg, err := s.loadChannelWorkSettings(ctx, ch.ChannelID)
 	if err != nil {
@@ -402,8 +423,12 @@ func (s *Server) receiveChannelInbound(c *gin.Context) {
 		return
 	}
 	if !cfg.Enabled {
-		personalAllowed := n.Kind == "personal" && user == ch.OwnerID
-		sharedAllowed := n.Kind == "global" || n.Kind == "shared"
+		personalAllowed := n != nil && n.Kind == "personal" && user == ch.OwnerID
+		sharedAllowed := n != nil && (n.Kind == "global" || n.Kind == "shared")
+		if publishedChannelMode(mode) {
+			personalAllowed = true
+			sharedAllowed = true
+		}
 		if isGroup {
 			if !boolProp(chProps, "allowGroupChat", "allow_group_chat") {
 				c.JSON(200, gin.H{"reply": "当前机器人未开启群聊工作接待，请在控制台启用「允许群聊 @Bot」。"})
@@ -426,6 +451,9 @@ func (s *Server) receiveChannelInbound(c *gin.Context) {
 			agentID = channelGroupTarget(ch, chProps, in)
 		}
 		agent, e := s.resolveAccessibleAgent(ctx, ch.OwnerID, user, agentID)
+		if publishedChannelMode(mode) && (e != nil || agent.AgentID == "") {
+			agent, e = s.loadAgent(ctx, ch.OwnerID, agentID)
+		}
 		if errors.Is(e, errAgentAccessDenied) {
 			writeErr(c, 403, "chat target forbidden")
 			return

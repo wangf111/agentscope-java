@@ -1,0 +1,91 @@
+.avatar.bot-avatar {
+  background: transparent;
+  box-shadow: none;
+  overflow: visible;
+  border-radius: 0;
+}
+.avatar.bot-avatar svg,
+.bot-avatar-preview svg,
+.bot-avatar-shape svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+.bot-avatar-preview {
+  margin: 4px auto 8px;
+}
+.bot-avatar-edit-trigger {
+  appearance: none;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  cursor: pointer;
+}
+.bot-avatar-editor {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.bot-avatar-picker {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  background: #f7f7f8;
+}
+.bot-avatar-shapes {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  gap: 8px;
+}
+.bot-avatar-shape {
+  appearance: none;
+  width: 100%;
+  aspect-ratio: 1;
+  padding: 4px;
+  border: 2px solid transparent;
+  border-radius: 12px;
+  background: transparent;
+  cursor: pointer;
+}
+.bot-avatar-shape.active {
+  border-color: #111111;
+  background: #ffffff;
+}
+.bot-avatar-shuffle {
+  display: grid;
+  place-items: center;
+  color: #6b7280;
+}
+.bot-avatar-colors {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+.bot-avatar-color {
+  appearance: none;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border: 2px solid transparent;
+  border-radius: 50%;
+  cursor: pointer;
+}
+.bot-avatar-color.active {
+  box-shadow: 0 0 0 2px #ffffff, 0 0 0 4px #111111;
+}
+.sheet.create-bot .sheet-head {
+  justify-content: center;
+  position: relative;
+}
+.sheet.create-bot .sheet-head .ghost {
+  position: absolute;
+  right: 0;
+}
+.group-avatar-face .bot-avatar,
+.group-avatar-face .avatar.bot-avatar {
+  width: 100%;
+  height: 100%;
+}

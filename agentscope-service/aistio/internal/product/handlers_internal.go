@@ -220,6 +220,7 @@ func (s *Server) internalResolveSession(c *gin.Context) {
 		"vaultCredentials": creds,
 		"memoryMounts":     mounts,
 		"callerUserId":     s.resolveSessionCallerUserID(c.Request.Context(), sess),
+		"dataScopeMode":    s.resolveSessionDataScopeMode(c.Request.Context(), sess),
 	}
 	if s.teamContextLookup != nil {
 		if tc := s.teamContextLookup(c.Request.Context(), sess.SessionID); len(tc) > 0 {
@@ -1113,4 +1114,24 @@ func (s *Server) resolveSessionCallerUserID(ctx context.Context, sess sessionRow
 		return strings.TrimSpace(uid)
 	}
 	return ""
+}
+
+func (s *Server) resolveSessionDataScopeMode(ctx context.Context, sess sessionRow) string {
+	ext := ""
+	if sess.ExternalKey != nil {
+		ext = strings.TrimSpace(*sess.ExternalKey)
+	}
+	channelID := channelIDFromExternalKey(ext)
+	if channelID == "" {
+		return ""
+	}
+	ch, err := s.loadChannel(ctx, channelID)
+	if err != nil {
+		return ""
+	}
+	mode := channelDataScopeMode(s.decryptChannelPropertiesMap(ch))
+	if mode == dataScopeModeLegacy {
+		return ""
+	}
+	return mode
 }

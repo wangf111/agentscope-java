@@ -1419,6 +1419,7 @@ func (s *Server) loadBotConnectorBinding(ctx context.Context, ownerID, agentID, 
 }
 
 const headerCallerUser = "X-Aistio-Caller-User"
+const headerDataScopeMode = "X-Aistio-Data-Scope-Mode"
 
 func isPublicBotOwner(owner string) bool {
 	owner = strings.TrimSpace(owner)
@@ -1864,7 +1865,11 @@ func (s *Server) internalAgentConnectorsRuntime(c *gin.Context) {
 	if !isValidHumanCaller(callerUserID) {
 		callerUserID = ""
 	}
-	servers, revision, personalInjected, err := s.resolveRuntimeConnectors(c.Request.Context(), ownerID, agentID, callerUserID)
+	dataScopeMode := strings.TrimSpace(c.GetHeader(headerDataScopeMode))
+	if dataScopeMode == "" {
+		dataScopeMode = dataScopeModeLegacy
+	}
+	servers, revision, personalInjected, err := s.resolveRuntimeConnectorsForScope(c.Request.Context(), ownerID, agentID, callerUserID, dataScopeMode)
 	if err != nil {
 		writeErr(c, http.StatusInternalServerError, err.Error())
 		return

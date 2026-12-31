@@ -154,10 +154,10 @@ export const api = {
       body: JSON.stringify(body),
     }),
   templates: () => request<any>("/bot-plaza/templates"),
-  createBot: (name: string) =>
+  createBot: (name: string, avatarUrl?: string) =>
     request<any>("/bot-plaza/bots", {
       method: "POST",
-      body: JSON.stringify({ name }),
+      body: JSON.stringify(avatarUrl ? { name, avatar_url: avatarUrl } : { name }),
     }),
   deleteBot: (agentId: string) =>
     request(`/bot-plaza/bots/${agentId}`, { method: "DELETE" }),
@@ -367,15 +367,31 @@ export const api = {
   plazaChannels: async () => {
     const data = await request<any>("/bot-plaza/channels");
     const raw = Array.isArray(data) ? data : data?.channels || data?.items || [];
-    const channels = raw.map((ch: any) => ({
-      ...ch,
-      channel_id: ch.channel_id || ch.channelId,
-      default_agent_id: ch.default_agent_id || ch.defaultAgentId || "",
-      last_error: ch.last_error || ch.lastError || "",
-      dm_scope: ch.dm_scope || ch.dmScope || "PER_PEER",
-    }));
+    const channels = await Promise.all(
+      raw.map(async (ch: any) => {
+        const channelId = ch.channel_id || ch.channelId;
+        let detail = ch;
+        if (channelId && !ch.properties) {
+          try {
+            detail = await request<any>(`/bot-plaza/channels/${encodeURIComponent(channelId)}`);
+          } catch {
+            detail = ch;
+          }
+        }
+        return {
+          ...detail,
+          channel_id: detail.channel_id || detail.channelId || channelId,
+          default_agent_id: detail.default_agent_id || detail.defaultAgentId || "",
+          last_error: detail.last_error || detail.lastError || "",
+          dm_scope: detail.dm_scope || detail.dmScope || "PER_PEER",
+          properties: detail.properties || {},
+        };
+      }),
+    );
     return { channels, items: channels };
   },
+  getPlazaChannel: (channelId: string) =>
+    request<any>(`/bot-plaza/channels/${encodeURIComponent(channelId)}`),
   createPlazaChannel: (body: Record<string, unknown>) =>
     request<any>("/bot-plaza/channels", {
       method: "POST",
@@ -383,7 +399,7 @@ export const api = {
     }),
   patchPlazaChannel: (channelId: string, body: Record<string, unknown>) =>
     request<any>(`/bot-plaza/channels/${encodeURIComponent(channelId)}`, {
-      method: "PATCH",
+      method: "PUT",
       body: JSON.stringify(body),
     }),
   deletePlazaChannel: (channelId: string) =>

@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"log"
 	"net/http"
 	"os"
 	"strings"
@@ -228,16 +229,42 @@ func (s *Server) startDWSGroupRobotIntake(ownerID, profile string, dirs dwsavata
 	go func() {
 		ticker := time.NewTicker(2 * time.Second)
 		defer ticker.Stop()
-		_ = poller.pollOnce()
+		var lastErrLog time.Time
+		poll := func() {
+			if err := poller.pollOnce(); err != nil && time.Since(lastErrLog) >= 30*time.Second {
+				lastErrLog = time.Now()
+				log.Printf("dws group intake poll failed channel=%s: %v", cfg.ChannelID, err)
+				if s.db != nil && s.db.Pool != nil {
+					_, _ = s.db.Pool.Exec(context.Background(),
+						`UPDATE cp.dws_avatar_accounts SET last_error=$2, updated_at=NOW() WHERE owner_user_id=$1`,
+						ownerID, truncateDWSIntakeError(err))
+				}
+			}
+		}
+		poll()
 		for {
 			select {
 			case <-ctx.Done():
 				return
 			case <-ticker.C:
-				_ = poller.pollOnce()
+				poll()
 			}
 		}
 	}()
+}
+
+func truncateDWSIntakeError(err error) string {
+	if err == nil {
+		return ""
+	}
+	msg := strings.TrimSpace(err.Error())
+	if strings.Contains(msg, "重新授权") || strings.Contains(msg, "auth login") || strings.Contains(msg, "access token") {
+		return "个人钉钉 DWS 登录已失效，群聊免 @ 自动回答已暂停，请重新扫码登录。"
+	}
+	if len([]rune(msg)) > 180 {
+		return string([]rune(msg)[:180]) + "…"
+	}
+	return msg
 }
 
 func (s *Server) stopDWSGroupRobotIntake(ownerID string) {

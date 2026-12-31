@@ -16,6 +16,7 @@ export type ChannelFormState = {
   allowGroupChat: boolean;
   allowUnboundGroup: boolean;
   autoAnswerFromKnowledge: boolean;
+  dataScopeMode: "shared" | "caller" | "";
   allowedGroupIdsText: string;
   groupRoutes: GroupRouteRow[];
   progress: DingTalkProgressValue;
@@ -188,6 +189,44 @@ export function ChannelEditorModal({
                       <em>未 @ 时，只有知识库能明确回答才回复。</em>
                     </span>
                   </label>
+                </div>
+                <div className="cc-field">
+                  <label>数据范围</label>
+                  <div className="cc-policy-list">
+                    <label className="cc-policy">
+                      <input
+                        type="radio"
+                        name="cc-data-scope"
+                        checked={form.dataScopeMode === "shared"}
+                        onChange={() => setForm({ dataScopeMode: "shared" })}
+                      />
+                      <span>
+                        <strong>公共</strong>
+                        <em>所有人共用这个 Bot 的公开资料。</em>
+                      </span>
+                    </label>
+                    <label className="cc-policy">
+                      <input
+                        type="radio"
+                        name="cc-data-scope"
+                        checked={form.dataScopeMode === "caller"}
+                        onChange={() => setForm({ dataScopeMode: "caller" })}
+                      />
+                      <span>
+                        <strong>按对话人</strong>
+                        <em>按当前发言人的权限查数。未绑定需先绑定。</em>
+                      </span>
+                    </label>
+                    {form.dataScopeMode === "" ? (
+                      <label className="cc-policy">
+                        <input type="radio" name="cc-data-scope" checked readOnly />
+                        <span>
+                          <strong>保持当前规则</strong>
+                          <em>这个通道还没单独设置数据范围，继续按原来的规则运行。</em>
+                        </span>
+                      </label>
+                    ) : null}
+                  </div>
                 </div>
                 <div className="cc-field">
                   <label htmlFor="cc-card-tpl">AI 卡片模板 ID（选填）</label>

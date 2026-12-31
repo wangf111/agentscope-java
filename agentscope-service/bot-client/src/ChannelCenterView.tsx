@@ -44,6 +44,7 @@ function emptyChannelForm(defaultAgentId = ""): ChannelFormState {
     allowGroupChat: true,
     allowUnboundGroup: false,
     autoAnswerFromKnowledge: true,
+    dataScopeMode: "caller",
     allowedGroupIdsText: "",
     groupRoutes: [],
     progress: { ...DEFAULT_PROGRESS },
@@ -169,8 +170,15 @@ export function ChannelCenterView({
     void refreshAll();
   }, []);
 
-  function startEditChannel(ch: any) {
-    const props = ch.properties || {};
+  async function startEditChannel(ch: any) {
+    let detail = ch;
+    try {
+      const fetched = await api.getPlazaChannel(ch.channel_id);
+      if (fetched) detail = { ...ch, ...fetched, channel_id: ch.channel_id };
+    } catch {
+      detail = ch;
+    }
+    const props = detail.properties || {};
     const ids = Array.isArray(props.allowedGroupIds) ? props.allowedGroupIds.join(", ") : "";
     setEditingChannelId(ch.channel_id);
     setShowCreateChannel(true);
@@ -180,11 +188,12 @@ export function ChannelCenterView({
       appSecret: "",
       robotCode: "",
       useAppKeyAsRobotCode: false,
-      defaultAgentId: ch.default_agent_id || "",
+      defaultAgentId: detail.default_agent_id || detail.defaultAgentId || ch.default_agent_id || "",
       allowUnboundDm: Boolean(props.allowUnboundDm),
       allowGroupChat: Boolean(props.allowGroupChat),
       allowUnboundGroup: Boolean(props.allowUnboundGroup),
       autoAnswerFromKnowledge: Boolean(props.autoAnswerFromKnowledge),
+      dataScopeMode: props.dataScopeMode === "shared" || props.dataScopeMode === "caller" ? props.dataScopeMode : "",
       allowedGroupIdsText: ids,
       groupRoutes: routesFromMap(props.groupBindings),
       progress: {
@@ -213,6 +222,7 @@ export function ChannelCenterView({
       autoAnswerFromKnowledge: chForm.autoAnswerFromKnowledge,
       allowedGroupIds,
       groupBindings,
+      ...(chForm.dataScopeMode ? { dataScopeMode: chForm.dataScopeMode } : {}),
       progressFeedback: chForm.progress.progressFeedback,
       showThinkingSummary: chForm.progress.showThinkingSummary,
       thinkingSummaryMaxChars: Math.max(100, Math.min(2000, Math.round(chForm.progress.thinkingSummaryMaxChars || 600))),
@@ -467,6 +477,11 @@ export function ChannelCenterView({
                           ) : null}
                           {props.autoAnswerFromKnowledge ? (
                             <span className="cc-badge cc-badge--green">知识库免 @ 作答</span>
+                          ) : null}
+                          {props.dataScopeMode === "shared" ? (
+                            <span className="cc-badge cc-badge--blue">公共资料</span>
+                          ) : props.dataScopeMode === "caller" ? (
+                            <span className="cc-badge cc-badge--blue">按对话人</span>
                           ) : null}
                           {whitelist.length > 0 ? (
                             <span className="cc-badge">群白名单 {whitelist.length} 个</span>

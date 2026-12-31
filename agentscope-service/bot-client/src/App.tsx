@@ -62,11 +62,10 @@ import {
 } from "./assistantBubbles";
 import { groupFaces } from "./groupAvatar";
 import { GroupAvatar, Sidebar, type View } from "./Sidebar";
+import { BotAvatar } from "./BotFace";
+import { BotAvatarPicker } from "./BotFacePicker";
+import { encodeBotAvatar, resolveBotAvatar, type BotAvatarSpec } from "./botAvatarSpec";
 import { useStickToBottom } from "./stickToBottom";
-
-function initials(name: string): string {
-  return (name || "?").slice(0, 1);
-}
 
 function confirmationBlocks(content: unknown): ToolConfirmationBlock[] {
   if (!Array.isArray(content)) return [];
@@ -212,11 +211,7 @@ function BotBubble({
 }
 
 function Avatar({ name, url, large }: { name: string; url?: string; large?: boolean }) {
-  return (
-    <div className={`avatar${large ? " lg" : ""}`}>
-      {url ? <img src={url} alt={name} width={large ? 56 : 36} height={large ? 56 : 36} /> : initials(name)}
-    </div>
-  );
+  return <BotAvatar name={name} url={url} large={large} />;
 }
 
 export default function App() {
@@ -2131,7 +2126,8 @@ function Detail({
   const [tab, setTab] = useState("动态");
   const [detail, setDetail] = useState<any>(null);
   const [group, setGroup] = useState<any>(null);
-  const [avatarUrl, setAvatarUrl] = useState("");
+  const [avatarSpec, setAvatarSpec] = useState<BotAvatarSpec>(() => ({ shape: "hex", color: "#8b5cf6" }));
+  const [avatarOpen, setAvatarOpen] = useState(false);
   const [preference, setPreference] = useState("");
   const [rules, setRules] = useState("");
   const [exampleTask, setExampleTask] = useState("");
@@ -2242,6 +2238,9 @@ function Detail({
         setDetail(data);
         setRules(data.profile?.rules || "");
         setExampleTask(data.profile?.example_task || "");
+        const resolved = resolveBotAvatar(data.name || "Bot", data.profile?.avatar_url);
+        if (!("image" in resolved)) setAvatarSpec(resolved);
+        setAvatarOpen(false);
       }).catch(() => undefined);
       loadBotConfig(view.agentId).catch(() => undefined);
     } else {
@@ -2269,12 +2268,10 @@ function Detail({
 
   const title = view.kind === "bot" ? detail?.name : view.kind === "group" ? group?.group?.name : "Bot 广场";
 
-  async function changeAvatar() {
+  async function saveAvatar(next: BotAvatarSpec) {
     if (view.kind !== "bot") return;
-    const url = avatarUrl.trim();
-    if (!url) return;
-    await api.updateBot(view.agentId, { avatar_url: url });
-    setAvatarUrl("");
+    setAvatarSpec(next);
+    await api.updateBot(view.agentId, { avatar_url: encodeBotAvatar(next) });
     setDetail(await api.bot(view.agentId));
     await onRefresh();
   }
@@ -2328,8 +2325,22 @@ function Detail({
         {view.kind === "group" ? (
           <GroupAvatar faces={groupFaces({ members: group?.members }, home?.bots || [])} large />
         ) : (
-          <Avatar name={title || "详"} url={detail?.profile?.avatar_url} large />
+          <button
+            type="button"
+            className="bot-avatar-edit-trigger"
+            onClick={() => {
+              const resolved = resolveBotAvatar(detail?.name || title || "Bot", detail?.profile?.avatar_url);
+              if (!("image" in resolved)) setAvatarSpec(resolved);
+              setAvatarOpen((open) => !open);
+            }}
+            aria-label="修改头像"
+          >
+            <Avatar name={title || "详"} url={detail?.profile?.avatar_url} large />
+          </button>
         )}
+        {view.kind === "bot" && avatarOpen ? (
+          <BotAvatarPicker spec={avatarSpec} onChange={(next) => void saveAvatar(next)} />
+        ) : null}
         {view.kind === "bot" && renaming ? (
           <input
             className="bot-rename"
@@ -2821,10 +2832,14 @@ function Detail({
           <div className="block">
             {(group?.members || []).map((member: any) => (
               <div className="member u-mb-8" key={`${member.member_type}-${member.member_id}`}>
-                <Avatar
-                  name={member.display_name || member.member_id}
-                  url={home?.bots?.find((bot: any) => bot.agent_id === member.member_id)?.avatar_url}
-                />
+                {member.member_type === "bot" ? (
+                  <Avatar
+                    name={member.display_name || member.member_id}
+                    url={home?.bots?.find((bot: any) => bot.agent_id === member.member_id)?.avatar_url}
+                  />
+                ) : (
+                  <div className="avatar">{(member.display_name || member.member_id || "?").slice(0, 1)}</div>
+                )}
                 <span>{member.display_name || member.member_id}</span>
               </div>
             ))}

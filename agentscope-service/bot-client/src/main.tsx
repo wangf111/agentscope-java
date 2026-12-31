@@ -12,6 +12,7 @@ import "./floating-question-popover.css";
 import "./enterprise-roles.css";
 import "./quota-audit.css";
 import "./sidebar-apps.css";
+import "./bot-avatar.css";
 import "./bot-side-cards.css";
 import "./templates-kb.css";
 import App from "./App";

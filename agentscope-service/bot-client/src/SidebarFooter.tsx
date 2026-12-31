@@ -1,4 +1,6 @@
 import { useEffect, useId, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
+import { api } from "./api";
+import { AccountSettingsModal } from "./AccountSettingsModal";
 import { canManageRoles, type EnterpriseUserLike } from "./enterpriseRoles";
 
 export type SidebarAppId =
@@ -150,6 +152,10 @@ export function SidebarFooter({
   initialOpen?: MenuKind;
 }) {
   const [open, setOpen] = useState<MenuKind>(initialOpen);
+  const [moreOpen, setMoreOpen] = useState(false);
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [usageLabel, setUsageLabel] = useState("查看");
+  const [aboutOpen, setAboutOpen] = useState(false);
   const rootRef = useRef<HTMLDivElement>(null);
   const appsButtonRef = useRef<HTMLButtonElement>(null);
   const userButtonRef = useRef<HTMLButtonElement>(null);
@@ -169,6 +175,26 @@ export function SidebarFooter({
       (kind === "apps" ? appsButtonRef : userButtonRef).current?.focus();
     }
   }
+
+  useEffect(() => {
+    if (open !== "user") {
+      setMoreOpen(false);
+      setAboutOpen(false);
+      return;
+    }
+    api
+      .getQuotaStatus()
+      .then((data) => {
+        const rule = data?.myStatus?.matchedRules?.[0];
+        if (rule?.limitTokens) {
+          const pct = Math.min(100, Math.round((Number(rule.usedTokens || 0) / Number(rule.limitTokens)) * 100));
+          setUsageLabel(`${pct}% 已用`);
+          return;
+        }
+        setUsageLabel("查看");
+      })
+      .catch(() => setUsageLabel("查看"));
+  }, [open]);
 
   useEffect(() => {
     if (!open) return;
@@ -274,40 +300,101 @@ export function SidebarFooter({
         <div
           id={userId}
           ref={userPanelRef}
-          className="side-account-panel"
+          className="side-account-panel grok-account-panel"
           role="menu"
           aria-label="账号与个人设置"
           onKeyDown={navigateMenu}
         >
           <div className="side-account-info">
             <div className="side-account-name">{displayName}</div>
-            <div className="side-account-detail">
-              {[user?.username ? "账号 " + user.username : "", roleLabel].filter(Boolean).join(" · ")}
-            </div>
-            {user?.employee_no || user?.department ? (
-              <div className="side-account-detail">
-                {[user?.employee_no ? "工号 " + user.employee_no : "", user?.department || ""].filter(Boolean).join(" · ")}
-              </div>
-            ) : null}
           </div>
-          <div className="side-account-divider" role="separator" />
           <button
             type="button"
             role="menuitem"
-            className="side-account-item"
-            onClick={async () => {
-              await onShowHidden();
+            className="side-account-item grok-account-row"
+            onClick={() => {
               close("user");
+              actions.usage?.();
             }}
           >
-            显示已隐藏会话
+            <span>用量</span>
+            <span className="grok-account-meta">{usageLabel}</span>
           </button>
+          <button
+            type="button"
+            role="menuitem"
+            className="side-account-item grok-account-row"
+            onClick={() => {
+              close("user", false);
+              setSettingsOpen(true);
+            }}
+          >
+            设置
+          </button>
+          <div className="grok-account-more">
+            <button
+              type="button"
+              role="menuitem"
+              className={"side-account-item grok-account-row" + (moreOpen ? " active" : "")}
+              aria-expanded={moreOpen}
+              onClick={() => setMoreOpen((value) => !value)}
+            >
+              <span>更多</span>
+              <span aria-hidden="true">›</span>
+            </button>
+            {moreOpen ? (
+              <div className="grok-account-flyout" role="menu" aria-label="更多">
+                <button
+                  type="button"
+                  role="menuitem"
+                  className="side-account-item"
+                  onClick={async () => {
+                    await onShowHidden();
+                    close("user");
+                  }}
+                >
+                  显示已隐藏会话
+                </button>
+                {onDesktopSettings ? (
+                  <button
+                    type="button"
+                    role="menuitem"
+                    className="side-account-item"
+                    onClick={() => {
+                      close("user");
+                      onDesktopSettings();
+                    }}
+                  >
+                    桌面设置与更新
+                  </button>
+                ) : null}
+                <button
+                  type="button"
+                  role="menuitem"
+                  className="side-account-item"
+                  onClick={() => setAboutOpen((value) => !value)}
+                >
+                  关于
+                </button>
+                {aboutOpen ? <div className="grok-account-about">华大智能体工作台 · Bot Client</div> : null}
+              </div>
+            ) : null}
+          </div>
           <div className="side-account-divider" role="separator" />
           <button type="button" role="menuitem" className="side-account-item side-account-logout" onClick={onLogout}>
             退出登录
           </button>
         </div>
       ) : null}
+      <AccountSettingsModal
+        open={settingsOpen}
+        user={user}
+        roleLabel={roleLabel}
+        actions={actions}
+        onShowHidden={onShowHidden}
+        onDesktopSettings={onDesktopSettings}
+        onClose={() => setSettingsOpen(false)}
+      />
 
       <div className="side-user-row">
         <button

@@ -6,6 +6,9 @@ import { groupAvatarLayout, groupFaces } from "./groupAvatar";
 import { placeContextMenu } from "./menuPosition";
 import { listedSidebarBots } from "./sidebarList";
 import { SidebarFooter } from "./SidebarFooter";
+import { BotAvatar, BotAvatarPreview } from "./BotFace";
+import { BotAvatarPicker } from "./BotFacePicker";
+import { encodeBotAvatar, randomBotAvatar, type BotAvatarSpec } from "./botAvatarSpec";
 import {
   canManageBots,
   primaryEnterpriseRole,
@@ -27,8 +30,6 @@ export type View =
   | { kind: "bot"; agentId: string }
   | { kind: "group"; groupId: string }
   | { kind: "thread"; threadId: string };
-
-const AVATAR_COLORS = ["#111827", "#b45309", "#dc2626", "#ea580c", "#ca8a04", "#16a34a", "#0d9488", "#2563eb", "#7c3aed", "#db2777", "#6b7280"];
 
 type MenuItem = {
   label: string;
@@ -54,16 +55,14 @@ function initials(name: string): string {
   return (name || "?").slice(0, 1);
 }
 
-function colorAvatar(name: string, color: string): string {
-  const letter = (name || "B").slice(0, 1);
-  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="128" height="128"><rect width="128" height="128" rx="64" fill="${color}"/><text x="64" y="78" text-anchor="middle" fill="#fff" font-size="52" font-family="sans-serif">${letter}</text></svg>`;
-  return `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`;
+function Avatar({ name, url, large }: { name: string; url?: string; large?: boolean }) {
+  return <BotAvatar name={name} url={url} large={large} />;
 }
 
-function Avatar({ name, url, large }: { name: string; url?: string; large?: boolean }) {
+function UserAvatar({ name }: { name: string }) {
   return (
-    <div className={`avatar${large ? " lg" : ""}`}>
-      {url ? <img src={url} alt={name} width={36} height={36} /> : initials(name)}
+    <div className="avatar">
+      {initials(name)}
     </div>
   );
 }
@@ -81,7 +80,7 @@ export function GroupAvatar({
     <div className={`group-avatar layout-${layout}${large ? " lg" : ""}`} title="群聊">
       {(shown.length ? shown : [{ name: "群" }]).map((face, index) => (
         <div className="group-avatar-face" key={`${face.name}-${index}`}>
-          {face.url ? <img src={face.url} alt={face.name} width={20} height={20} /> : initials(face.name)}
+          <BotAvatar name={face.name} url={face.url} size={20} />
         </div>
       ))}
     </div>
@@ -163,7 +162,7 @@ export function Sidebar({
   >(null);
   const [uiDialogInput, setUiDialogInput] = useState("");
   const [botName, setBotName] = useState("");
-  const [avatarColor, setAvatarColor] = useState(AVATAR_COLORS[7]);
+  const [avatarSpec, setAvatarSpec] = useState<BotAvatarSpec>(() => randomBotAvatar());
   const [creating, setCreating] = useState(false);
   const [createError, setCreateError] = useState("");
   const [menu, setMenu] = useState<MenuState | null>(null);
@@ -200,6 +199,7 @@ export function Sidebar({
   function openCreate() {
     setCreateError("");
     setBotName("");
+    setAvatarSpec(randomBotAvatar());
     setCreateOpen(true);
   }
 
@@ -223,8 +223,9 @@ export function Sidebar({
     setCreating(true);
     setCreateError("");
     try {
-      const created = await api.createBot(botName.trim());
-      await api.updateBot(created.agent_id, { avatar_url: colorAvatar(botName.trim(), avatarColor) });
+      const avatarUrl = encodeBotAvatar(avatarSpec);
+      const created = await api.createBot(botName.trim(), avatarUrl);
+      await api.updateBot(created.agent_id, { avatar_url: avatarUrl });
       await onRefresh();
       setCreateOpen(false);
       onOpen({ kind: "bot", agentId: created.agent_id });
@@ -558,21 +559,11 @@ export function Sidebar({
               <div className="private-bot-hint">个人私有 Bot：仅本人可见与使用，不会进入企业公共广场。</div>
             ) : null}
             {createError ? <div className="error">{createError}</div> : null}
-            <div className={`create-preview avatar-swatch-${Math.max(0, AVATAR_COLORS.indexOf(avatarColor))}`}>{(botName || "B").slice(0, 1)}</div>
+            <BotAvatarPreview spec={avatarSpec} />
             <label className="muted">名称</label>
             <input className="field" value={botName} onChange={(e) => setBotName(e.target.value)} placeholder="给你的 Bot 起个名字" />
             <label className="muted">头像</label>
-            <div className="color-row">
-              {AVATAR_COLORS.map((color, idx) => (
-                <button
-                  type="button"
-                  key={color}
-                  aria-label={`选择头像颜色 ${idx + 1}`}
-                  className={`color-dot avatar-swatch-${idx}${avatarColor === color ? " active" : ""}`}
-                  onClick={() => setAvatarColor(color)}
-                />
-              ))}
-            </div>
+            <BotAvatarPicker spec={avatarSpec} onChange={setAvatarSpec} />
             <div className="sheet-foot">
               <button className="ghost-btn" onClick={() => setCreateOpen(false)}>取消</button>
               <button className="primary" disabled={creating || !botName.trim()} onClick={createBot}>{creating ? "创建中…" : "创建"}</button>
@@ -866,7 +857,7 @@ export function Sidebar({
           "admin-roles": onAdminRoles,
           "desktop-releases": onDesktopReleases,
         }}
-        avatar={<Avatar name={home?.user?.display_name || "我"} />}
+        avatar={<UserAvatar name={home?.user?.display_name || "我"} />}
         role={userPrimaryRole}
         roleLabel={userPrimaryRoleLabel}
         onShowHidden={async () => {

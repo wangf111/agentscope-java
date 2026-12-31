@@ -95,7 +95,8 @@ class PrivateBotCallerCacheTest {
                         null,
                         null);
 
-        when(cp.fetchAgentConnectorsRuntime("namespace:default:default", "bot-priv-1", "creator"))
+        when(cp.fetchAgentConnectorsRuntime(
+                        "namespace:default:default", "bot-priv-1", "creator", null))
                 .thenReturn(
                         new ControlPlaneClient.AgentConnectorsRuntimeResult(
                                 "namespace:default:default",
@@ -104,7 +105,8 @@ class PrivateBotCallerCacheTest {
                                 List.of(orgServer, personalServer),
                                 Map.of(),
                                 true));
-        when(cp.fetchAgentConnectorsRuntime("namespace:default:default", "bot-priv-1", "other"))
+        when(cp.fetchAgentConnectorsRuntime(
+                        "namespace:default:default", "bot-priv-1", "other", null))
                 .thenReturn(
                         new ControlPlaneClient.AgentConnectorsRuntimeResult(
                                 "namespace:default:default",
@@ -209,7 +211,7 @@ class PrivateBotCallerCacheTest {
     @Test
     void mergeEnabledConnectorPoliciesPassesResolvedOrBoundCallerUserId() {
         ControlPlaneClient cp = mock(ControlPlaneClient.class);
-        when(cp.fetchAgentConnectorsRuntime(any(), any(), any()))
+        when(cp.fetchAgentConnectorsRuntime(any(), any(), any(), any()))
                 .thenReturn(ControlPlaneClient.AgentConnectorsRuntimeResult.empty());
         RuntimeConnectorSupport support = new RuntimeConnectorSupport(cp);
         ManagedSessionDto session =
@@ -257,14 +259,17 @@ class PrivateBotCallerCacheTest {
         support.mergeEnabledConnectorPolicies(resolved, snap);
         verify(cp)
                 .fetchAgentConnectorsRuntime(
-                        eq("namespace:default:default"), eq("bot-priv-2"), eq("creator"));
+                        eq("namespace:default:default"), eq("bot-priv-2"), eq("creator"), eq(null));
 
         support.bindTurnCaller("sess-2", "group-speaker");
         try {
             support.mergeEnabledConnectorPolicies(resolved, snap);
             verify(cp)
                     .fetchAgentConnectorsRuntime(
-                            eq("namespace:default:default"), eq("bot-priv-2"), eq("group-speaker"));
+                            eq("namespace:default:default"),
+                            eq("bot-priv-2"),
+                            eq("group-speaker"),
+                            eq(null));
         } finally {
             support.clearTurnCaller("sess-2");
         }

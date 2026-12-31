@@ -212,7 +212,10 @@ public class HarnessAgentBuildService {
         ControlPlaneClient.AgentConnectorsRuntimeResult connectorsRuntime =
                 controlPlaneClient != null
                         ? controlPlaneClient.fetchAgentConnectorsRuntime(
-                                connectorOwnerId, session.agentId(), callerUserId)
+                                connectorOwnerId,
+                                session.agentId(),
+                                callerUserId,
+                                resolved != null ? resolved.dataScopeMode() : null)
                         : ControlPlaneClient.AgentConnectorsRuntimeResult.empty();
         if (!connectorsRuntime.safeServers().isEmpty()) {
             List<String> connectorNames =

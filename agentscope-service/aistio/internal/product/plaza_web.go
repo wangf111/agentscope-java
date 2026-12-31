@@ -253,7 +253,7 @@ func (s *Server) plazaPublicHome(c *gin.Context) {
 			bots = append(bots, gin.H{
 				"agent_id": id, "name": name, "description": fmt.Sprint(row["description"]),
 				"session_id": sessionID, "chat_id": chatID, "runtime_session_id": runtimeID,
-				"preview": "", "visibility": "private",
+				"preview": "", "visibility": "private", "avatar_url": s.plazaBotAvatar(c, id),
 			})
 		}
 	}
@@ -284,7 +284,7 @@ func (s *Server) plazaPublicGetBot(c *gin.Context) {
 		"agent_id": agentID, "owner_id": currentUserID(c), "name": name,
 		"system_prompt": fmt.Sprint(definition["system"]), "session_id": sessionID,
 		"chat_id": chatID, "runtime_session_id": runtimeID,
-		"profile": gin.H{"summary": fmt.Sprint(agent["description"]), "rules": pref["rules"]},
+		"profile": gin.H{"summary": fmt.Sprint(agent["description"]), "rules": pref["rules"], "avatar_url": s.plazaBotAvatar(c, agentID)},
 		"preference": "", "memory": gin.H{}, "handoffs": []any{}, "artifacts": []any{}, "skills": []any{},
 	})
 }
@@ -314,8 +314,11 @@ func (s *Server) plazaPublicCreateBot(c *gin.Context) {
 		return
 	}
 	_ = s.plazaKVPut(c.Request.Context(), "private_bot_meta", id, gin.H{"visibility": "private", "owner_id": currentUserID(c)})
+	if avatar := strings.TrimSpace(fmt.Sprint(body["avatar_url"])); avatar != "" && avatar != "<nil>" {
+		s.plazaSaveBotAvatar(c, id, avatar)
+	}
 	sessionID, _, _, _ := s.plazaEnsureChat(c, id, name)
-	c.JSON(http.StatusOK, gin.H{"id": id, "agent_id": id, "name": name, "session_id": sessionID})
+	c.JSON(http.StatusOK, gin.H{"id": id, "agent_id": id, "name": name, "session_id": sessionID, "avatar_url": s.plazaBotAvatar(c, id)})
 }
 
 func (s *Server) plazaPublicPatchBot(c *gin.Context) {
@@ -328,7 +331,26 @@ func (s *Server) plazaPublicPatchBot(c *gin.Context) {
 			"displayName": name, "version": agent["version"],
 		})
 	}
+	if avatar := strings.TrimSpace(fmt.Sprint(body["avatar_url"])); avatar != "" && avatar != "<nil>" {
+		s.plazaSaveBotAvatar(c, agentID, avatar)
+	}
 	s.plazaPublicGetBot(c)
+}
+
+func (s *Server) plazaBotAvatar(c *gin.Context, agentID string) string {
+	raw := s.plazaKVGet(c.Request.Context(), "bot_avatar", agentID)["avatar_url"]
+	if raw == nil {
+		return ""
+	}
+	value := strings.TrimSpace(fmt.Sprint(raw))
+	if value == "<nil>" {
+		return ""
+	}
+	return value
+}
+
+func (s *Server) plazaSaveBotAvatar(c *gin.Context, agentID, avatarURL string) {
+	_ = s.plazaKVPut(c.Request.Context(), "bot_avatar", agentID, gin.H{"avatar_url": avatarURL})
 }
 
 func (s *Server) plazaPublicDeleteBot(c *gin.Context) {

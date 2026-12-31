@@ -470,6 +470,10 @@ func normalizeDingTalkProperties(typ string, props map[string]any) map[string]an
 	} else {
 		out["autoAnswerFromKnowledge"] = false
 	}
+	if mode := normalizeDataScopeMode(out, false); mode != dataScopeModeLegacy {
+		out["dataScopeMode"] = mode
+		delete(out, "data_scope_mode")
+	}
 	sameAsAppKey := boolProp(out, "robotCodeSameAsAppKey", "robot_code_same_as_app_key")
 	delete(out, "robotCodeSameAsAppKey")
 	delete(out, "robot_code_same_as_app_key")
@@ -600,6 +604,9 @@ func (s *Server) isPublicNamespaceOwner(ctx context.Context, owner string) bool 
 func (s *Server) validateUnboundChannelPolicy(ctx context.Context, owner string, props map[string]any, defaultAgentID *string) (int, string) {
 	allowUnboundDm := boolProp(props, "allowUnboundDm", "allow_unbound_dm")
 	allowUnboundGroup := boolProp(props, "allowUnboundGroup", "allow_unbound_group")
+	if channelDataScopeMode(props) == dataScopeModeShared {
+		return 0, ""
+	}
 	if !allowUnboundDm && !allowUnboundGroup {
 		return 0, ""
 	}
@@ -709,6 +716,10 @@ func (s *Server) createChannel(c *gin.Context) {
 		return
 	}
 	incomingProps := normalizeDingTalkProperties(typ, propsAsMap(req.Properties))
+	if typ == "dingtalk" {
+		incomingProps["dataScopeMode"] = normalizeDataScopeMode(incomingProps, true)
+		delete(incomingProps, "data_scope_mode")
+	}
 	if missing, err := validateChannelProperties(typ, incomingProps, nil, false); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error(), "missingFields": missing})
 		return

@@ -138,8 +138,13 @@ public class RuntimeConnectorSupport {
                 resolveCallerUserId(
                         resolved, sessionId != null ? activeTurnCallers.get(sessionId) : null);
         ControlPlaneClient.AgentConnectorsRuntimeResult runtime =
-                controlPlaneClient.fetchAgentConnectorsRuntime(ownerId, agentId, callerUserId);
+                controlPlaneClient.fetchAgentConnectorsRuntime(
+                        ownerId, agentId, callerUserId, resolved.dataScopeMode());
         if (runtime == null && callerUserId != null) {
+            runtime =
+                    controlPlaneClient.fetchAgentConnectorsRuntime(ownerId, agentId, callerUserId);
+        }
+        if (runtime == null) {
             // Only occurs with unit-test mocks that stub the legacy 2-arg overload.
             runtime = controlPlaneClient.fetchAgentConnectorsRuntime(ownerId, agentId);
         }

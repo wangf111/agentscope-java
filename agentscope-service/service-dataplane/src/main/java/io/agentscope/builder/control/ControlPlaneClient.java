@@ -687,6 +687,8 @@ public class ControlPlaneClient {
     @JsonIgnoreProperties(ignoreUnknown = true)
     public static final String CALLER_USER_HEADER = "X-Aistio-Caller-User";
 
+    public static final String DATA_SCOPE_MODE_HEADER = "X-Aistio-Data-Scope-Mode";
+
     public record AgentConnectorsRuntimeResult(
             String ownerId,
             String agentId,
@@ -740,6 +742,11 @@ public class ControlPlaneClient {
      */
     public AgentConnectorsRuntimeResult fetchAgentConnectorsRuntime(
             String ownerId, String agentId, String callerUserId) {
+        return fetchAgentConnectorsRuntime(ownerId, agentId, callerUserId, null);
+    }
+
+    public AgentConnectorsRuntimeResult fetchAgentConnectorsRuntime(
+            String ownerId, String agentId, String callerUserId, String dataScopeMode) {
         if (ownerId == null || ownerId.isBlank() || agentId == null || agentId.isBlank()) {
             return AgentConnectorsRuntimeResult.empty();
         }
@@ -758,6 +765,10 @@ public class ControlPlaneClient {
                                         internalHeaders(ownerId).accept(headers);
                                         if (callerUserId != null && !callerUserId.isBlank()) {
                                             headers.set(CALLER_USER_HEADER, callerUserId.trim());
+                                        }
+                                        if (dataScopeMode != null && !dataScopeMode.isBlank()) {
+                                            headers.set(
+                                                    DATA_SCOPE_MODE_HEADER, dataScopeMode.trim());
                                         }
                                     })
                             .retrieve()
