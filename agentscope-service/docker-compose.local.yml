@@ -33,8 +33,8 @@ services:
       FORK_OPENAI_MODEL_NAME: deepseek-v4-flash
       BUILDER_VAULT_MASTER_KEY: ${BUILDER_VAULT_MASTER_KEY:-compose-local-vault-master-key-32chars}
       # Dataplane runs in Docker; the Bot adapter listens on the host loopback.
-      BUILDER_BOT_MANAGEMENT_ADAPTER_URL: http://host.docker.internal:52775
-      PLAZA_BOT_COMM_MCP_URL: http://host.docker.internal:52775/mcp/bot-comm
+      BUILDER_BOT_MANAGEMENT_ADAPTER_URL: http://control:8081
+      PLAZA_BOT_COMM_MCP_URL: http://control:8081/mcp/bot-comm
 
   scheduler:
     environment:

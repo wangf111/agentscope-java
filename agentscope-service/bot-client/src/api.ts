@@ -1,3 +1,5 @@
+import { createStreamTranslator, eventsToMessages, isRunning } from "./javaChat";
+
 const TOKEN_KEY = "bot_plaza_token";
 
 export function getToken(): string {
@@ -24,14 +26,41 @@ function readErrorMessage(text: string): string {
   return text;
 }
 
+function rewriteApiPath(path: string): string {
+  if (path.startsWith("/bot-plaza/connectors/templates")) {
+    return path.replace("/bot-plaza/connectors/templates", "/api/connectors/templates");
+  }
+  if (path.startsWith("/bot-plaza/connectors/submissions")) {
+    return path.replace("/bot-plaza/connectors/submissions", "/api/connectors/submissions");
+  }
+  if (path.startsWith("/bot-plaza/global-connectors")) {
+    return path.replace("/bot-plaza/global-connectors", "/api/global-connectors");
+  }
+  const botConnector = path.match(/^\/bot-plaza\/bots\/([^/]+)\/connectors(.*)$/);
+  if (botConnector) return `/api/agents/${botConnector[1]}/connectors${botConnector[2]}`;
+  const botPolicy = path.match(/^\/bot-plaza\/bots\/([^/]+)\/connector-policy(.*)$/);
+  if (botPolicy) return `/api/agents/${botPolicy[1]}/connector-policy${botPolicy[2]}`;
+  if (path.startsWith("/bot-plaza/channels")) return path.replace("/bot-plaza/channels", "/api/channels");
+  const botChannels = path.match(/^\/bot-plaza\/bots\/([^/]+)\/channels(.*)$/);
+  if (botChannels) return `/api/agents/${botChannels[1]}/bindings${botChannels[2]}`;
+  if (path.startsWith("/bot-plaza/")) return `/api/plaza/${path.slice("/bot-plaza/".length)}`;
+  if (path.startsWith("/schedule")) return path.replace("/schedule", "/api/plaza/schedules");
+  return path;
+}
+
 async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
   const headers = new Headers(options.headers);
   const token = getToken();
   if (token) headers.set("Authorization", `Bearer ${token}`);
-  if (options.body && !headers.has("Content-Type")) {
+  const rewritten = rewriteApiPath(path);
+  if (rewritten.startsWith("/api/")) {
+    headers.set("x-agentscope-tenant", "default");
+    headers.set("x-agentscope-namespace", "default");
+  }
+  if (options.body && !headers.has("Content-Type") && !(options.body instanceof FormData)) {
     headers.set("Content-Type", "application/json");
   }
-  const response = await fetch(path, { ...options, headers });
+  const response = await fetch(rewritten, { ...options, headers });
   if (!response.ok) {
     const text = await response.text();
     throw new Error(readErrorMessage(text) || `HTTP ${response.status}`);
@@ -41,29 +70,33 @@ async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
 }
 
 export const api = {
-  authConfig: () => request<{ allowLocalRegister: boolean; ssoEnabled: boolean }>("/bot-plaza/auth/config"),
+  authConfig: () => request<{ allowLocalRegister: boolean; ssoEnabled: boolean }>("/api/plaza/auth/config"),
   listEnterpriseUsers: () => request<{ items: any[] }>("/bot-plaza/admin/enterprise-roles"),
   updateEnterpriseUserRoles: (userId: string, roles: string[]) =>
     request<{ user_id: string; enterprise_roles: string[]; is_platform_admin?: boolean }>(
       `/bot-plaza/admin/enterprise-roles/${encodeURIComponent(userId)}`,
       { method: "PUT", body: JSON.stringify({ roles }) },
     ),
-  login: (username: string, password: string) =>
-    request<any>("/bot-plaza/auth/login", {
+  login: async (username: string, password: string) => {
+    const login = await request<any>("/api/auth/login", {
       method: "POST",
       body: JSON.stringify({ username, password }),
-    }),
+    });
+    setToken(login.token);
+    const me = await request<any>("/api/plaza/me");
+    return { ...me, token: login.token, id: login.userId || me.id, username: login.username || me.username };
+  },
   completeSso: (ticket: string) =>
-    request<any>("/bot-plaza/auth/sso/complete", {
+    request<any>("/api/plaza/auth/sso/complete", {
       method: "POST",
       body: JSON.stringify({ ticket }),
     }),
   register: (username: string, password: string, display_name: string) =>
-    request<any>("/bot-plaza/auth/register", {
+    request<any>("/api/plaza/auth/register", {
       method: "POST",
       body: JSON.stringify({ username, password, display_name }),
     }),
-  me: () => request<any>("/bot-plaza/me"),
+  me: () => request<any>("/api/plaza/me"),
   home: () => request<any>("/bot-plaza/home"),
   readInbox: (kind: string, ref_id: string) =>
     request(`/bot-plaza/inbox/${kind}/${ref_id}/read`, { method: "POST" }),
@@ -99,7 +132,7 @@ export const api = {
     const headers = new Headers();
     const token = getToken();
     if (token) headers.set("Authorization", `Bearer ${token}`);
-    const response = await fetch(`/bot-plaza/bots/${agentId}/files`, {
+    const response = await fetch(`/api/plaza/bots/${agentId}/files`, {
       method: "POST",
       headers,
       body,
@@ -112,7 +145,7 @@ export const api = {
   },
   artifacts: (agentId: string) => request<any>(`/bot-plaza/bots/${agentId}/artifacts`),
   artifactUrl: (agentId: string, path: string) =>
-    `/bot-plaza/bots/${agentId}/artifacts/content?path=${encodeURIComponent(path)}`,
+    `/api/plaza/bots/${agentId}/artifacts/content?path=${encodeURIComponent(path)}`,
   touchBotInbox: (agentId: string) =>
     request(`/bot-plaza/bots/${agentId}/inbox`, { method: "POST" }),
   updateBot: (agentId: string, body: Record<string, string>) =>
@@ -180,7 +213,7 @@ export const api = {
   getGroupProcess: (id: string, roundId: string) =>
     request<any>(`/bot-plaza/groups/${id}/rounds/${encodeURIComponent(roundId)}/process`),
   groupStreamUrl: (id: string) =>
-    `/bot-plaza/groups/${encodeURIComponent(id)}/stream?token=${encodeURIComponent(getToken())}`,
+    `/api/plaza/groups/${encodeURIComponent(id)}/stream?token=${encodeURIComponent(getToken())}`,
   handoffs: (agentId = "") =>
     request<any>(`/bot-plaza/handoffs${agentId ? `?agent_id=${encodeURIComponent(agentId)}` : ""}`),
   sendGroup: (id: string, content: string, mention_bot_ids: string[] = []) =>
@@ -210,8 +243,11 @@ export const api = {
     request<any>(`/bot-plaza/bots/${encodeURIComponent(agentId)}/delegations`),
   cancelDelegation: (delegationId: string) =>
     request<any>(`/bot-plaza/delegations/${encodeURIComponent(delegationId)}/cancel`, { method: "POST", body: "{}" }),
-  messages: (sessionId: string, agentId: string) =>
-    request<any>(`/sessions/${sessionId}/messages?agent_id=${agentId}`),
+  messages: async (sessionId: string, _agentId: string) => {
+    const data = await request<any>(`/api/v1/sessions/${encodeURIComponent(sessionId)}/events`);
+    const events = data.events || [];
+    return { messages: eventsToMessages(events), is_running: isRunning(events) };
+  },
   confirmTool: (
     agentId: string,
     sessionId: string,
@@ -224,26 +260,25 @@ export const api = {
         body: JSON.stringify(body),
       },
     ),
-  compressSession: (sessionId: string, agentId: string) =>
+  compressSession: (sessionId: string, _agentId: string) =>
     request<{ ok: boolean; command: "compress"; compress: any }>(
-      `/sessions/${encodeURIComponent(sessionId)}/compress?agent_id=${encodeURIComponent(agentId)}`,
+      `/api/v1/sessions/${encodeURIComponent(sessionId)}/compress`,
       { method: "POST" },
     ),
-  interrupt: (sessionId: string, agentId: string) =>
-    request<any>(
-      `/sessions/${sessionId}/interrupt?agent_id=${encodeURIComponent(agentId)}`,
-      { method: "POST" },
-    ),
+  interrupt: (sessionId: string, _agentId: string) =>
+    request<any>(`/api/v1/sessions/${encodeURIComponent(sessionId)}/abort`, { method: "POST" }),
   streamEvents: async function* (
     sessionId: string,
-    agentId: string,
+    _agentId: string,
     signal?: AbortSignal,
   ): AsyncGenerator<any> {
     const headers = new Headers();
     const token = getToken();
     if (token) headers.set("Authorization", `Bearer ${token}`);
+    headers.set("x-agentscope-tenant", "default");
+    headers.set("x-agentscope-namespace", "default");
     const response = await fetch(
-      `/sessions/${sessionId}/stream?agent_id=${encodeURIComponent(agentId)}`,
+      `/api/v1/sessions/${encodeURIComponent(sessionId)}/events/stream`,
       { headers, signal },
     );
     if (!response.ok || !response.body) {
@@ -263,26 +298,39 @@ export const api = {
         for (const line of lines) {
           if (!line.startsWith("data: ")) continue;
           const json = line.slice(6).trim();
-          if (json) yield JSON.parse(json);
+          if (!json) continue;
+          const raw = JSON.parse(json);
+          const event = raw.event || raw;
+          if (!((window as any).__plazaStreamTranslator)) {
+            (window as any).__plazaStreamTranslator = createStreamTranslator();
+          }
+          for (const item of (window as any).__plazaStreamTranslator.translate(event)) {
+            yield item;
+          }
         }
       }
     } finally {
       reader.releaseLock();
     }
   },
-  chat: (agentId: string, sessionId: string, text: string) =>
-    request<{ ok: boolean; quotaWarning?: string; command?: string; compress?: any }>("/chat/", {
+  chat: async (agentId: string, sessionId: string, text: string) => {
+    (window as any).__plazaStreamTranslator = createStreamTranslator();
+    const listed = await request<any>("/api/v1/chats?tenant=default&namespace=default");
+    const chats = listed.items || [];
+    let chat = chats.find((item: any) => item.sessionId === sessionId || item.id === sessionId);
+    if (!chat) {
+      const created = await request<any>("/api/v1/chats", {
+        method: "POST",
+        body: JSON.stringify({ tenant: "default", namespace: "default", agentId, title: agentId }),
+      });
+      chat = created.chat;
+    }
+    await request<any>(`/api/v1/chats/${encodeURIComponent(chat.id)}/turns?tenant=default&namespace=default`, {
       method: "POST",
-      body: JSON.stringify({
-        agent_id: agentId,
-        session_id: sessionId,
-        input: {
-          name: "user",
-          role: "user",
-          content: [{ type: "text", text }],
-        },
-      }),
-    }),
+      body: JSON.stringify({ message: text }),
+    });
+    return { ok: true };
+  },
   schedules: (agentId = "") =>
     request<any>(`/schedule/${agentId ? `?agent_id=${encodeURIComponent(agentId)}` : ""}`),
   createSchedule: (body: Record<string, unknown>) =>
@@ -316,7 +364,18 @@ export const api = {
       method: "POST",
       body: JSON.stringify(body),
     }),
-  plazaChannels: () => request<any>("/bot-plaza/channels"),
+  plazaChannels: async () => {
+    const data = await request<any>("/bot-plaza/channels");
+    const raw = Array.isArray(data) ? data : data?.channels || data?.items || [];
+    const channels = raw.map((ch: any) => ({
+      ...ch,
+      channel_id: ch.channel_id || ch.channelId,
+      default_agent_id: ch.default_agent_id || ch.defaultAgentId || "",
+      last_error: ch.last_error || ch.lastError || "",
+      dm_scope: ch.dm_scope || ch.dmScope || "PER_PEER",
+    }));
+    return { channels, items: channels };
+  },
   createPlazaChannel: (body: Record<string, unknown>) =>
     request<any>("/bot-plaza/channels", {
       method: "POST",
@@ -441,13 +500,19 @@ export const api = {
       method: "PUT",
       body: JSON.stringify(body),
     }),
-  botMcp: (agentId: string) =>
-    request<any>(`/bot-plaza/bots/${agentId}/mcp`),
-  saveBotMcp: (agentId: string, mcp_servers: unknown[]) =>
-    request<any>(`/bot-plaza/bots/${agentId}/mcp`, {
-      method: "PUT",
-      body: JSON.stringify({ mcp_servers }),
-    }),
+  botMcp: async (agentId: string) => {
+    const data = await request<any>(`/api/v1/agents/${encodeURIComponent(agentId)}/definition`);
+    const definition = data.definition || data;
+    return { mcp_servers: definition.mcpServers || [], tools: definition.tools || [] };
+  },
+  saveBotMcp: async (agentId: string, mcp_servers: unknown[]) => {
+    const data = await request<any>(`/api/v1/agents/${encodeURIComponent(agentId)}/definition`);
+    const definition = { ...(data.definition || data), mcpServers: mcp_servers };
+    return request<any>(`/api/v1/agents/${encodeURIComponent(agentId)}/definition`, {
+      method: "PATCH",
+      body: JSON.stringify(definition),
+    });
+  },
   botChannels: (agentId: string) =>
     request<any>(`/bot-plaza/bots/${agentId}/channels`),
   createBotChannel: (agentId: string, body: Record<string, unknown> = {}) =>
@@ -464,9 +529,10 @@ export const api = {
     request(`/bot-plaza/bots/${agentId}/channels/${encodeURIComponent(channelId)}`, {
       method: "DELETE",
     }),
-  credentials: () => request<any>("/credential/"),
-  createCredential: (data: Record<string, unknown>) =>
-    request("/credential/", { method: "POST", body: JSON.stringify({ data }) }),
+  credentials: async () => ({
+    credentials: [{ id: "java-default", data: { type: "openai_credential", model: "deepseek-v4-flash" } }],
+  }),
+  createCredential: async (_data: Record<string, unknown>) => ({ id: "java-default" }),
   portalListings: (q = "", category = "") => {
     const qs = new URLSearchParams();
     if (q) qs.set("q", q);

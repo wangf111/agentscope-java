@@ -242,6 +242,7 @@ func (s *Server) Register(r gin.IRouter) {
 	s.registerFiles(r)
 	s.registerInternal(r)
 	s.registerPlaza(r)
+	s.registerPlazaPublic(r)
 	s.registerBotDelegations(r)
 }
 

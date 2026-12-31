@@ -31,6 +31,11 @@ func (s *Server) jwtMiddleware() gin.HandlerFunc {
 	return func(c *gin.Context) {
 		path := c.Request.URL.Path
 		if path == "/api/auth/login" ||
+			path == "/api/plaza/auth/config" ||
+			path == "/api/plaza/auth/register" ||
+			path == "/api/plaza/auth/sso/start" ||
+			path == "/api/plaza/auth/sso/callback" ||
+			path == "/api/plaza/auth/sso/complete" ||
 			(c.Request.Method == http.MethodGet && strings.HasPrefix(path, oauthCallbackPrefix)) ||
 			path == "/actuator/health" ||
 			path == "/healthz" ||

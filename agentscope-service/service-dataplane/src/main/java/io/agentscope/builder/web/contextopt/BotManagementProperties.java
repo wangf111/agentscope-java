@@ -17,7 +17,7 @@ import org.springframework.stereotype.Component;
 @Component
 public class BotManagementProperties {
 
-    public static final String DEFAULT_ADAPTER_URL = "http://127.0.0.1:52775";
+    public static final String DEFAULT_ADAPTER_URL = "http://control:8081";
 
     private final boolean enabled;
     private final String adapterUrl;

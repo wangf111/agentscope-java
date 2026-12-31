@@ -588,6 +588,9 @@ public class HarnessAgentBuildService {
             b.middleware(
                     new io.agentscope.builder.web.contextopt.BotManagementGuidanceMiddleware());
             b.middleware(new io.agentscope.builder.web.contextopt.MainBotToolRoutingMiddleware());
+            b.middleware(
+                    new io.agentscope.builder.web.contextopt.BotPersonaGuidanceMiddleware(
+                            name, sysPrompt == null || sysPrompt.isBlank()));
         }
         if (agentStateStore != null && managedEventLog != null) {
             b.middleware(

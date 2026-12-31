@@ -21,7 +21,7 @@ import org.springframework.stereotype.Component;
 public class BotManagementClient {
 
     static final String INTERNAL_TOKEN_HEADER = "X-Builder-Internal-Token";
-    static final String CREATE_PATH = "/internal/bot-management/create-bot";
+    static final String CREATE_PATH = "/api/internal/plaza/bot-management/create-bot";
 
     private static final ObjectMapper MAPPER = new ObjectMapper();
 

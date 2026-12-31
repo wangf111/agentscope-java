@@ -744,7 +744,7 @@ function Login({ onDone, initialError = "", onDesktopSettings }: { onDone: () =>
               title="统一登录"
               aria-label="统一登录"
               onClick={() => {
-                window.location.href = "/bot-plaza/auth/sso/start";
+                window.location.href = "/api/plaza/auth/sso/start";
               }}
             >
               <img src={bgiSsoLogo} alt="" className="sso-entry__logo" width={24} height={24} />
@@ -1380,32 +1380,34 @@ function BotChat({
       : toolStepsFromContent(persistedTurn.tools.map((tool) => ({ ...tool, type: "tool" })));
   return (
     <>
-      <div className="chat-top">
-        <Avatar name={detail?.name || "Bot"} url={detail?.profile?.avatar_url} />
-        {renaming ? (
-          <input
-            className="bot-rename header"
-            autoFocus
-            value={renameValue}
-            onChange={(e) => setRenameValue(e.target.value)}
-            onBlur={(e) => saveRename(e.target.value)}
-            onKeyDown={(e) => {
-              if (e.key === "Enter") saveRename((e.target as HTMLInputElement).value);
-              if (e.key === "Escape") setRenaming(false);
-            }}
-          />
-        ) : (
-          <h1
-            className="chat-top-title"
-            title="双击修改名称"
-            onDoubleClick={() => {
-              setRenameValue(detail?.name || "");
-              setRenaming(true);
-            }}
-          >
-            {detail?.name || "Bot"}
-          </h1>
-        )}
+      <div className="chat-top bot-chat-top">
+        <div className="bot-chat-identity">
+          <Avatar name={detail?.name || "Bot"} url={detail?.profile?.avatar_url} />
+          {renaming ? (
+            <input
+              className="bot-rename header"
+              autoFocus
+              value={renameValue}
+              onChange={(e) => setRenameValue(e.target.value)}
+              onBlur={(e) => saveRename(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === "Enter") saveRename((e.target as HTMLInputElement).value);
+                if (e.key === "Escape") setRenaming(false);
+              }}
+            />
+          ) : (
+            <h1
+              className="chat-top-title"
+              title="双击修改名称"
+              onDoubleClick={() => {
+                setRenameValue(detail?.name || "");
+                setRenaming(true);
+              }}
+            >
+              {detail?.name || "Bot"}
+            </h1>
+          )}
+        </div>
       </div>
       <DelegationPanel agentId={agentId} />
       {!detail?.session_id ? <div className="error u-px-28">还没有可用会话，请先保存模型凭证。</div> : null}
@@ -2215,7 +2217,7 @@ function Detail({
     ]);
     const list = allCh?.channels || allCh?.items || botCh.channels || botCh.items || [];
     const related = list.filter((ch: any) => {
-      if (ch.default_agent_id === agentId) return true;
+      if ((ch.default_agent_id || ch.defaultAgentId) === agentId) return true;
       const gb = ch.properties?.groupBindings;
       return gb && typeof gb === "object" && Object.values(gb).includes(agentId);
     });

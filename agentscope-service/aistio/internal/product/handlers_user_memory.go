@@ -264,15 +264,17 @@ func (s *Server) registerUserMemoryRoutes(p *gin.RouterGroup) {
 // resolveUserMemoryOwner strictly enforces owner-only isolation using X-Builder-Real-Actor.
 // Admins and bot_admins have NO override on personal memory/preferences.
 func (s *Server) resolveUserMemoryOwner(c *gin.Context) (string, bool) {
-	realActor := strings.TrimSpace(c.GetHeader("X-Builder-Real-Actor"))
+	realActor := currentUserID(c)
+	if realActor == "" {
+		realActor = strings.TrimSpace(c.GetHeader("X-Builder-Real-Actor"))
+	}
 	if realActor == "" {
 		c.JSON(http.StatusUnauthorized, gin.H{"error": "未认证或缺少本人身份标识（X-Builder-Real-Actor）"})
 		return "", false
 	}
 	pathUserID := strings.TrimSpace(c.Param("userId"))
 	if pathUserID == "" {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "缺少 userId 参数"})
-		return "", false
+		pathUserID = realActor
 	}
 	if realActor != pathUserID {
 		c.JSON(http.StatusForbidden, gin.H{"error": "个人记忆与偏好严格仅本人可见与操作，禁止跨用户或管理员越权访问"})

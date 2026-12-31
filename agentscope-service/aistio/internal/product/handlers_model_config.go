@@ -297,6 +297,9 @@ func mergeModelParams(base, override modelParams) modelParams {
 }
 
 func resolveActorUserID(c *gin.Context, bodyActor string) string {
+	if uid := currentUserID(c); uid != "" {
+		return uid
+	}
 	if s := strings.TrimSpace(bodyActor); s != "" {
 		return s
 	}

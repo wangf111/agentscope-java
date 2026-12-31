@@ -4,7 +4,7 @@ import { buildImChannelRows } from "./botSideCards";
 
 async function dwsGet(path: string): Promise<any> {
   const token = getToken();
-  const res = await fetch("/bot-plaza/dws-avatar" + path, {
+  const res = await fetch("/api/plaza/dws-avatar" + path, {
     credentials: "include",
     headers: {
       Accept: "application/json",

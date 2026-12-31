@@ -129,7 +129,7 @@ const WEEKDAY_ITEMS = [
 
 async function dwsReq<T = any>(method: string, path: string, body?: unknown): Promise<T> {
   const token = getToken();
-  const res = await fetch("/bot-plaza/dws-avatar" + path, {
+  const res = await fetch("/api/plaza/dws-avatar" + path, {
     method,
     credentials: "include",
     headers: {

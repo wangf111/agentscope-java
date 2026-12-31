@@ -23,7 +23,7 @@ import org.springframework.stereotype.Component;
 public class ToolApprovalClient {
 
     static final String INTERNAL_TOKEN_HEADER = "X-Builder-Internal-Token";
-    static final String EVALUATE_PATH = "/internal/bot-management/tool-approval/evaluate";
+    static final String EVALUATE_PATH = "/api/internal/plaza/tool-approval/evaluate";
     private static final ObjectMapper MAPPER = new ObjectMapper();
 
     public record Decision(

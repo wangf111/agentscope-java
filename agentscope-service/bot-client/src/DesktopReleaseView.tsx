@@ -90,7 +90,7 @@ export function DesktopReleaseView({ onBack }: { onBack: () => void }) {
       const headers = new Headers();
       const token = getToken();
       if (token) headers.set("Authorization", `Bearer ${token}`);
-      const res = await fetch("/bot-plaza/desktop-releases", { headers });
+      const res = await fetch("/api/plaza/desktop-releases", { headers });
       if (!res.ok) {
         const text = await res.text();
         throw new Error(extractErrorMessage(text, `加载发版记录失败（HTTP ${res.status}）`));

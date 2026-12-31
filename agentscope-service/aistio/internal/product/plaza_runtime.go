@@ -1,0 +1,197 @@
+package product
+
+import (
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"strings"
+
+	"github.com/gin-gonic/gin"
+)
+
+func (s *Server) plazaResolveSessionUser(c *gin.Context, sessionID string) (string, string, error) {
+	sess, err := s.loadSession(c.Request.Context(), sessionID)
+	if err != nil {
+		return "", "", err
+	}
+	uid := s.resolveSessionHumanUserID(c.Request.Context(), sess)
+	if uid == "" || strings.HasPrefix(uid, "namespace:") {
+		if sess.OwnerID != "" && !strings.HasPrefix(sess.OwnerID, "namespace:") {
+			uid = sess.OwnerID
+		}
+	}
+	if uid == "" || strings.HasPrefix(uid, "namespace:") {
+		return "", "", fmt.Errorf("无法确定会话所属用户")
+	}
+	return uid, sess.AgentID, nil
+}
+
+func (s *Server) plazaMintUserToken(c *gin.Context, userID string) (string, error) {
+	var username, rolesCSV string
+	var version int64
+	err := s.db.Pool.QueryRow(c.Request.Context(),
+		`SELECT username, roles_csv, auth_version FROM users WHERE user_id=$1`, userID).Scan(&username, &rolesCSV, &version)
+	if err != nil {
+		return "", err
+	}
+	return issueAccountToken(s.cfg.JWTSecret, userID, username, splitRoles(rolesCSV), version)
+}
+
+func (s *Server) plazaInternalCreateBot(c *gin.Context) {
+	var body struct {
+		SessionID    string `json:"sessionId"`
+		Name         string `json:"name"`
+		Description  string `json:"description"`
+		SystemPrompt string `json:"systemPrompt"`
+	}
+	if err := c.ShouldBindJSON(&body); err != nil || strings.TrimSpace(body.Name) == "" || strings.TrimSpace(body.SessionID) == "" {
+		c.JSON(http.StatusBadRequest, gin.H{"ok": false, "error": "缺少 sessionId 或名称"})
+		return
+	}
+	uid, _, err := s.plazaResolveSessionUser(c, body.SessionID)
+	if err != nil {
+		c.JSON(http.StatusForbidden, gin.H{"ok": false, "error": err.Error()})
+		return
+	}
+	token, err := s.plazaMintUserToken(c, uid)
+	if err != nil {
+		c.JSON(http.StatusForbidden, gin.H{"ok": false, "error": "无法签发用户凭证"})
+		return
+	}
+	c.Request.Header.Set("Authorization", "Bearer "+token)
+	c.Set(ctxUserID, uid)
+	id, err := s.plazaCreateManagedAgent(c, body.Name, body.Description, body.SystemPrompt, map[string]any{
+		"plaza.visibility": "private", "plaza.owner_id": uid,
+	})
+	if err != nil {
+		c.JSON(http.StatusBadGateway, gin.H{"ok": false, "error": "创建 Bot 失败"})
+		return
+	}
+	_ = s.plazaKVPut(c.Request.Context(), "private_bot_meta", id, gin.H{"visibility": "private", "owner_id": uid})
+	c.JSON(http.StatusOK, gin.H{"ok": true, "bot": gin.H{"id": id, "name": body.Name, "description": body.Description}})
+}
+
+func (s *Server) plazaInternalEvaluateToolApproval(c *gin.Context) {
+	var req evaluateToolApprovalReq
+	if err := c.ShouldBindJSON(&req); err != nil {
+		writeErr(c, http.StatusBadRequest, "invalid request body")
+		return
+	}
+	if strings.TrimSpace(req.SessionID) != "" {
+		if uid, agentID, err := s.plazaResolveSessionUser(c, req.SessionID); err == nil {
+			req.UserID = uid
+			c.Request.Header.Set("X-Builder-Internal-User", uid)
+			primary := s.plazaKVGet(c.Request.Context(), "user_primary_bot", uid)
+			req.IsMainBot = fmt.Sprint(primary["primary_bot_id"]) == agentID
+			owner := s.plazaKVGet(c.Request.Context(), "private_bot_meta", agentID)
+			req.IsBotOwner = fmt.Sprint(owner["owner_id"]) == uid || req.IsMainBot
+		}
+	}
+	raw, _ := json.Marshal(req)
+	c.Request.Body = http.NoBody
+	c.Request.ContentLength = int64(len(raw))
+	c.Request.Body = ioNopCloser(raw)
+	s.internalEvaluateToolApproval(c)
+}
+
+func (s *Server) plazaInternalMainBotToolExecute(c *gin.Context) {
+	var body struct {
+		SessionID string         `json:"sessionId"`
+		ToolName  string         `json:"toolName"`
+		Args      map[string]any `json:"args"`
+	}
+	if err := c.ShouldBindJSON(&body); err != nil || body.SessionID == "" || body.ToolName == "" {
+		c.JSON(http.StatusBadRequest, gin.H{"ok": false, "error": "缺少 sessionId 或 toolName"})
+		return
+	}
+	uid, agentID, err := s.plazaResolveSessionUser(c, body.SessionID)
+	if err != nil {
+		c.JSON(http.StatusForbidden, gin.H{"ok": false, "error": err.Error()})
+		return
+	}
+	primary := s.plazaKVGet(c.Request.Context(), "user_primary_bot", uid)
+	isMain := fmt.Sprint(primary["primary_bot_id"]) == agentID
+	owner := s.plazaKVGet(c.Request.Context(), "private_bot_meta", agentID)
+	isOwner := fmt.Sprint(owner["owner_id"]) == uid || isMain
+	if body.ToolName == "save_bot_persona" {
+		if !s.canManageBotPersona(c.Request.Context(), uid, isMain, isOwner) {
+			c.JSON(http.StatusForbidden, gin.H{"ok": false, "error": "人设只能由主人在 Bot Client 里修改。"})
+			return
+		}
+	} else if !ownerMayTrainCurrentBot(isMain, isOwner, body.ToolName) {
+		c.JSON(http.StatusForbidden, gin.H{"ok": false, "error": ownerTrainDenyReason(isOwner, body.ToolName)})
+		return
+	}
+	token, err := s.plazaMintUserToken(c, uid)
+	if err != nil {
+		c.JSON(http.StatusForbidden, gin.H{"ok": false, "error": "当前用户会话凭证已过期"})
+		return
+	}
+	c.Request.Header.Set("Authorization", "Bearer "+token)
+	c.Set(ctxUserID, uid)
+	result, status, execErr := s.plazaExecuteMainBotTool(c, uid, agentID, body.ToolName, body.Args)
+	if execErr != nil {
+		c.JSON(status, gin.H{"ok": false, "error": execErr.Error()})
+		return
+	}
+	c.JSON(http.StatusOK, result)
+}
+
+func (s *Server) plazaExecuteMainBotTool(c *gin.Context, userID, agentID, tool string, args map[string]any) (gin.H, int, error) {
+	if args == nil {
+		args = map[string]any{}
+	}
+	target := firstNonEmpty(fmt.Sprint(args["bot"]), agentID)
+	switch tool {
+	case "get_bot_detail":
+		c.Params = gin.Params{{Key: "agentId", Value: target}}
+		status, catalog, err := s.plazaV1(c, http.MethodGet, "/api/v1/agents/"+target, nil)
+		if err != nil || status >= 300 {
+			return nil, 404, fmt.Errorf("Bot 不存在")
+		}
+		_, defOut, _ := s.plazaV1(c, http.MethodGet, "/api/v1/agents/"+target+"/definition", nil)
+		agent, _ := catalog["agent"].(map[string]any)
+		definition, _ := defOut["definition"].(map[string]any)
+		return gin.H{"ok": true, "agent_id": target, "name": agent["displayName"], "system_prompt": definition["system"]}, 200, nil
+	case "rename_bot":
+		_, catalog, _ := s.plazaV1(c, http.MethodGet, "/api/v1/agents/"+target, nil)
+		agent, _ := catalog["agent"].(map[string]any)
+		_, _, _ = s.plazaV1(c, http.MethodPatch, "/api/v1/agents/"+target, gin.H{"displayName": args["new_name"], "version": agent["version"]})
+		return gin.H{"ok": true, "agent_id": target, "name": args["new_name"]}, 200, nil
+	case "delete_bot":
+		c.Params = gin.Params{{Key: "agentId", Value: target}}
+		s.plazaPublicDeleteBot(c)
+		return gin.H{"ok": true, "deleted_agent_id": target}, 200, nil
+	case "set_primary_bot":
+		_ = s.plazaKVPut(c.Request.Context(), "user_primary_bot", userID, gin.H{"primary_bot_id": target, "owner_id": userID})
+		return gin.H{"ok": true, "primary_bot_id": target}, 200, nil
+	case "save_bot_persona":
+		system := strings.TrimSpace(fmt.Sprint(args["system"]))
+		if system == "" {
+			return nil, 400, fmt.Errorf("人设不能为空")
+		}
+		_, defOut, _ := s.plazaV1(c, http.MethodGet, "/api/v1/agents/"+agentID+"/definition", nil)
+		definition, _ := defOut["definition"].(map[string]any)
+		definition["system"] = system
+		if desc := strings.TrimSpace(fmt.Sprint(args["description"])); desc != "" && desc != "<nil>" {
+			definition["description"] = desc
+		}
+		status, _, err := s.plazaV1(c, http.MethodPatch, "/api/v1/agents/"+agentID+"/definition", definition)
+		if err != nil || status >= 300 {
+			return nil, 502, fmt.Errorf("保存人设失败")
+		}
+		return gin.H{"ok": true}, 200, nil
+	case "update_bot_rules":
+		_, err := s.db.Pool.Exec(c.Request.Context(), `
+			INSERT INTO cp.plaza_user_bot_prefs(user_id, agent_id, rules, updated_at)
+			VALUES ($1,$2,$3,NOW())
+			ON CONFLICT (user_id, agent_id) DO UPDATE SET rules=EXCLUDED.rules, updated_at=NOW()`,
+			userID, target, fmt.Sprint(args["rules"]))
+		if err != nil {
+			return nil, 500, err
+		}
+		return gin.H{"ok": true}, 200, nil
+	default:
+		return gin.H{"ok": true, "tool": tool, "message": "已受理"}, 200, nil
+	}
+}

@@ -25,7 +25,7 @@ import org.springframework.stereotype.Component;
 public class MainBotToolClient {
 
     private static final Logger log = LoggerFactory.getLogger(MainBotToolClient.class);
-    private static final String EXECUTE_PATH = "/internal/main-bot-tools/execute";
+    private static final String EXECUTE_PATH = "/api/internal/plaza/main-bot-tools/execute";
     private static final Duration TIMEOUT = Duration.ofSeconds(25);
     private static final ObjectMapper MAPPER = new ObjectMapper();
     private static final Pattern SUSPECTED_SECRET_PATTERN =

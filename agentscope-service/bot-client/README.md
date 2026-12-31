@@ -4,18 +4,17 @@
 
 ## 本地启动
 
-先保证 Java 控制台在 `http://localhost:28080` 可用。
+先保证 Java 网关在 `http://localhost:28080` 可用。前端直接调用 Java 接口，不再启动适配层。
 
 ```bash
 cd agentscope-service/bot-client
 npm install
-npm run adapter
 npm run dev
 ```
 
 浏览器打开 `http://localhost:52774`，使用 Java 账号登录。本地默认是 `admin` / `admin`。登录按钮下方的 BGI 图标走公司统一登录（UMS / IAM）。
 
-适配层默认监听 `52775`，Java 网关默认 `http://localhost:28080`。本地打断生成需要数据面端口，`docker-compose.local.yml` 已把数据面映射到 `18082`。可用环境变量覆盖：
+Java 网关默认 `http://localhost:28080`。可用环境变量覆盖：
 
 - `JAVA_BASE`
 - `JAVA_CONTROL_BASE`
