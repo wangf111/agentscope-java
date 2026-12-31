@@ -217,7 +217,17 @@ func (s *Server) startDWSGroupRobotIntake(ownerID, profile string, dirs dwsavata
 
 	runner := dwsavatar.NewExecDWSRunner("")
 	poller := newDWSGroupRobotPoller(cfg, func() ([]dwsGroupChatMessage, error) {
-		raw, err := runner.ListGroupMessages(ctx, dirs, profile, cfg.ConversationID, 20)
+		_, credsEnc, _, _, _ := s.loadDWSAccount(ctx, ownerID)
+		liveDirs, unlockDirs, lockErr := s.lockLiveDWSDirs(ownerID, credsEnc)
+		if lockErr != nil {
+			liveDirs = dirs
+			unlockDirs = func() {}
+		}
+		defer unlockDirs()
+		raw, err := runner.ListGroupMessages(ctx, liveDirs, profile, cfg.ConversationID, 20)
+		if persistErr := s.persistLiveDWSCredentials(ownerID); persistErr != nil {
+			log.Printf("dws credential persist failed owner=%s: %v", ownerID, persistErr)
+		}
 		if err != nil {
 			return nil, err
 		}
@@ -239,6 +249,10 @@ func (s *Server) startDWSGroupRobotIntake(ownerID, profile string, dirs dwsavata
 						`UPDATE cp.dws_avatar_accounts SET last_error=$2, updated_at=NOW() WHERE owner_user_id=$1`,
 						ownerID, truncateDWSIntakeError(err))
 				}
+			} else if err == nil && s.db != nil && s.db.Pool != nil {
+				_, _ = s.db.Pool.Exec(context.Background(),
+					`UPDATE cp.dws_avatar_accounts SET last_error='', updated_at=NOW() WHERE owner_user_id=$1 AND last_error <> ''`,
+					ownerID)
 			}
 		}
 		poll()

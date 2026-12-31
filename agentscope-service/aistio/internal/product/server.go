@@ -101,6 +101,8 @@ type Server struct {
 	dwsAvatarManager            *dwsavatar.Manager // Per-user personal DingTalk DWS avatar process manager.
 	dwsGroupIntakeMu            sync.Mutex
 	dwsGroupIntakeCancel        map[string]context.CancelFunc
+	dwsLiveMu                   sync.Mutex
+	dwsLiveSessions             map[string]*dwsLiveSession
 	dwsBotReplyFn               DWSBotReplyFunc // Optional Bot reply generator override for DWS tests.
 	dwsBotReplyTimeout          time.Duration   // Optional timeout override for real DWS Bot replies (default 120s).
 	dwsBotReplyPollInterval     time.Duration   // Optional poll interval override for real DWS Bot replies (default 500ms).
@@ -304,6 +306,7 @@ func (s *Server) Close() {
 			delete(s.dwsGroupIntakeCancel, ownerID)
 		}
 		s.dwsGroupIntakeMu.Unlock()
+		s.releaseAllLiveDWSDirs()
 		s.db.Close()
 	}
 }
