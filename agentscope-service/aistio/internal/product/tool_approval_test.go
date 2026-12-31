@@ -111,12 +111,12 @@ func TestM2ToolApprovalPrecedenceAndHardBoundaries(t *testing.T) {
 		t.Fatalf("expected ask for admin calling update_enterprise_channel, got %d %+v", code, out)
 	}
 
-	// 7. Non-main-bot and delegated subsession DENIED
+	// 7. Non-main-bot may create a bot; delegated subsession still DENIED
 	code, out = doJSON("POST", "/api/internal/tool-approval/evaluate", staffID, map[string]any{
 		"userId": staffID, "toolName": "create_bot", "isMainBot": false, "isDelegated": false,
 	})
-	if code != 200 || out["decision"] != "deny" {
-		t.Fatalf("expected deny for non-main-bot, got %d %+v", code, out)
+	if code != 200 || out["decision"] == "deny" {
+		t.Fatalf("expected non-main-bot create_bot to pass the main-bot guard, got %d %+v", code, out)
 	}
 	code, out = doJSON("POST", "/api/internal/tool-approval/evaluate", staffID, map[string]any{
 		"userId": staffID, "toolName": "create_bot", "isMainBot": true, "isDelegated": true,

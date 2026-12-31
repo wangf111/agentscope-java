@@ -9,8 +9,32 @@ import {
 test("owner self-train tools cover memory and rules, not create_bot", () => {
   assert.equal(isOwnerSelfTrainTool("save_bot_memory_item"), true);
   assert.equal(isOwnerSelfTrainTool("update_bot_rules"), true);
+  assert.equal(isOwnerSelfTrainTool("save_bot_persona"), true);
   assert.equal(isOwnerSelfTrainTool("create_bot"), false);
   assert.equal(isOwnerSelfTrainTool("delete_bot"), false);
+});
+
+test("any bot session can create another bot", () => {
+  assert.equal(
+    ownerCanTrainSessionBot({
+      userId: "u-owner",
+      agentId: "qa-bot",
+      ownerId: "u-owner",
+      toolName: "create_bot",
+      isPrimary: false,
+    }).ok,
+    true,
+  );
+  assert.equal(
+    ownerCanTrainSessionBot({
+      userId: "visitor",
+      agentId: "qa-bot",
+      ownerId: "u-owner",
+      toolName: "create_bot",
+      isPrimary: false,
+    }).ok,
+    true,
+  );
 });
 
 test("bot owner id comes from profile first, then listing publisher", () => {
@@ -46,15 +70,15 @@ test("owner can train the current non-primary bot, visitors and other tools cann
     }).ok,
     false,
   );
-  assert.match(
+  assert.equal(
     ownerCanTrainSessionBot({
       userId: "u-owner",
       agentId: "qa-bot",
       ownerId: "u-owner",
-      toolName: "create_bot",
+      toolName: "delete_bot",
       isPrimary: false,
-    }).error,
-    /主 Bot/,
+    }).ok,
+    false,
   );
   assert.equal(
     ownerCanTrainSessionBot({

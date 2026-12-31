@@ -1,10 +1,12 @@
 // Bot 主人可在自己创建的 Bot 会话里调教该 Bot：记忆、规则、偏好与进化提案。
-// 创建 Bot、企业通道等全局管理操作仍只在主 Bot 会话开放。公开 Bot 的访客不能改主人的配置。
+// 任意 Bot 会话都可以为当前用户创建新 Bot。企业通道等全局管理操作仍只在主 Bot 会话开放。
+// 公开 Bot 的访客不能改主人的配置。
 
 export const OWNER_SELF_TRAIN_TOOLS = new Set([
   "get_bot_detail",
   "update_bot_rules",
   "add_bot_preference",
+  "save_bot_persona",
   "set_bot_memory_enabled",
   "get_bot_memory",
   "save_bot_memory_item",
@@ -36,6 +38,11 @@ export function botOwnerIdFromStore(store, agentId) {
 
 export function ownerCanTrainSessionBot({ userId, agentId, ownerId, toolName, isPrimary }) {
   if (isPrimary) return { ok: true };
+  if (String(toolName || "").trim() === "create_bot") {
+    const uid = String(userId || "").trim();
+    if (!uid) return { ok: false, error: "无法确认会话归属用户" };
+    return { ok: true };
+  }
   if (!isOwnerSelfTrainTool(toolName)) {
     return { ok: false, error: "该操作请在主 Bot 会话中进行" };
   }

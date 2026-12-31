@@ -3,6 +3,7 @@ import { resolveControlPlaneBase } from "./control-plane-base.mjs";
 // 所有工具调用均经 resolveOwner 按会话真实用户鉴权，绝不信任模型参数里的用户身份。
 import { internalTokenMatches } from "./bot-management.mjs";
 import { botOwnerIdFromStore } from "./owner-bot-train.mjs";
+import { PERSONA_DENY_MESSAGE } from "./bot-persona.mjs";
 
 export const TOOL_APPROVAL_EVALUATE_PATH = "/internal/bot-management/tool-approval/evaluate";
 
@@ -73,7 +74,10 @@ export async function handleInternalToolApprovalEvaluate({
       json(res, 200, {
         decision: "deny",
         source: "guard",
-        reason: err?.message || "无法确认会话归属用户",
+        reason:
+          String(body.toolName || "") === "save_bot_persona"
+            ? PERSONA_DENY_MESSAGE
+            : err?.message || "无法确认会话归属用户",
       });
       return true;
     }

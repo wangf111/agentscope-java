@@ -60,6 +60,7 @@ var builtinToolApprovalCatalog = []ToolApprovalCatalogEntry{
 	{ToolName: "search_conversations", DisplayName: "搜索会话", Category: "bot", DefaultApproval: approvalClassNeverAsk, HardBoundary: false, RequiredRole: "any", ImpactScope: "personal"},
 	{ToolName: "update_bot_rules", DisplayName: "更新 Bot 沟通规则", Category: "bot", DefaultApproval: approvalClassAutoReview, HardBoundary: false, RequiredRole: "owner", ImpactScope: "personal"},
 	{ToolName: "add_bot_preference", DisplayName: "记录 Bot 偏好与纠错", Category: "bot", DefaultApproval: approvalClassAutoReview, HardBoundary: false, RequiredRole: "owner", ImpactScope: "personal"},
+	{ToolName: "save_bot_persona", DisplayName: "保存 Bot 人设", Category: "bot", DefaultApproval: approvalClassAutoReview, HardBoundary: false, RequiredRole: "owner", ImpactScope: "personal"},
 	{ToolName: "create_sidebar_folder", DisplayName: "创建侧栏分组", Category: "bot", DefaultApproval: approvalClassNeverAsk, HardBoundary: false, RequiredRole: "any", ImpactScope: "personal"},
 	{ToolName: "rename_sidebar_folder", DisplayName: "重命名侧栏分组", Category: "bot", DefaultApproval: approvalClassNeverAsk, HardBoundary: false, RequiredRole: "any", ImpactScope: "personal"},
 	{ToolName: "reorder_sidebar_folder", DisplayName: "调整侧栏分组顺序", Category: "bot", DefaultApproval: approvalClassNeverAsk, HardBoundary: false, RequiredRole: "any", ImpactScope: "personal"},
@@ -777,7 +778,13 @@ func (s *Server) internalEvaluateToolApproval(c *gin.Context) {
 		c.JSON(http.StatusOK, gin.H{"decision": "deny", "source": "guard", "reason": "派活子会话不允许调用管理工具", "displayName": displayName, "impactScope": impactScope, "hardBoundary": false})
 		return
 	}
-	if !ownerMayTrainCurrentBot(req.IsMainBot, req.IsBotOwner, req.ToolName) {
+	if strings.TrimSpace(req.ToolName) == "save_bot_persona" {
+		if !s.canManageBotPersona(c.Request.Context(), uid, req.IsMainBot, req.IsBotOwner) {
+			s.recordAuditFromContext(c, uid, "tool_approval.denied", "tool", req.ToolName, "denied", "runtime", map[string]any{"reason": "persona_forbidden", "sessionId": req.SessionID, "isBotOwner": req.IsBotOwner})
+			c.JSON(http.StatusOK, gin.H{"decision": "deny", "source": "guard", "reason": "人设只能由主人在 Bot Client 里修改。", "displayName": displayName, "impactScope": impactScope, "hardBoundary": false})
+			return
+		}
+	} else if !ownerMayTrainCurrentBot(req.IsMainBot, req.IsBotOwner, req.ToolName) {
 		reason := ownerTrainDenyReason(req.IsBotOwner, req.ToolName)
 		s.recordAuditFromContext(c, uid, "tool_approval.denied", "tool", req.ToolName, "denied", "runtime", map[string]any{"reason": "non_main_bot", "sessionId": req.SessionID, "isBotOwner": req.IsBotOwner})
 		c.JSON(http.StatusOK, gin.H{"decision": "deny", "source": "guard", "reason": reason, "displayName": displayName, "impactScope": impactScope, "hardBoundary": false})
@@ -791,9 +798,11 @@ func (s *Server) internalEvaluateToolApproval(c *gin.Context) {
 		return
 	}
 	if requiredRole == "owner" && !isAdmin && strings.TrimSpace(req.ResourceOwner) != "" && strings.TrimSpace(req.ResourceOwner) != uid {
-		s.recordAuditFromContext(c, uid, "tool_approval.denied", "tool", req.ToolName, "denied", "runtime", map[string]any{"reason": "not_owner", "sessionId": req.SessionID})
-		c.JSON(http.StatusOK, gin.H{"decision": "deny", "source": "rbac", "reason": "权限不足：只能操作本人拥有的资源", "displayName": displayName, "impactScope": impactScope, "hardBoundary": false})
-		return
+		if strings.TrimSpace(req.ToolName) != "save_bot_persona" || !s.canManageBotPersona(c.Request.Context(), uid, req.IsMainBot, req.IsBotOwner) {
+			s.recordAuditFromContext(c, uid, "tool_approval.denied", "tool", req.ToolName, "denied", "runtime", map[string]any{"reason": "not_owner", "sessionId": req.SessionID})
+			c.JSON(http.StatusOK, gin.H{"decision": "deny", "source": "rbac", "reason": "权限不足：只能操作本人拥有的资源", "displayName": displayName, "impactScope": impactScope, "hardBoundary": false})
+			return
+		}
 	}
 
 	if hb, hbReason := isHardBoundaryTool(req.ToolName, req.ToolCategory, req.ResourceScope, req.HardBoundary); hb {

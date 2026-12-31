@@ -274,6 +274,16 @@ public final class MainBotToolMetadata {
         register(
                 m,
                 new Entry(
+                        "save_bot_persona",
+                        "保存 Bot 人设",
+                        "bot",
+                        DefaultApproval.AUTO_REVIEW,
+                        false,
+                        "owner",
+                        "personal"));
+        register(
+                m,
+                new Entry(
                         "create_sidebar_folder",
                         "创建侧栏分组",
                         "bot",

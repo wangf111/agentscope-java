@@ -6,6 +6,12 @@ import { resolveAdapterBase } from "./control-plane-base.mjs";
 // 4. 拒绝疑似明文密钥，引导调用 request_credential 安全凭证卡片
 import { internalTokenMatches } from "./bot-management.mjs";
 import { botOwnerIdFromStore, ownerCanTrainSessionBot } from "./owner-bot-train.mjs";
+import {
+  PERSONA_DENY_MESSAGE,
+  canEditBotPersona,
+  saveBotPersona,
+} from "./bot-persona.mjs";
+import { getAgentDefinition, patchAgentDefinition } from "./java.mjs";
 
 export const MAIN_BOT_TOOL_EXECUTE_PATH = "/internal/main-bot-tools/execute";
 
@@ -270,6 +276,19 @@ export const TOOL_HANDLERS = {
     const rules = String(args.rules ?? "").trim();
     const data = await bff("PATCH", "/bot-plaza/bots/" + encodeURIComponent(targetId), { rules });
     return { ok: true, agent_id: targetId, rules, result: data };
+  },
+  async save_bot_persona({ args, userId, agentId, getUserToken, getAdminToken }) {
+    const system = String(args.system || "").trim();
+    if (!system) throw Object.assign(new Error("人设不能为空"), { status: 400 });
+    return saveBotPersona({
+      agentId,
+      system,
+      description: String(args.description || "").trim(),
+      getDefinition: getAgentDefinition,
+      patchDefinition: patchAgentDefinition,
+      userToken: typeof getUserToken === "function" ? getUserToken(userId) : "",
+      adminToken: typeof getAdminToken === "function" ? await getAdminToken() : "",
+    });
   },
   async add_bot_preference({ bff, args, agentId }) {
     const targetId = await resolveBotId(bff, args.bot, agentId);
@@ -1493,6 +1512,8 @@ export async function handleInternalMainBotToolExecute({
   resolvePrimaryBotId,
   resolveBotOwnerId,
   getUserToken,
+  getUser,
+  getAdminToken,
   adapterBaseUrl,
 }) {
   const provided = String(req.headers["x-builder-internal-token"] || "");
@@ -1526,7 +1547,11 @@ export async function handleInternalMainBotToolExecute({
   try {
     ownerInfo = await botManagementService.resolveOwner(sessionId);
   } catch (err) {
-    json(res, err?.status || 403, { ok: false, error: err?.message || "无法确认会话归属用户" });
+    const message =
+      toolName === "save_bot_persona"
+        ? PERSONA_DENY_MESSAGE
+        : err?.message || "无法确认会话归属用户";
+    json(res, err?.status || 403, { ok: false, error: message });
     return true;
   }
 
@@ -1554,19 +1579,27 @@ export async function handleInternalMainBotToolExecute({
       ownerId = "";
     }
   }
-  const train = ownerCanTrainSessionBot({
-    userId,
-    agentId,
-    ownerId,
-    toolName,
-    isPrimary,
-  });
-  if (!train.ok) {
-    json(res, 403, { ok: false, error: train.error || "管理工具仅对本人的主 Bot 开放" });
-    return true;
-  }
-  if (train.forceBotId) {
-    args.bot = train.forceBotId;
+  if (toolName === "save_bot_persona") {
+    const user = typeof getUser === "function" ? await getUser(userId) : { id: userId };
+    if (!canEditBotPersona({ user: user || { id: userId }, ownerId })) {
+      json(res, 403, { ok: false, error: PERSONA_DENY_MESSAGE });
+      return true;
+    }
+  } else {
+    const train = ownerCanTrainSessionBot({
+      userId,
+      agentId,
+      ownerId,
+      toolName,
+      isPrimary,
+    });
+    if (!train.ok) {
+      json(res, 403, { ok: false, error: train.error || "管理工具仅对本人的主 Bot 开放" });
+      return true;
+    }
+    if (train.forceBotId) {
+      args.bot = train.forceBotId;
+    }
   }
 
   const userToken = typeof getUserToken === "function" ? getUserToken(userId) : "";
@@ -1577,7 +1610,7 @@ export async function handleInternalMainBotToolExecute({
 
   const bff = createBffCaller(adapterBaseUrl || resolveAdapterBase(req), userToken);
   try {
-    const result = await handler({ bff, args, userId, agentId, sessionId });
+    const result = await handler({ bff, args, userId, agentId, sessionId, getUserToken, getAdminToken });
     json(res, 200, compactToolResult(toolName, result));
   } catch (err) {
     json(res, err?.status || 500, { ok: false, error: err?.message || "执行失败" });

@@ -64,6 +64,21 @@ public final class MainBotOrgTools {
         return call("update_bot_rules", "bot", bot, "rules", rules);
     }
 
+    @Tool(
+            name = "save_bot_persona",
+            description = "在主人确认后，把当前 Bot 的人设写入系统提示词。仅 Bot Client 中的主人或管理员可调用。")
+    public String saveBotPersona(
+            @ToolParam(name = "system", description = "完整人设正文，需包含职责、资料、边界和风格") String system,
+            @ToolParam(name = "description", description = "一句职责摘要，用于列表展示", required = false)
+                    String description) {
+        return call(
+                "save_bot_persona",
+                "system",
+                system,
+                "description",
+                description == null ? "" : description);
+    }
+
     @Tool(name = "add_bot_preference", description = "为指定 Bot 记下一条偏好或纠错规则。")
     public String addBotPreference(
             @ToolParam(name = "bot", description = "Bot 名称或 ID") String bot,

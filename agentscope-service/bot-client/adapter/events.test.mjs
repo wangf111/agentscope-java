@@ -19,6 +19,19 @@ const sample = [
   { id: 8, seq: 8, eventType: "session.status_idle" },
 ];
 
+test("hides persona setup prefix from displayed user messages", () => {
+  const messages = eventsToMessages([
+    {
+      id: 1,
+      seq: 1,
+      eventType: "user.message",
+      content: "[[BOT_PERSONA_SETUP]]\n内部引导\n\n[用户消息]\n你好",
+      occurredAt: "t1",
+    },
+  ]);
+  assert.equal(messages[0].content[0].text, "你好");
+});
+
 test("maps Java events into bot chat messages", () => {
   const messages = eventsToMessages(sample);
   assert.equal(messages.length, 2);

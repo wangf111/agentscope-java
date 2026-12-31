@@ -108,10 +108,7 @@ func (s *Server) internalResolveSession(c *gin.Context) {
 	if sess.AgentOwnerID != nil && *sess.AgentOwnerID != "" {
 		agentOwner = *sess.AgentOwnerID
 	}
-	ver := 1
-	if sess.AgentVersion != nil {
-		ver = *sess.AgentVersion
-	}
+	ver := s.sessionSnapshotVersion(c.Request.Context(), sess, agentOwner)
 
 	var snap any
 	var workspace string

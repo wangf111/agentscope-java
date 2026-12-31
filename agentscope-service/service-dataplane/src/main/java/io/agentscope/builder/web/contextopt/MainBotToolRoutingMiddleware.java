@@ -100,7 +100,8 @@ public final class MainBotToolRoutingMiddleware implements MiddlewareBase {
         String text = rawText.toLowerCase(Locale.ROOT);
         if (containsAny(
                 text, "bot", "机器人", "助手", "主bot", "主 bot", "分组", "侧栏", "侧边栏", "置顶", "隐藏", "未读",
-                "群聊", "互聊", "协作", "派活", "产物", "沟通规则", "偏好", "纠错", "重命名", "删除", "新建", "创建")) {
+                "群聊", "互聊", "协作", "派活", "产物", "沟通规则", "偏好", "纠错", "人设", "职责", "重命名", "删除", "新建",
+                "创建")) {
             cats.add("bot");
         }
         if (containsAny(

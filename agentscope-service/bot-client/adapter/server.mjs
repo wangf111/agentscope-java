@@ -146,6 +146,11 @@ import { createPrimaryBotService } from "./primary-bot.mjs";
 import { CREATE_BOT_PATH, createBotManagementService, handleBotManagementRequest } from "./bot-management.mjs";
 import { TOOL_APPROVAL_EVALUATE_PATH, handleInternalToolApprovalEvaluate, handleToolApprovalBrowserRoute } from "./tool-approval.mjs";
 import { MAIN_BOT_TOOL_EXECUTE_PATH, handleInternalMainBotToolExecute } from "./main-bot-tools.mjs";
+import {
+  buildPersonaTurnPrefix,
+  canEditBotPersona,
+  isPersonaEmpty,
+} from "./bot-persona.mjs";
 import { handleInternalCredentialFormRoute, handleCredentialFormBrowserRoute } from "./credential-form-routes.mjs";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -1054,6 +1059,8 @@ async function handle(req, res) {
       resolvePrimaryBotId: resolvePersistedPrimaryBotId,
       resolveBotOwnerId: resolvePersistedBotOwnerId,
       getUserToken: (uid) => usersById.get(String(uid))?.token || "",
+      getUser: (uid) => usersById.get(String(uid)) || { id: String(uid || "") },
+      getAdminToken: () => getAistioAdminToken(),
       adapterBaseUrl: resolveAdapterBase(req),
     });
     return;
@@ -2683,7 +2690,21 @@ async function handle(req, res) {
     const before = await listEvents(user.token, session.sessionId);
     const afterSeq = before.length ? Number(before[before.length - 1].seq || 0) : 0;
     const silentPrefix = orchestrator ? await orchestrator.drainSilentInbox(user, body.agent_id) : "";
-    const combinedInput = silentPrefix ? `${silentPrefix}\n\n[用户消息]\n${text}` : text;
+    let personaPrefix = "";
+    try {
+      const detail = await getAgent(user.token, body.agent_id);
+      const ownerId = await resolvePersistedBotOwnerId(body.agent_id);
+      personaPrefix = buildPersonaTurnPrefix({
+        canEdit: canEditBotPersona({ user, ownerId }),
+        personaEmpty: isPersonaEmpty(detail?.definition?.system),
+        botName: detail?.catalog?.displayName || detail?.definition?.name || body.agent_id,
+        channel: "bot-client",
+      });
+    } catch {
+      personaPrefix = "";
+    }
+    const guidedInput = personaPrefix ? `${personaPrefix}\n\n[用户消息]\n${text}` : text;
+    const combinedInput = silentPrefix ? `${silentPrefix}\n\n${guidedInput}` : guidedInput;
     const formatted = await withPreference(user, body.agent_id, combinedInput);
     await sendTurn(user.token, session.chatId, formatted);
     store.touchInbox(user.id, "bot", body.agent_id, await agentName(user, body.agent_id), text, 0);

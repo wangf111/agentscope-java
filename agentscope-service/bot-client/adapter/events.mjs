@@ -1,4 +1,5 @@
 import { eventMcpAppMeta } from "./mcp-app-metadata.mjs";
+import { visiblePersonaUserText } from "./bot-persona.mjs";
 const SENSITIVE_KEY_RE =
   /token|secret|password|passwd|api[_-]?key|authorization|cookie|credential|appsecret|access[_-]?token|private[_-]?key/i;
 
@@ -399,7 +400,7 @@ export function eventsToMessages(events, { includeInternal = false } = {}) {
         id: String(event.id || event.seq),
         role: "user",
         name: "user",
-        content: [{ type: "text", text: String(event.content || "") }],
+        content: [{ type: "text", text: visiblePersonaUserText(event.content) }],
         created_at: event.occurredAt || "",
       });
       continue;
