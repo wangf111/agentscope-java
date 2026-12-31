@@ -93,7 +93,7 @@ test("stripMarkdownForPreview removes common markers", () => {
   assert.equal(stripMarkdownForPreview("看 [文档](https://example.com)"), "看 文档");
   assert.equal(stripMarkdownForPreview("| a | b |\n| --- | --- |\n| 1 | 2 |"), "a b 1 2");
   const sidebar = fs.readFileSync(new URL("./src/Sidebar.tsx", import.meta.url), "utf8");
-  assert.match(sidebar, /stripMarkdownForPreview\(stripInjectedMemoryContext\(preview\)\)/);
+  assert.match(sidebar, /stripMarkdownForPreview\(visibleUserPreview\(preview\)\)/);
 });
 
 test("isCompressCommand matches trimmed case-insensitive command without uploads", () => {

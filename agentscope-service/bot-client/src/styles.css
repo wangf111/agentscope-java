@@ -517,7 +517,19 @@ img { display: block; }
 .handoff-title .avatar { width: 22px; height: 22px; font-size: 11px; }
 .handoff-reply { margin-top: 8px; white-space: pre-wrap; color: var(--text); }
 .mention-menu { bottom: 48px; }
-.upload-chips { display: flex; flex-wrap: wrap; gap: 6px; padding: 0 8px 8px; }
+.composer-dock { margin: 0 24px 20px; }
+.upload-chips { display: flex; flex-wrap: wrap; gap: 6px; padding: 0 4px 8px; }
+.upload-chips .chip {
+  max-width: min(240px, 100%);
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.bubble-files {
+  margin-top: 6px;
+  font-size: 13px;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
 .artifact-preview { margin-top: 12px; }
 .artifact-preview pre {
   white-space: pre-wrap;
@@ -778,11 +790,11 @@ img { display: block; }
 
 /* --- Floating Composer --- */
 .composer {
-  margin: 0 24px 20px;
+  margin: 0;
   border: 1px solid var(--line-strong);
   border-radius: 26px;
   display: flex;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
   align-items: center;
   padding: 7px 10px;
   gap: 8px;
@@ -824,6 +836,12 @@ img { display: block; }
 .send:hover:not(:disabled) { background: var(--accent-hover); }
 .send:active:not(:disabled) { background: var(--accent-active); }
 .send:disabled { background: #d1d1d6; opacity: 0.7; cursor: not-allowed; }
+.send-stop-icon {
+  width: 12px;
+  height: 12px;
+  display: block;
+  fill: currentColor;
+}
 
 /* --- Right Detail Inspector --- */
 .tabs {
@@ -1046,7 +1064,7 @@ img { display: block; }
   }
   .app.nav-open .sidebar { transform: none; }
   .cred-bar, .plaza, .messages { padding-left: 14px; padding-right: 14px; }
-  .composer { margin-left: 12px; margin-right: 12px; margin-bottom: 12px; }
+  .composer-dock { margin-left: 12px; margin-right: 12px; margin-bottom: 12px; }
   .cred-bar .row-actions { display: grid; grid-template-columns: 1fr; }
   .cred-bar input, .cred-bar select, .cred-bar .chip { width: 100%; flex: none; }
   .login-card { padding: 26px 22px; border-radius: 18px; }
@@ -1058,7 +1076,7 @@ img { display: block; }
   .primary-bot { padding-bottom: 10px; }
   .avatar.lg { width: 64px; height: 64px; font-size: 22px; }
   .group-avatar.lg { width: 64px; height: 64px; border-radius: 16px; }
-  .composer { margin-bottom: 12px; }
+  .composer-dock { margin-bottom: 12px; }
   .chat-top { padding-top: 10px; padding-bottom: 8px; }
 }
 @media (max-height: 520px) {
@@ -1066,7 +1084,7 @@ img { display: block; }
   .cred-bar strong { font-size: 13px; margin-bottom: 6px; }
   .mobile-bar { padding-top: 8px; }
   .messages { padding-top: 4px; padding-bottom: 8px; }
-  .composer { margin-bottom: 8px; }
+  .composer-dock { margin-bottom: 8px; }
 }
 
 /* --- Create Bot Sheet & Search Sheet --- */

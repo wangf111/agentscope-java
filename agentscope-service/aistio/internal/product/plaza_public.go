@@ -37,6 +37,7 @@ func (s *Server) registerPlazaPublic(r gin.IRouter) {
 		p.DELETE("/bots/:agentId", s.plazaPublicDeleteBot)
 		p.POST("/bots/:agentId/preference", s.plazaPublicPreference)
 		p.POST("/bots/:agentId/inbox", s.plazaPublicTouchInbox)
+		p.POST("/bots/:agentId/files", s.plazaPublicUploadFile)
 		p.GET("/bots/:agentId/artifacts", s.plazaPublicArtifacts)
 		p.GET("/bots/:agentId/artifacts/content", s.plazaPublicArtifactContent)
 		p.POST("/chats/:agentId/tool-confirmation", s.plazaPublicToolConfirmation)

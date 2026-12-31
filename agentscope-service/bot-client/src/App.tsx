@@ -16,6 +16,7 @@ import {
 import { ChannelCenterView } from "./ChannelCenterView";
 import { UserMemoryCenterView } from "./UserMemoryCenterView";
 import { stripInjectedMemoryContext } from "./memory-text";
+import { buildFileHint, visibleUserMessage } from "./attachmentHint";
 import { isCompressCommand, formatCompressFeedback, type CompressFeedback } from "./compressCommand";
 import { VisualSchedulePicker } from "./VisualSchedulePicker";
 import { buildCronFromVisual, defaultVisualSchedule, describeScheduleHuman, formatBeijingDateTime, type VisualScheduleConfig } from "./scheduleCron";
@@ -49,6 +50,11 @@ import { ForkMcpAppHost, toolBlocks } from "./ForkMcpAppHost";
 import { loadForkMcpAppCatalog } from "./forkMcpApps";
 import { enrichMessagesWithMcpApps } from "./mcpAppEligibility";
 import { downloadWorkspaceFile, findArtifactForFilename } from "./workspaceFileLink";
+import {
+  clipboardUploadFiles,
+  uploadErrorMessage,
+  uploadTooLarge,
+} from "./composerPaste";
 import { ToolStepsCard } from "./ToolStepsCard";
 import {
   applyToolCallStart,
@@ -1009,6 +1015,7 @@ function BotChat({
   const [renaming, setRenaming] = useState(false);
   const [renameValue, setRenameValue] = useState("");
   const [uploads, setUploads] = useState<Array<{ name: string; path: string }>>([]);
+  const [uploading, setUploading] = useState(false);
   const sessionRef = useRef("");
   const runtimeSessionRef = useRef("");
   const runningRef = useRef(false);
@@ -1312,12 +1319,31 @@ function BotChat({
     }
   }
 
+  async function attachFiles(files: File[]) {
+    if (!files.length || uploading) return;
+    setUploading(true);
+    try {
+      for (const file of files) {
+        if (uploadTooLarge(file)) {
+          throw new Error("文件太大，请选择 20MB 以内的文件");
+        }
+        const saved = await api.uploadBotFile(agentId, file);
+        setUploads((value) => [...value, { name: saved.name, path: saved.path }]);
+      }
+      await load(true);
+    } catch (err) {
+      onError(uploadErrorMessage(err));
+    } finally {
+      setUploading(false);
+    }
+  }
+
   async function send() {
     if (isCompressCommand(text, uploads.length > 0)) {
       await sendCompress();
       return;
     }
-    if ((!text.trim() && !uploads.length) || runningRef.current) return;
+    if ((!text.trim() && !uploads.length) || runningRef.current || uploading) return;
     if (!detail?.session_id) {
       onError("请先保存模型凭证，再发送消息。");
       return;
@@ -1332,9 +1358,7 @@ function BotChat({
     setLiveToolSteps([]);
     setLiveConfirmations([]);
     try {
-      const fileHint = uploads.length
-        ? `\n\n请处理工作区文件：\n${uploads.map((item) => item.path).join("\n")}\n交付结果请写到 outbox/。`
-        : "";
+      const fileHint = buildFileHint(uploads.map((item) => item.path));
       const chatRes = await api.chat(agentId, detail.session_id, `${text.trim()}${fileHint}`.trim());
       if (chatRes?.quotaWarning) {
         setQuotaWarning(chatRes.quotaWarning);
@@ -1511,7 +1535,19 @@ function BotChat({
             <div className={`row${mine ? " me" : ""}${suppressBubble ? " bubble-suppressed" : ""}`} key={msg.id || index}>
               {!mine ? <Avatar name={detail?.name || "B"} url={detail?.profile?.avatar_url} /> : null}
               {mine ? (
-                <div className="bubble me"><InlineMarkdown text={stripInjectedMemoryContext(textOf(msg.content))} /></div>
+                <div className="bubble me">
+                  {(() => {
+                    const visible = visibleUserMessage(textOf(msg.content));
+                    return (
+                      <>
+                        {visible.text ? <InlineMarkdown text={visible.text} /> : null}
+                        {visible.files.length ? (
+                          <div className="bubble-files">附件：{visible.files.join("、")}</div>
+                        ) : null}
+                      </>
+                    );
+                  })()}
+                </div>
               ) : (
                 <div className="bot-stack">
                   {suppressBubble ? null : (
@@ -1757,6 +1793,23 @@ function BotChat({
           </button>
         </div>
       ) : null}
+      <div
+        className="composer-dock"
+        onPaste={(event) => {
+          const files = clipboardUploadFiles(event.clipboardData);
+          if (!files.length) return;
+          event.preventDefault();
+          void attachFiles(files);
+        }}
+      >
+        {uploads.length || uploading ? (
+          <div className="upload-chips" aria-live="polite">
+            {uploads.map((item) => (
+              <span key={item.path} className="chip" title={item.name}>{item.name}</span>
+            ))}
+            {uploading ? <span className="chip">正在上传…</span> : null}
+          </div>
+        ) : null}
       <div className="composer">
         <div className="plus-wrap">
           <button type="button" className="icon-btn" onClick={() => setPlusOpen((value) => !value)} title="更多" aria-label="更多操作">＋</button>
@@ -1771,17 +1824,11 @@ function BotChat({
             ref={fileRef}
             type="file"
             hidden
-            onChange={async (event) => {
+            onChange={(event) => {
               const file = event.target.files?.[0];
               event.target.value = "";
               if (!file) return;
-              try {
-                const saved = await api.uploadBotFile(agentId, file);
-                setUploads((value) => [...value, { name: saved.name, path: saved.path }]);
-                await load(true);
-              } catch (err) {
-                onError(err instanceof Error ? err.message : "上传失败");
-              }
+              void attachFiles([file]);
             }}
           />
         </div>
@@ -1800,20 +1847,25 @@ function BotChat({
           }}
         />
         <ChatModelSwitcher agentId={agentId} sessionId={detail?.runtime_session_id || detail?.session_id || ""} />
-        {uploads.length ? (
-          <div className="upload-chips">
-            {uploads.map((item) => (
-              <span key={item.path} className="chip">{item.path}</span>
-            ))}
-          </div>
-        ) : null}
         {(running || sending) && !isCompressCommand(text, uploads.length > 0) ? (
-          <button className="send stop" disabled={interrupting} onClick={stop} title="停止生成">
-            {interrupting ? "…" : "■"}
+          <button
+            type="button"
+            className="send stop"
+            disabled={interrupting}
+            onClick={stop}
+            title="停止生成"
+            aria-label="停止生成"
+          >
+            {interrupting ? "…" : (
+              <svg className="send-stop-icon" viewBox="0 0 12 12" aria-hidden="true">
+                <rect x="1.5" y="1.5" width="9" height="9" rx="1.5" />
+              </svg>
+            )}
           </button>
         ) : (
           <button type="button" className="send" onClick={send} title="发送消息" aria-label="发送消息">➤</button>
         )}
+      </div>
       </div>
     </>
   );

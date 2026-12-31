@@ -21,6 +21,7 @@ function readErrorMessage(text: string): string {
     const data = JSON.parse(text);
     if (typeof data?.detail === "string") return data.detail;
     if (Array.isArray(data?.detail) && data.detail[0]?.msg) return String(data.detail[0].msg);
+    if (typeof data?.error === "string" && data.error !== "not found") return data.error;
   } catch {
     return text;
   }
@@ -130,19 +131,10 @@ export const api = {
   uploadBotFile: async (agentId: string, file: File) => {
     const body = new FormData();
     body.append("file", file);
-    const headers = new Headers();
-    const token = getToken();
-    if (token) headers.set("Authorization", `Bearer ${token}`);
-    const response = await fetch(`/api/plaza/bots/${agentId}/files`, {
-      method: "POST",
-      headers,
-      body,
-    });
-    if (!response.ok) {
-      const text = await response.text();
-      throw new Error(readErrorMessage(text) || `HTTP ${response.status}`);
-    }
-    return (await response.json()) as { name: string; path: string; size: number };
+    return request<{ name: string; path: string; size: number }>(
+      `/bot-plaza/bots/${encodeURIComponent(agentId)}/files`,
+      { method: "POST", body },
+    );
   },
   artifacts: (agentId: string) => request<any>(`/bot-plaza/bots/${agentId}/artifacts`),
   artifactUrl: (agentId: string, path: string) =>

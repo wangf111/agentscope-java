@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type DragEvent, type MouseEvent } from "react";
 import { api } from "./api";
-import { stripInjectedMemoryContext } from "./memory-text";
+import { visibleUserPreview } from "./attachmentHint";
 import { stripMarkdownForPreview } from "./markdownBlocks";
 import { groupAvatarLayout, groupFaces } from "./groupAvatar";
 import { placeContextMenu } from "./menuPosition";
@@ -90,7 +90,7 @@ export function GroupAvatar({
 function inboxPreview(home: any, kind: string, refId: string): string {
   const item = (home?.inbox || []).find((entry: any) => entry.kind === kind && entry.ref_id === refId);
   if (!item) return "";
-  const cleanPreview = stripInjectedMemoryContext(item.preview || "");
+  const cleanPreview = visibleUserPreview(item.preview || "");
   return item.unread ? `未读 · ${cleanPreview || item.title}` : cleanPreview;
 }
 
@@ -1039,7 +1039,7 @@ function ConvButton({
             {pinned ? `📌 ${name}` : name}
           </div>
         )}
-        <div className="preview">{stripMarkdownForPreview(stripInjectedMemoryContext(preview)) || "开始对话"}</div>
+        <div className="preview">{stripMarkdownForPreview(visibleUserPreview(preview)) || "开始对话"}</div>
       </div>
       {unread ? <span className="unread-dot" /> : null}
     </button>
