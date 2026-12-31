@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import type { ChannelNotice } from "./channelNotice";
 import { validateChannelWizardStep } from "./channelWizard";
 import { DingTalkProgressFields, type DingTalkProgressValue } from "./components/DingTalkProgressFields";
+import { ChannelAutoAnswerFields } from "./ChannelAutoAnswerFields";
 
 export type GroupRouteRow = { openConversationId: string; agentId: string };
 
@@ -16,6 +17,8 @@ export type ChannelFormState = {
   allowGroupChat: boolean;
   allowUnboundGroup: boolean;
   autoAnswerFromKnowledge: boolean;
+  autoAnswerGroups: { conversationId: string; name: string }[];
+  autoAnswerBotName: string;
   dataScopeMode: "shared" | "caller" | "";
   allowedGroupIdsText: string;
   groupRoutes: GroupRouteRow[];
@@ -186,10 +189,22 @@ export function ChannelEditorModal({
                     />
                     <span>
                       <strong>知识库命中时免 @ 自动回答</strong>
-                      <em>未 @ 时，只有知识库能明确回答才回复。</em>
+                      <em>未 @ 时，只有知识库能明确回答才回复。需要先完成个人钉钉 DWS 授权，并选择要监听的群。</em>
                     </span>
                   </label>
                 </div>
+                <ChannelAutoAnswerFields
+                  enabled={form.autoAnswerFromKnowledge}
+                  groups={form.autoAnswerGroups}
+                  botName={form.autoAnswerBotName}
+                  disabled={saving}
+                  onChange={(next) =>
+                    setForm({
+                      ...(next.groups ? { autoAnswerGroups: next.groups } : {}),
+                      ...(next.botName !== undefined ? { autoAnswerBotName: next.botName } : {}),
+                    })
+                  }
+                />
                 <div className="cc-field">
                   <label>数据范围</label>
                   <div className="cc-policy-list">

@@ -258,6 +258,7 @@ type DWSProcessResult struct {
 func (s *Server) registerDWSAvatarRoutes(p *gin.RouterGroup) {
 	mount := func(g *gin.RouterGroup) {
 		g.GET("/dws-avatar/account", s.plazaDWSGetAccount)
+		g.GET("/dws-avatar/groups", s.plazaDWSListGroups)
 		g.PUT("/dws-avatar/account/settings", s.plazaDWSUpdateSettings)
 		g.DELETE("/dws-avatar/account", s.plazaDWSUnbindAccount)
 

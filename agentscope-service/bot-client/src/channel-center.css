@@ -876,6 +876,47 @@
   cursor: not-allowed;
 }
 
+.cc-auto-answer {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  margin-top: 12px;
+}
+
+.cc-auto-answer-status {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px;
+  border: 1px solid rgba(0, 0, 0, 0.08);
+  border-radius: 12px;
+  background: #f8f8fa;
+}
+
+.cc-auto-answer-status em,
+.cc-auto-answer-status a {
+  font-style: normal;
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--muted, #6e6e73);
+}
+
+.cc-auto-group-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  max-height: 220px;
+  overflow: auto;
+  margin-top: 8px;
+}
+
+.cc-auto-manual {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 8px;
+  margin-top: 8px;
+}
+
 .cc-wizard-steps {
   display: flex;
   gap: 8px;

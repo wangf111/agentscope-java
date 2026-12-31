@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { api } from "./api";
+import { api, getToken } from "./api";
 import { getEnterpriseRoles, type EnterpriseUserLike } from "./enterpriseRoles";
 import { type DingTalkProgressValue } from "./components/DingTalkProgressFields";
 import { DwsPersonalAvatarPanel } from "./DwsPersonalAvatarPanel";
@@ -43,7 +43,9 @@ function emptyChannelForm(defaultAgentId = ""): ChannelFormState {
     allowUnboundDm: false,
     allowGroupChat: true,
     allowUnboundGroup: false,
-    autoAnswerFromKnowledge: true,
+    autoAnswerFromKnowledge: false,
+    autoAnswerGroups: [],
+    autoAnswerBotName: "",
     dataScopeMode: "caller",
     allowedGroupIdsText: "",
     groupRoutes: [],
@@ -193,6 +195,15 @@ export function ChannelCenterView({
       allowGroupChat: Boolean(props.allowGroupChat),
       allowUnboundGroup: Boolean(props.allowUnboundGroup),
       autoAnswerFromKnowledge: Boolean(props.autoAnswerFromKnowledge),
+      autoAnswerGroups: Array.isArray(props.autoAnswerGroups)
+        ? props.autoAnswerGroups
+            .map((item: any) => ({
+              conversationId: String(item?.conversationId || item || "").trim(),
+              name: String(item?.name || item?.conversationId || item || "").trim(),
+            }))
+            .filter((item: { conversationId: string }) => item.conversationId)
+        : [],
+      autoAnswerBotName: String(props.autoAnswerBotName || ""),
       dataScopeMode: props.dataScopeMode === "shared" || props.dataScopeMode === "caller" ? props.dataScopeMode : "",
       allowedGroupIdsText: ids,
       groupRoutes: routesFromMap(props.groupBindings),
@@ -215,11 +226,38 @@ export function ChannelCenterView({
       .filter(Boolean);
     const groupBindings = routesToMap(chForm.groupRoutes);
     const defaultIsPrivate = isBotPersonalPrivate(chForm.defaultAgentId);
+    if (chForm.autoAnswerFromKnowledge) {
+      try {
+        const token = getToken();
+        const res = await fetch("/api/plaza/dws-avatar/account", {
+          headers: { Accept: "application/json", ...(token ? { Authorization: "Bearer " + token } : {}) },
+        });
+        const data = await res.json().catch(() => ({}));
+        const connected = data?.account?.status === "connected" && !data?.account?.emergencyStopped;
+        if (!connected) {
+          setNotice({ kind: "err", text: "开启免 @ 自动回答前，请先完成个人钉钉 DWS 分身授权。" });
+          return;
+        }
+      } catch {
+        setNotice({ kind: "err", text: "无法确认个人钉钉 DWS 授权状态。" });
+        return;
+      }
+      if (!chForm.autoAnswerBotName.trim()) {
+        setNotice({ kind: "err", text: "开启免 @ 自动回答前，请填写机器人在群里的显示名。" });
+        return;
+      }
+      if (!chForm.autoAnswerGroups.length) {
+        setNotice({ kind: "err", text: "开启免 @ 自动回答前，请先选择要监听的群。" });
+        return;
+      }
+    }
     const properties: Record<string, any> = {
       allowUnboundDm: chForm.allowUnboundDm,
       allowGroupChat: chForm.allowGroupChat,
       allowUnboundGroup: defaultIsPrivate ? false : chForm.allowUnboundGroup,
       autoAnswerFromKnowledge: chForm.autoAnswerFromKnowledge,
+      autoAnswerGroups: chForm.autoAnswerGroups,
+      autoAnswerBotName: chForm.autoAnswerBotName.trim(),
       allowedGroupIds,
       groupBindings,
       ...(chForm.dataScopeMode ? { dataScopeMode: chForm.dataScopeMode } : {}),
@@ -476,7 +514,11 @@ export function ChannelCenterView({
                             <span className="cc-badge cc-badge--blue">免绑定群聊</span>
                           ) : null}
                           {props.autoAnswerFromKnowledge ? (
-                            <span className="cc-badge cc-badge--green">知识库免 @ 作答</span>
+                            <span className={`cc-badge ${Array.isArray(props.autoAnswerGroups) && props.autoAnswerGroups.length ? "cc-badge--green" : "cc-badge--amber"}`}>
+                              {Array.isArray(props.autoAnswerGroups) && props.autoAnswerGroups.length
+                                ? `知识库免 @ 作答 · ${props.autoAnswerGroups.length} 个群`
+                                : "免 @ 未就绪：请选择监听群并确认 DWS 授权"}
+                            </span>
                           ) : null}
                           {props.dataScopeMode === "shared" ? (
                             <span className="cc-badge cc-badge--blue">公共资料</span>

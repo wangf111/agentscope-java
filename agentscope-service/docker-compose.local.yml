@@ -19,10 +19,6 @@ services:
       AISTIO_DWS_BIN: /usr/local/bin/dws
       BUILDER_SCHEDULER_URL: http://scheduler:8083
       BUILDER_INTERNAL_TOKEN: ${BUILDER_INTERNAL_TOKEN:-compose-local-internal-token-at-least-32chars}
-      AISTIO_DWS_GROUP_INTAKE_CHANNEL_ID: ch_128ddaa1ddd2
-      AISTIO_DWS_GROUP_INTAKE_CONVERSATION_ID: cid2i0f1luH2viCzkWxc8SjdA==
-      AISTIO_DWS_GROUP_INTAKE_BOT_NAME: 测试-wgf-1
-      AISTIO_DWS_GROUP_INTAKE_ROBOT_OPEN_ID: D7cMvzcSSr0BE6XB12ut8qZ0wqyIbx7MV
 
   data:
     ports:

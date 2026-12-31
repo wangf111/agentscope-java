@@ -470,6 +470,20 @@ func normalizeDingTalkProperties(typ string, props map[string]any) map[string]an
 	} else {
 		out["autoAnswerFromKnowledge"] = false
 	}
+	out["autoAnswerGroups"] = autoAnswerGroupsFromProps(out)
+	delete(out, "auto_answer_groups")
+	if name := strings.TrimSpace(stringProp(out, "autoAnswerBotName", "auto_answer_bot_name")); name != "" {
+		out["autoAnswerBotName"] = name
+	}
+	delete(out, "auto_answer_bot_name")
+	if owner := strings.TrimSpace(stringProp(out, "autoAnswerDwsOwnerId", "auto_answer_dws_owner_id")); owner != "" {
+		out["autoAnswerDwsOwnerId"] = owner
+	}
+	delete(out, "auto_answer_dws_owner_id")
+	if robot := strings.TrimSpace(stringProp(out, "autoAnswerRobotOpenId", "auto_answer_robot_open_id")); robot != "" {
+		out["autoAnswerRobotOpenId"] = robot
+	}
+	delete(out, "auto_answer_robot_open_id")
 	if mode := normalizeDataScopeMode(out, false); mode != dataScopeModeLegacy {
 		out["dataScopeMode"] = mode
 		delete(out, "data_scope_mode")
@@ -729,6 +743,13 @@ func (s *Server) createChannel(c *gin.Context) {
 		writeErr(c, status, msg)
 		return
 	}
+	if incomingProps["autoAnswerFromKnowledge"] == true {
+		incomingProps["autoAnswerDwsOwnerId"] = currentUserID(c)
+	}
+	if status, msg := s.validateAutoAnswerChannelPolicy(c.Request.Context(), currentUserID(c), incomingProps); status != 0 {
+		writeErr(c, status, msg)
+		return
+	}
 	if req.DefaultAgentID != nil && strings.TrimSpace(*req.DefaultAgentID) != "" {
 		if _, err := s.resolveAccessibleAgent(c.Request.Context(), owner, currentUserID(c), strings.TrimSpace(*req.DefaultAgentID)); err != nil {
 			if errors.Is(err, errAgentAccessDenied) {
@@ -835,6 +856,13 @@ func (s *Server) updateChannel(c *gin.Context) {
 		effectiveDefaultAgent = req.DefaultAgentID
 	}
 	if status, msg := s.validateUnboundChannelPolicy(c.Request.Context(), ch.OwnerID, mergedProps, effectiveDefaultAgent); status != 0 {
+		writeErr(c, status, msg)
+		return
+	}
+	if mergedProps["autoAnswerFromKnowledge"] == true {
+		mergedProps["autoAnswerDwsOwnerId"] = currentUserID(c)
+	}
+	if status, msg := s.validateAutoAnswerChannelPolicy(c.Request.Context(), currentUserID(c), mergedProps); status != 0 {
 		writeErr(c, status, msg)
 		return
 	}

@@ -50,11 +50,12 @@ type dwsGroupRobotPayload struct {
 }
 
 type dwsGroupRobotPoller struct {
-	cfg    dwsGroupRobotIntakeConfig
-	list   func() ([]dwsGroupChatMessage, error)
-	post   func(dwsGroupRobotPayload) error
-	seen   map[string]struct{}
-	seeded bool
+	cfg            dwsGroupRobotIntakeConfig
+	cfgForMessage  func(dwsGroupChatMessage) dwsGroupRobotIntakeConfig
+	list           func() ([]dwsGroupChatMessage, error)
+	post           func(dwsGroupRobotPayload) error
+	seen           map[string]struct{}
+	seeded         bool
 }
 
 func loadDWSGroupRobotIntakeConfig() (dwsGroupRobotIntakeConfig, bool) {
@@ -82,7 +83,10 @@ func acceptDWSGroupRobotMessage(cfg dwsGroupRobotIntakeConfig, msg dwsGroupChatM
 	if conversationID == "" {
 		conversationID = cfg.ConversationID
 	}
-	if text == "" || messageID == "" || conversationID != cfg.ConversationID {
+	if text == "" || messageID == "" || conversationID == "" {
+		return dwsGroupRobotPayload{}, false
+	}
+	if cfg.ConversationID != "" && conversationID != cfg.ConversationID {
 		return dwsGroupRobotPayload{}, false
 	}
 	senderOpenID := strings.TrimSpace(msg.SenderID)
@@ -131,9 +135,12 @@ func (p *dwsGroupRobotPoller) pollOnce() error {
 	if err != nil {
 		return err
 	}
+	messageKey := func(msg dwsGroupChatMessage) string {
+		return strings.TrimSpace(msg.ConversationID) + "|" + strings.TrimSpace(msg.MessageID)
+	}
 	if !p.seeded {
 		for _, msg := range messages {
-			if id := strings.TrimSpace(msg.MessageID); id != "" {
+			if id := messageKey(msg); id != "|" {
 				p.seen[id] = struct{}{}
 			}
 		}
@@ -141,15 +148,19 @@ func (p *dwsGroupRobotPoller) pollOnce() error {
 		return nil
 	}
 	for _, msg := range messages {
-		id := strings.TrimSpace(msg.MessageID)
-		if id == "" {
+		id := messageKey(msg)
+		if id == "|" {
 			continue
 		}
 		if _, ok := p.seen[id]; ok {
 			continue
 		}
 		p.seen[id] = struct{}{}
-		payload, ok := acceptDWSGroupRobotMessage(p.cfg, msg)
+		cfg := p.cfg
+		if p.cfgForMessage != nil {
+			cfg = p.cfgForMessage(msg)
+		}
+		payload, ok := acceptDWSGroupRobotMessage(cfg, msg)
 		if !ok {
 			continue
 		}
@@ -199,12 +210,18 @@ func postDWSGroupRobotPayload(ctx context.Context, cfg dwsGroupRobotIntakeConfig
 }
 
 func (s *Server) startDWSGroupRobotIntake(ownerID, profile string, dirs dwsavatar.UserDirs, acct DWSAccountDTO) {
-	cfg, ok := loadDWSGroupRobotIntakeConfig()
-	if !ok || s == nil {
+	if s == nil {
 		return
 	}
-	cfg.OwnerOpenID = strings.TrimSpace(acct.OpenDingTalkID)
-	cfg.OwnerStaffID = strings.TrimSpace(acct.DingTalkUserID)
+	cfg := dwsGroupRobotIntakeConfig{
+		SchedulerURL:  strings.TrimSpace(os.Getenv("BUILDER_SCHEDULER_URL")),
+		InternalToken: strings.TrimSpace(os.Getenv("BUILDER_INTERNAL_TOKEN")),
+		OwnerOpenID:   strings.TrimSpace(acct.OpenDingTalkID),
+		OwnerStaffID:  strings.TrimSpace(acct.DingTalkUserID),
+	}
+	if cfg.SchedulerURL == "" {
+		cfg.SchedulerURL = "http://scheduler:8083"
+	}
 	s.stopDWSGroupRobotIntake(ownerID)
 
 	ctx, cancel := context.WithCancel(context.Background())
@@ -216,6 +233,7 @@ func (s *Server) startDWSGroupRobotIntake(ownerID, profile string, dirs dwsavata
 	s.dwsGroupIntakeMu.Unlock()
 
 	runner := dwsavatar.NewExecDWSRunner("")
+	targetByConversation := map[string]autoAnswerTarget{}
 	poller := newDWSGroupRobotPoller(cfg, func() ([]dwsGroupChatMessage, error) {
 		_, credsEnc, _, _, _ := s.loadDWSAccount(ctx, ownerID)
 		liveDirs, unlockDirs, lockErr := s.lockLiveDWSDirs(ownerID, credsEnc)
@@ -224,17 +242,46 @@ func (s *Server) startDWSGroupRobotIntake(ownerID, profile string, dirs dwsavata
 			unlockDirs = func() {}
 		}
 		defer unlockDirs()
-		raw, err := runner.ListGroupMessages(ctx, liveDirs, profile, cfg.ConversationID, 20)
+		targets := s.loadAutoAnswerTargets(ctx, ownerID)
+		targetByConversation = map[string]autoAnswerTarget{}
+		var all []dwsGroupChatMessage
+		for _, target := range targets {
+			targetByConversation[target.ConversationID] = target
+			raw, err := runner.ListGroupMessages(ctx, liveDirs, profile, target.ConversationID, 20)
+			if err != nil {
+				if persistErr := s.persistLiveDWSCredentials(ownerID); persistErr != nil {
+					log.Printf("dws credential persist failed owner=%s: %v", ownerID, persistErr)
+				}
+				return nil, err
+			}
+			msgs, parseErr := parseDWSGroupChatMessages(raw)
+			if parseErr != nil {
+				return nil, parseErr
+			}
+			for i := range msgs {
+				if strings.TrimSpace(msgs[i].ConversationID) == "" {
+					msgs[i].ConversationID = target.ConversationID
+				}
+			}
+			all = append(all, msgs...)
+		}
 		if persistErr := s.persistLiveDWSCredentials(ownerID); persistErr != nil {
 			log.Printf("dws credential persist failed owner=%s: %v", ownerID, persistErr)
 		}
-		if err != nil {
-			return nil, err
-		}
-		return parseDWSGroupChatMessages(raw)
+		return all, nil
 	}, func(payload dwsGroupRobotPayload) error {
 		return postDWSGroupRobotPayload(ctx, cfg, payload)
 	})
+	poller.cfgForMessage = func(msg dwsGroupChatMessage) dwsGroupRobotIntakeConfig {
+		next := cfg
+		if target, ok := targetByConversation[strings.TrimSpace(msg.ConversationID)]; ok {
+			next.ChannelID = target.ChannelID
+			next.ConversationID = target.ConversationID
+			next.BotDisplayName = target.BotDisplayName
+			next.BotOpenDingTalk = target.BotOpenDingTalk
+		}
+		return next
+	}
 
 	go func() {
 		ticker := time.NewTicker(2 * time.Second)
@@ -243,7 +290,7 @@ func (s *Server) startDWSGroupRobotIntake(ownerID, profile string, dirs dwsavata
 		poll := func() {
 			if err := poller.pollOnce(); err != nil && time.Since(lastErrLog) >= 30*time.Second {
 				lastErrLog = time.Now()
-				log.Printf("dws group intake poll failed channel=%s: %v", cfg.ChannelID, err)
+				log.Printf("dws group intake poll failed owner=%s: %v", ownerID, err)
 				if s.db != nil && s.db.Pool != nil {
 					_, _ = s.db.Pool.Exec(context.Background(),
 						`UPDATE cp.dws_avatar_accounts SET last_error=$2, updated_at=NOW() WHERE owner_user_id=$1`,
