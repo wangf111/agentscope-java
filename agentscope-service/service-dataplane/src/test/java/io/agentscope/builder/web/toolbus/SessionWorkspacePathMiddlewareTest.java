@@ -193,4 +193,36 @@ class SessionWorkspacePathMiddlewareTest {
                 Files.exists(tempDir.resolve("leaked.txt"))
                         && !Files.exists(session.resolve("leaked.txt")));
     }
+
+    @Test
+    void bwrapAbsoluteSessionPathRedirectLandsInSessionRoot(@TempDir Path tempDir)
+            throws Exception {
+        if (!Files.isExecutable(Path.of("/usr/bin/bwrap"))) {
+            return;
+        }
+        SharedWorkspacePaths paths = new SharedWorkspacePaths(tempDir);
+        SessionWorkspacePathMiddleware mw = new SessionWorkspacePathMiddleware(paths, "", true);
+        Path session = nested(paths, "owner-a", "sess-a");
+        Files.createDirectories(session);
+        ToolUseBlock call =
+                ToolUseBlock.builder()
+                        .id("e")
+                        .name("execute")
+                        .input(
+                                Map.of(
+                                        "command",
+                                        "WS="
+                                                + session
+                                                + "; mkdir -p \"$WS/reports\"; echo out >"
+                                                + " \"$WS/reports/smoke_output.txt\""))
+                        .build();
+        ToolUseBlock out = mw.rewriteExecute(call, session, null);
+        String wrapped = String.valueOf(out.getInput().get("command"));
+        run(wrapped, tempDir);
+        assertTrue(Files.exists(session.resolve("reports/smoke_output.txt")), wrapped);
+        assertFalse(
+                Files.exists(
+                        session.resolve(tempDir.relativize(session))
+                                .resolve("reports/smoke_output.txt")));
+    }
 }

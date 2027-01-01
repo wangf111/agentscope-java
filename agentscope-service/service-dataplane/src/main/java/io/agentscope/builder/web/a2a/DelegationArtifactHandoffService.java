@@ -140,7 +140,7 @@ public class DelegationArtifactHandoffService {
             Files.walkFileTree(
                     root,
                     java.util.EnumSet.noneOf(java.nio.file.FileVisitOption.class),
-                    6,
+                    16,
                     new java.nio.file.SimpleFileVisitor<Path>() {
                         @Override
                         public java.nio.file.FileVisitResult visitFile(
@@ -255,6 +255,12 @@ public class DelegationArtifactHandoffService {
                                     && cleanRel.startsWith(scopeSessionId + "/")) {
                                 cleanRel = cleanRel.substring(scopeSessionId.length() + 1);
                             }
+                            cleanRel = stripMirroredSessionPrefix(root, cleanRel);
+                            if (scopeSessionId != null
+                                    && !scopeSessionId.isBlank()
+                                    && cleanRel.startsWith(scopeSessionId + "/")) {
+                                cleanRel = cleanRel.substring(scopeSessionId.length() + 1);
+                            }
                             String sig = Files.getLastModifiedTime(file).toMillis() + ":" + size;
                             if (beforeSnapshot != null && sig.equals(beforeSnapshot.get(relStr))) {
                                 return;
@@ -357,6 +363,51 @@ public class DelegationArtifactHandoffService {
                         }
                     });
         }
+    }
+
+    /**
+     * If a shell wrote the session's own absolute host path, bubblewrap stores it again under
+     * that same relative path inside the session. Collapse the repeated prefix for listing.
+     */
+    static String stripMirroredSessionPrefix(Path sessionDataRoot, String rel) {
+        if (sessionDataRoot == null || rel == null || rel.isBlank()) {
+            return rel;
+        }
+        Path shared = sessionDataRoot;
+        // session data root is <shared>/sessions/<owner>/<agent>
+        Path cursor = sessionDataRoot.toAbsolutePath().normalize();
+        Path sessions = null;
+        while (cursor != null) {
+            if (cursor.getFileName() != null
+                    && "sessions".equals(cursor.getFileName().toString())) {
+                sessions = cursor;
+                break;
+            }
+            cursor = cursor.getParent();
+        }
+        if (sessions == null || sessions.getParent() == null) {
+            return rel;
+        }
+        Path sharedRoot = sessions.getParent();
+        String mirror =
+                sharedRoot
+                        .relativize(sessionDataRoot.toAbsolutePath().normalize())
+                        .toString()
+                        .replace('\\', '/');
+        String nested = mirror;
+        if (rel.startsWith(nested + "/")) {
+            return rel.substring(nested.length() + 1);
+        }
+        // nested session dir: <data>/<sessionId>/sessions/...
+        int slash = rel.indexOf('/');
+        if (slash > 0) {
+            String rest = rel.substring(slash + 1);
+            String withSession = rel.substring(0, slash) + "/" + nested;
+            if (rel.startsWith(withSession + "/")) {
+                return rest.substring(nested.length() + 1);
+            }
+        }
+        return rel;
     }
 
     static boolean shouldSkip(Path relative) {

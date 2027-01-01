@@ -295,6 +295,15 @@ public class SessionWorkspacePathMiddleware implements MiddlewareBase {
                 effective = "cd " + quote(rel) + " && " + cmd;
             }
         }
+        if (bwrapAvailable) {
+            // Inside bwrap the shared root is the session workspace. An absolute host path of
+            // the session directory itself sits under that bind and would nest again.
+            String hostSession = sessionRoot.toString();
+            Path shared = workspacePaths.workspaceRoot().toAbsolutePath().normalize();
+            if (effective.contains(hostSession)) {
+                effective = effective.replace(hostSession, shared.toString());
+            }
+        }
         String wrapped = wrapLocalExecute(effective, sessionRoot, allowedExtraRoots(agent));
         if (wrapped.equals(cmd)) {
             return call;

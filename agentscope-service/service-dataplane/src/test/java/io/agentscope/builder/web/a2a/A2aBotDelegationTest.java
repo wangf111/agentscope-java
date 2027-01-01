@@ -1124,4 +1124,25 @@ class A2aBotDelegationTest {
         DelegationTimeoutProperties overridden = new DelegationTimeoutProperties(env);
         assertEquals(3_600_000L, overridden.stepTimeoutMs());
     }
+
+    @Test
+    void collectsNestedMirrorOfAbsoluteSessionPathWrites(@TempDir Path tempDir) throws Exception {
+        SharedWorkspacePaths paths = new SharedWorkspacePaths(tempDir);
+        DelegationArtifactHandoffService handoff =
+                new DelegationArtifactHandoffService(
+                        (method, path, body) -> "{\"items\":[]}", paths);
+        Path root = paths.resolveSessionDataPath("user-1", "sess-mine");
+        Files.createDirectories(root);
+        Map<String, String> before = handoff.snapshotWorkspace("user-1", "sess-mine");
+        Path mirrored =
+                root.resolve("sess-mine")
+                        .resolve(tempDir.relativize(root))
+                        .resolve("sess-mine")
+                        .resolve("reports");
+        Files.createDirectories(mirrored);
+        Files.writeString(mirrored.resolve("smoke_output.txt"), "smoke\n");
+        List<String> uploaded =
+                handoff.collectAndUploadArtifacts("dlg_m", "step_m", "user-1", "sess-mine", before);
+        assertTrue(uploaded.contains("reports/smoke_output.txt"), uploaded.toString());
+    }
 }
