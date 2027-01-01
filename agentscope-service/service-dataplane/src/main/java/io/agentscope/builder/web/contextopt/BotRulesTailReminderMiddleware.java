@@ -51,6 +51,9 @@ public class BotRulesTailReminderMiddleware implements MiddlewareBase {
 
     public static final String REMINDER_KIND = "rules_tail";
     public static final int MAX_REMINDER_CHARS = 650;
+    static final String RULES_CLEARED_NOTICE = "当前没有沟通规则，之前规则要求的格式、标签、称呼等一律不再适用，按默认方式回复。";
+    static final String RULES_CHANGED_NOTICE = "沟通规则已更新，以当前版本为准，之前回复里的旧格式作废";
+    private static final String BASE_RULE = "1. 职责与规则优先于历史：严格按系统提示中的当前职责与规则行动，不要模仿历史记录里的旧做法。";
     private static final ObjectMapper MAPPER = new ObjectMapper();
 
     private final Supplier<String> availableBotsSupplier;
@@ -102,7 +105,7 @@ public class BotRulesTailReminderMiddleware implements MiddlewareBase {
                 cleaned.add(m);
             }
         }
-        String reminderText = buildMergedReminder();
+        String reminderText = buildMergedReminder(rulesChanged(ctx), rulesCleared(ctx));
         if (mergeIntoPreviousUser
                 && !cleaned.isEmpty()
                 && cleaned.get(cleaned.size() - 1).getRole() == MsgRole.USER) {
@@ -167,7 +170,25 @@ public class BotRulesTailReminderMiddleware implements MiddlewareBase {
         return false;
     }
 
+    private static boolean rulesChanged(RuntimeContext ctx) {
+        return ctx != null
+                && Boolean.TRUE.equals(ctx.get(UserHotMemoryMiddleware.RULES_CHANGED_CONTEXT_KEY));
+    }
+
+    private static boolean rulesCleared(RuntimeContext ctx) {
+        return rulesChanged(ctx)
+                && Boolean.TRUE.equals(ctx.get(UserHotMemoryMiddleware.RULES_CLEARED_CONTEXT_KEY));
+    }
+
     String buildMergedReminder() {
+        return buildMergedReminder(false);
+    }
+
+    String buildMergedReminder(boolean rulesChanged) {
+        return buildMergedReminder(rulesChanged, false);
+    }
+
+    String buildMergedReminder(boolean rulesChanged, boolean rulesCleared) {
         String raw = null;
         try {
             raw = availableBotsSupplier.get();
@@ -197,7 +218,10 @@ public class BotRulesTailReminderMiddleware implements MiddlewareBase {
         }
 
         StringBuilder body = new StringBuilder();
-        body.append("1. 职责与规则优先于历史：严格按系统提示中的当前职责与规则行动，不要模仿历史记录里的旧做法。");
+        body.append(BASE_RULE);
+        if (rulesChanged) {
+            body.append("\n").append(rulesCleared ? RULES_CLEARED_NOTICE : RULES_CHANGED_NOTICE);
+        }
         if (nested) {
             body.append("\n2. 子会话限制：当前为被派发子会话，禁止再次调用 delegate_to_bot，专注完成本职责。");
         } else if (!collabLines.isEmpty()) {

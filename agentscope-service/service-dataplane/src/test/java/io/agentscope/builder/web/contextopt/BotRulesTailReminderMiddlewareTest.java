@@ -298,4 +298,233 @@ class BotRulesTailReminderMiddlewareTest {
         assertEquals(MsgRole.USER, out.get(2).getRole());
         assertTrue(out.get(2).getTextContent().contains("规则优先于历史"));
     }
+
+    private List<Msg> invokeTail(
+            BotRulesTailReminderMiddleware mw, RuntimeContext ctx, List<Msg> messages) {
+        AtomicReference<ModelCallInput> seen = new AtomicReference<>();
+        mw.onModelCall(
+                        mock(Agent.class),
+                        ctx,
+                        new ModelCallInput(
+                                messages,
+                                List.of(),
+                                GenerateOptions.builder().build(),
+                                mock(Model.class)),
+                        in -> {
+                            seen.set(in);
+                            return Flux.empty();
+                        })
+                .collectList()
+                .block();
+        return seen.get().messages();
+    }
+
+    @Test
+    void rulesChangedNoticeAppearsOnlyWhenPerCallFlagIsSetAndStaysWithinCap() {
+        BotRulesTailReminderMiddleware mw =
+                new BotRulesTailReminderMiddleware(
+                        () -> "{\"nested\":false,\"bots\":[]}", true, false);
+        Msg user =
+                Msg.builder()
+                        .role(MsgRole.USER)
+                        .content(TextBlock.builder().text("继续").build())
+                        .build();
+        RuntimeContext plain = RuntimeContext.builder().sessionId("s-plain").build();
+        String normal = invokeTail(mw, plain, List.of(user)).get(1).getTextContent();
+        assertFalse(normal.contains(BotRulesTailReminderMiddleware.RULES_CHANGED_NOTICE));
+
+        RuntimeContext changed = RuntimeContext.builder().sessionId("s-changed").build();
+        changed.put(UserHotMemoryMiddleware.RULES_CHANGED_CONTEXT_KEY, Boolean.TRUE);
+        List<Msg> first = invokeTail(mw, changed, List.of(user));
+        List<Msg> second = invokeTail(mw, changed, List.of(user));
+        String once = first.get(first.size() - 1).getTextContent();
+        String twice = second.get(second.size() - 1).getTextContent();
+        assertTrue(once.contains(BotRulesTailReminderMiddleware.RULES_CHANGED_NOTICE), once);
+        assertEquals(once, twice, "every model call in the changed turn keeps the notice");
+        assertTrue(
+                once.indexOf("1. 职责与规则优先于历史")
+                        < once.indexOf(BotRulesTailReminderMiddleware.RULES_CHANGED_NOTICE));
+        assertTrue(
+                once.length() <= BotRulesTailReminderMiddleware.MAX_REMINDER_CHARS,
+                "len=" + once.length());
+        assertEquals(
+                "rules_tail",
+                first.get(first.size() - 1).getMetadata().get(Msg.METADATA_REMINDER_KIND));
+
+        RuntimeContext nextTurn = RuntimeContext.builder().sessionId("s-changed").build();
+        String later = invokeTail(mw, nextTurn, List.of(user)).get(1).getTextContent();
+        assertFalse(later.contains(BotRulesTailReminderMiddleware.RULES_CHANGED_NOTICE));
+    }
+
+    @Test
+    void rulesChangedNoticeSurvivesTruncationAndPreservesUpstreamRemindersWithoutHistoryResidue() {
+        String longName = "协作机器人名称特别长".repeat(40);
+        String collab =
+                "{\"nested\":false,\"bots\":[{\"botId\":\"b1\",\"name\":\""
+                        + longName
+                        + "\",\"description\":\"desc\"}]}";
+        BotRulesTailReminderMiddleware mw =
+                new BotRulesTailReminderMiddleware(() -> collab, true, false);
+        Msg todo =
+                Msg.builder()
+                        .role(MsgRole.USER)
+                        .name("system")
+                        .content(
+                                TextBlock.builder()
+                                        .text("<system-reminder>todo list</system-reminder>")
+                                        .build())
+                        .metadata(
+                                Map.of(
+                                        Msg.METADATA_SYNTHETIC,
+                                        true,
+                                        Msg.METADATA_REMINDER_KIND,
+                                        "todo_state"))
+                        .build();
+        Msg task =
+                Msg.builder()
+                        .role(MsgRole.USER)
+                        .name("system")
+                        .content(
+                                TextBlock.builder()
+                                        .text("<system-reminder>task done</system-reminder>")
+                                        .build())
+                        .metadata(
+                                Map.of(
+                                        Msg.METADATA_SYNTHETIC,
+                                        true,
+                                        Msg.METADATA_REMINDER_KIND,
+                                        "task_delivery"))
+                        .build();
+        Msg user =
+                Msg.builder()
+                        .role(MsgRole.USER)
+                        .content(TextBlock.builder().text("继续").build())
+                        .build();
+        List<Msg> history = new ArrayList<>(List.of(todo, task, user));
+        AgentState state = AgentState.builder().build();
+        state.contextMutable().addAll(history);
+
+        RuntimeContext ctx = RuntimeContext.builder().sessionId("s-cap").build();
+        ctx.put(UserHotMemoryMiddleware.RULES_CHANGED_CONTEXT_KEY, Boolean.TRUE);
+        List<Msg> out = invokeTail(mw, ctx, history);
+        assertEquals("todo_state", out.get(0).getMetadata().get(Msg.METADATA_REMINDER_KIND));
+        assertEquals("task_delivery", out.get(1).getMetadata().get(Msg.METADATA_REMINDER_KIND));
+        String tail = out.get(out.size() - 1).getTextContent();
+        assertTrue(tail.contains(BotRulesTailReminderMiddleware.RULES_CHANGED_NOTICE), tail);
+        assertTrue(
+                tail.length() <= BotRulesTailReminderMiddleware.MAX_REMINDER_CHARS,
+                "len=" + tail.length());
+        assertTrue(tail.endsWith("</system-reminder>"), tail);
+        for (Msg m : state.contextMutable()) {
+            String text = m.getTextContent() == null ? "" : m.getTextContent();
+            assertFalse(text.contains(BotRulesTailReminderMiddleware.RULES_CHANGED_NOTICE));
+            assertFalse(text.contains("规则优先于历史"));
+        }
+    }
+
+    @Test
+    void clearedRulesUseGenericNoticeOnlyOnTheChangedTurn() {
+        AtomicReference<String> rules = new AtomicReference<>("");
+        UserHotMemoryMiddleware hot =
+                new UserHotMemoryMiddleware(
+                        "sess-clear",
+                        "bot-1",
+                        1400,
+                        sid ->
+                                new io.agentscope.builder.control.ControlPlaneClient
+                                        .UserMemoryContextResult(
+                                        sid,
+                                        "admin",
+                                        "bot-1",
+                                        true,
+                                        true,
+                                        new io.agentscope.builder.control.ControlPlaneClient
+                                                .UserMemoryProfile("负责人", "concise", "", "先结论"),
+                                        List.of(),
+                                        new io.agentscope.builder.control.ControlPlaneClient
+                                                .CommunicationPref(rules.get(), List.of()),
+                                        true));
+        BotRulesTailReminderMiddleware mw =
+                new BotRulesTailReminderMiddleware(() -> null, true, false);
+        String updated = BotRulesTailReminderMiddleware.RULES_CHANGED_NOTICE;
+        String cleared = BotRulesTailReminderMiddleware.RULES_CLEARED_NOTICE;
+        assertEquals("当前没有沟通规则，之前规则要求的格式、标签、称呼等一律不再适用，按默认方式回复。", cleared);
+
+        String[] sequence = {
+            "", "   ", "A-FORMAT", "B-FORMAT", "B-FORMAT", "  ", "", null, "C-FORMAT", ""
+        };
+        String[] expected = {
+            null, null, updated, updated, null, cleared, null, null, updated, cleared
+        };
+        List<Msg> history = new ArrayList<>();
+        Msg todo =
+                Msg.builder()
+                        .role(MsgRole.USER)
+                        .name("system")
+                        .content(
+                                TextBlock.builder()
+                                        .text("<system-reminder>todo list</system-reminder>")
+                                        .build())
+                        .metadata(
+                                Map.of(
+                                        Msg.METADATA_SYNTHETIC,
+                                        true,
+                                        Msg.METADATA_REMINDER_KIND,
+                                        "todo_state"))
+                        .build();
+        history.add(todo);
+        history.add(
+                Msg.builder()
+                        .role(MsgRole.USER)
+                        .content(TextBlock.builder().text("继续").build())
+                        .build());
+        AgentState state = AgentState.builder().build();
+        state.contextMutable().addAll(history);
+
+        for (int i = 0; i < sequence.length; i++) {
+            rules.set(sequence[i]);
+            RuntimeContext ctx = RuntimeContext.builder().sessionId("sess-clear").build();
+            hot.onSystemPrompt(null, ctx, "BASE").block();
+            for (int call = 0; call < 2; call++) {
+                List<Msg> out = invokeTail(mw, ctx, history);
+                assertEquals(todo, out.get(0));
+                String text = out.get(out.size() - 1).getTextContent();
+                assertEquals(updated.equals(expected[i]), text.contains(updated), "turn " + i);
+                assertEquals(cleared.equals(expected[i]), text.contains(cleared), "turn " + i);
+                assertTrue(text.length() <= BotRulesTailReminderMiddleware.MAX_REMINDER_CHARS);
+            }
+        }
+        for (Msg m : state.contextMutable()) {
+            String text = m.getTextContent() == null ? "" : m.getTextContent();
+            assertFalse(text.contains(cleared));
+            assertFalse(text.contains(updated));
+        }
+    }
+
+    @Test
+    void clearedRulesNoticeSurvivesTruncation() {
+        String collab =
+                "{\"nested\":false,\"bots\":[{\"botId\":\"b1\",\"name\":\""
+                        + "很长的协作机器人名称".repeat(80)
+                        + "\",\"description\":\"desc\"}]}";
+        BotRulesTailReminderMiddleware mw =
+                new BotRulesTailReminderMiddleware(() -> collab, true, true);
+        Msg user =
+                Msg.builder()
+                        .role(MsgRole.USER)
+                        .content(TextBlock.builder().text("继续").build())
+                        .build();
+        RuntimeContext ctx = RuntimeContext.builder().sessionId("s-clear-cap").build();
+        ctx.put(UserHotMemoryMiddleware.RULES_CHANGED_CONTEXT_KEY, Boolean.TRUE);
+        ctx.put(UserHotMemoryMiddleware.RULES_CLEARED_CONTEXT_KEY, Boolean.TRUE);
+        List<Msg> out = invokeTail(mw, ctx, List.of(user));
+        Msg last = out.get(out.size() - 1);
+        String reminder =
+                last.getTextContent().substring(last.getTextContent().indexOf("<system-reminder>"));
+        assertTrue(reminder.contains(BotRulesTailReminderMiddleware.RULES_CLEARED_NOTICE));
+        assertFalse(reminder.contains(BotRulesTailReminderMiddleware.RULES_CHANGED_NOTICE));
+        assertTrue(reminder.length() <= BotRulesTailReminderMiddleware.MAX_REMINDER_CHARS);
+        assertTrue(reminder.endsWith("</system-reminder>"));
+        assertEquals("继续", user.getTextContent());
+    }
 }
