@@ -367,3 +367,44 @@ func TestBotDelegationA2A_WakeMaxAttemptsStopsAt5(t *testing.T) {
 		t.Fatalf("expected item %s to stop after max_attempts=5 dead_letter", qid)
 	}
 }
+
+
+func TestBotDelegationA2A_PublicBotDelegationsReturnsCoordinatorAndChildSteps(t *testing.T) {
+	s := delegationTestServer(t)
+	ctx := context.Background()
+
+	_, err := s.db.Pool.Exec(ctx, `INSERT INTO cp.bot_delegations
+		(id, chain_id, user_id, coordinator_bot_id, origin_session_id, title, status, round_no, max_rounds)
+		VALUES ('dlg-pub-1', 'dlg-pub-1', 'user-a', 'bot-coord-1', 'sess-coord-1', '中文统计任务', 'completed', 1, 6)`)
+	if err != nil {
+		t.Fatalf("insert delegation: %v", err)
+	}
+	_, err = s.db.Pool.Exec(ctx, `INSERT INTO cp.bot_delegation_steps
+		(id, delegation_id, seq, target_bot_id, target_bot_name, role, status, scope_session_id, task_text, output_summary, duration_ms)
+		VALUES ('step-pub-1', 'dlg-pub-1', 1, 'bot-testops-1', 'Demo-测试运维', 'reviewer', 'completed', 'sess-child-1', '运行单测', '42/42 PASSED', 12300)`)
+	if err != nil {
+		t.Fatalf("insert step: %v", err)
+	}
+
+	// Coordinator sees the delegation
+	itemsCoord, err := s.listDelegations(ctx,
+		"user_id=$1 AND (coordinator_bot_id=$2 OR EXISTS (SELECT 1 FROM cp.bot_delegation_steps s WHERE s.delegation_id = cp.bot_delegations.id AND s.target_bot_id=$2))",
+		"user-a", "bot-coord-1")
+	if err != nil || len(itemsCoord) != 1 {
+		t.Fatalf("coordinator expected 1 delegation, got %d err=%v", len(itemsCoord), err)
+	}
+	// Child bot (Demo-测试运维) ALSO sees the delegation & its step!
+	itemsChild, err := s.listDelegations(ctx,
+		"user_id=$1 AND (coordinator_bot_id=$2 OR EXISTS (SELECT 1 FROM cp.bot_delegation_steps s WHERE s.delegation_id = cp.bot_delegations.id AND s.target_bot_id=$2))",
+		"user-a", "bot-testops-1")
+	if err != nil || len(itemsChild) != 1 || len(itemsChild[0].Steps) != 1 || itemsChild[0].Steps[0].OutputSummary != "42/42 PASSED" {
+		t.Fatalf("child bot expected delegation execution record, got %+v err=%v", itemsChild, err)
+	}
+	// Other user cannot see user-a's delegations
+	itemsOther, err := s.listDelegations(ctx,
+		"user_id=$1 AND (coordinator_bot_id=$2 OR EXISTS (SELECT 1 FROM cp.bot_delegation_steps s WHERE s.delegation_id = cp.bot_delegations.id AND s.target_bot_id=$2))",
+		"user-b", "bot-testops-1")
+	if err != nil || len(itemsOther) != 0 {
+		t.Fatalf("other user must see 0 delegations, got %d err=%v", len(itemsOther), err)
+	}
+}
