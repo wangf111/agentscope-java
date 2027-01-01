@@ -343,11 +343,11 @@ func TestDWSAvatar_PureSelfChatGuard_TargetBuilder_And_QueryRetry(t *testing.T) 
 
 	// 2. Target builder
 	o2oReq := buildDWSSendMessageRequest(dwsavatar.TriggerO2OAll, "cid-1", "D-peer", "u-peer", "hi", "idem-1")
-	if o2oReq.IsGroup || o2oReq.TargetOpenDingTalkID != "D-peer" || o2oReq.TargetUserID != "u-peer" || o2oReq.ConversationID != "cid-1" {
+	if o2oReq.IsGroup || o2oReq.TargetOpenDingTalkID != "D-peer" || o2oReq.TargetUserID != "u-peer" || o2oReq.ConversationID != "cid-1" || len(o2oReq.AtOpenDingTalkIDs) != 0 {
 		t.Fatalf("unexpected o2o req: %+v", o2oReq)
 	}
 	grpReq := buildDWSSendMessageRequest(dwsavatar.TriggerAtMe, "cid-grp", "D-peer", "u-peer", "hi grp", "idem-2")
-	if !grpReq.IsGroup || grpReq.ConversationID != "cid-grp" {
+	if !grpReq.IsGroup || grpReq.ConversationID != "cid-grp" || len(grpReq.AtOpenDingTalkIDs) != 1 || grpReq.AtOpenDingTalkIDs[0] != "D-peer" {
 		t.Fatalf("unexpected group req: %+v", grpReq)
 	}
 

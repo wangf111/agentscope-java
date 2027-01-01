@@ -203,6 +203,7 @@ type SendMessageRequest struct {
 	Content              string
 	IdempotencyKey       string
 	ReplyToMessageID     string
+	AtOpenDingTalkIDs    []string
 }
 
 // SendMessageResult captures openTaskId and openMessageId from send + query-send-status.

@@ -281,3 +281,58 @@ exit 1
 		t.Fatal("expected error when CLI exits non-zero")
 	}
 }
+
+func TestExecDWSRunner_SendMessage_GroupAtOpenDingTalkIDs(t *testing.T) {
+	argsLog := filepath.Join(t.TempDir(), "at-args.log")
+	bin := writeFakeDWSBinary(t, `
+printf '%s\n' "$*" >> "`+argsLog+`"
+echo '{"ok":true,"data":{"result":{"openTaskId":"task-at-1","openConversationId":"cid-at-1"}}}'
+`)
+	runner := NewExecDWSRunner(bin)
+	dirs, err := EnsureUserDirs(t.TempDir(), "u-at-test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+
+	// Group chat with AtOpenDingTalkIDs -> includes --at-open-dingtalk-ids, <@id> placeholder, and --ai-tag=true
+	if _, err := runner.SendMessage(ctx, dirs, SendMessageRequest{
+		ConversationID:    "fake-cid-grp",
+		IsGroup:           true,
+		Content:           "群回复正文",
+		AtOpenDingTalkIDs: []string{"fake-open-1"},
+	}); err != nil {
+		t.Fatalf("group at send failed: %v", err)
+	}
+
+	// 1:1 chat ignores AtOpenDingTalkIDs and stays unchanged
+	if _, err := runner.SendMessage(ctx, dirs, SendMessageRequest{
+		TargetOpenDingTalkID: "fake-open-1",
+		IsGroup:              false,
+		Content:              "单聊正文",
+		AtOpenDingTalkIDs:    []string{"fake-open-1"},
+	}); err != nil {
+		t.Fatalf("o2o send failed: %v", err)
+	}
+
+	rawArgs, err := os.ReadFile(argsLog)
+	if err != nil {
+		t.Fatal(err)
+	}
+	lines := strings.Split(strings.TrimSpace(string(rawArgs)), "\n")
+	if len(lines) != 2 {
+		t.Fatalf("expected 2 invocations, got %d", len(lines))
+	}
+	if !strings.Contains(lines[0], "--ai-tag=true") ||
+		!strings.Contains(lines[0], "--conversation-id fake-cid-grp") ||
+		!strings.Contains(lines[0], "--at-open-dingtalk-ids fake-open-1") ||
+		!strings.Contains(lines[0], "--content <@fake-open-1> 群回复正文") {
+		t.Fatalf("unexpected group at args: %s", lines[0])
+	}
+	if !strings.Contains(lines[1], "--ai-tag=true") ||
+		!strings.Contains(lines[1], "--open-dingtalk-id fake-open-1") ||
+		strings.Contains(lines[1], "--at-open-dingtalk-ids") ||
+		strings.Contains(lines[1], "<@fake-open-1>") {
+		t.Fatalf("1:1 chat must stay unchanged: %s", lines[1])
+	}
+}

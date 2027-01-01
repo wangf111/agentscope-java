@@ -570,7 +570,37 @@ func (r *ExecDWSRunner) SendMessage(ctx context.Context, dirs UserDirs, req Send
 	if k := strings.TrimSpace(req.IdempotencyKey); k != "" {
 		args = append(args, "--idempotency-key", k)
 	}
-	args = append(args, "--content", req.Content)
+	content := req.Content
+	if req.IsGroup && len(req.AtOpenDingTalkIDs) > 0 {
+		atIDs := make([]string, 0, len(req.AtOpenDingTalkIDs))
+		seen := make(map[string]struct{}, len(req.AtOpenDingTalkIDs))
+		for _, raw := range req.AtOpenDingTalkIDs {
+			id := strings.TrimSpace(raw)
+			if id == "" {
+				continue
+			}
+			if _, dup := seen[id]; dup {
+				continue
+			}
+			seen[id] = struct{}{}
+			atIDs = append(atIDs, id)
+		}
+		if len(atIDs) > 0 {
+			args = append(args, "--at-open-dingtalk-ids", strings.Join(atIDs, ","))
+			var prefix strings.Builder
+			for _, id := range atIDs {
+				placeholder := "<@" + id + ">"
+				if !strings.Contains(content, placeholder) {
+					prefix.WriteString(placeholder)
+					prefix.WriteByte(' ')
+				}
+			}
+			if prefix.Len() > 0 {
+				content = prefix.String() + content
+			}
+		}
+	}
+	args = append(args, "--content", content)
 
 	cmd := exec.CommandContext(cctx, bin, args...)
 	cmd.Env = r.isolatedEnv(dirs)
