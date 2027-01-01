@@ -199,7 +199,7 @@ public class BotRulesTailReminderMiddleware implements MiddlewareBase {
             body.append(
                             "\n"
                                     + "2. 派活规则：凡属协作 Bot 职责内的执行任务，必须直接调用 delegate_to_bot"
-                                    + " 派发，不得越界自写代码/脚本；普通问答直接回答。协作 Bot：")
+                                    + " 派发，派活后立即简短回复并结束本轮（勿轮询等待），不得越界自写代码/脚本；普通问答直接回答。协作 Bot：")
                     .append(String.join("；", collabLines))
                     .append("。");
         }
