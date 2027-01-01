@@ -79,4 +79,9 @@ public final class TextOnlyCompactionModel implements Model {
     public String getModelName() {
         return delegate.getModelName();
     }
+
+    @Override
+    public int getContextWindowSize() {
+        return delegate.getContextWindowSize();
+    }
 }
