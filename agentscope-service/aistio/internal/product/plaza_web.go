@@ -311,7 +311,7 @@ func (s *Server) plazaPublicGetBot(c *gin.Context) {
 		"agent_id": agentID, "owner_id": currentUserID(c), "name": name,
 		"system_prompt": fmt.Sprint(definition["system"]), "session_id": sessionID,
 		"chat_id": chatID, "runtime_session_id": runtimeID,
-		"profile": gin.H{"summary": fmt.Sprint(agent["description"]), "rules": pref["rules"], "avatar_url": s.plazaBotAvatar(c, agentID)},
+		"profile":    gin.H{"summary": fmt.Sprint(agent["description"]), "rules": pref["rules"], "avatar_url": s.plazaBotAvatar(c, agentID)},
 		"preference": "", "memory": gin.H{}, "handoffs": []any{}, "artifacts": s.plazaListRuntimeArtifacts(c, agentID), "skills": []any{},
 	})
 }
@@ -333,7 +333,21 @@ func (s *Server) plazaPublicCreateBot(c *gin.Context) {
 		plazaFail(c, 400, "Bot 名称不能为空")
 		return
 	}
-	id, err := s.plazaCreateManagedAgent(c, name, fmt.Sprint(body["description"]), fmt.Sprint(body["system"]), map[string]any{
+	system, _, bad, conflict, empty := plazaSystemInput(body)
+	if plazaRejectSystem(c, bad, conflict, empty) {
+		return
+	}
+	description, _, descOK := plazaField(body, "description")
+	if !descOK {
+		plazaFail(c, 400, "description 必须是字符串")
+		return
+	}
+	rules, hasRules, rulesOK := plazaField(body, "rules")
+	if !rulesOK {
+		plazaFail(c, 400, "rules 必须是字符串")
+		return
+	}
+	id, err := s.plazaCreateManagedAgent(c, name, description, system, map[string]any{
 		"plaza.visibility": "private", "plaza.owner_id": currentUserID(c),
 	})
 	if err != nil {
@@ -344,6 +358,12 @@ func (s *Server) plazaPublicCreateBot(c *gin.Context) {
 	if avatar := strings.TrimSpace(fmt.Sprint(body["avatar_url"])); avatar != "" && avatar != "<nil>" {
 		s.plazaSaveBotAvatar(c, id, avatar)
 	}
+	if hasRules {
+		if err := s.plazaSaveUserBotRules(c, id, rules); err != nil {
+			plazaFail(c, 500, "保存沟通规则失败")
+			return
+		}
+	}
 	sessionID, _, _, _ := s.plazaEnsureChat(c, id, name)
 	c.JSON(http.StatusOK, gin.H{"id": id, "agent_id": id, "name": name, "session_id": sessionID, "avatar_url": s.plazaBotAvatar(c, id)})
 }
@@ -351,15 +371,82 @@ func (s *Server) plazaPublicCreateBot(c *gin.Context) {
 func (s *Server) plazaPublicPatchBot(c *gin.Context) {
 	agentID := c.Param("agentId")
 	body := plazaJSONBody(c)
-	if name := strings.TrimSpace(fmt.Sprint(body["name"])); name != "" && name != "<nil>" {
-		_, catalog, _ := s.plazaV1(c, http.MethodGet, "/api/v1/agents/"+url.PathEscape(agentID), nil)
+	system, hasSystem, bad, conflict, empty := plazaSystemInput(body)
+	if plazaRejectSystem(c, bad, conflict, empty) {
+		return
+	}
+	description, hasDescription, descOK := plazaField(body, "description")
+	if !descOK {
+		plazaFail(c, 400, "description 必须是字符串")
+		return
+	}
+	rules, hasRules, rulesOK := plazaField(body, "rules")
+	if !rulesOK {
+		plazaFail(c, 400, "rules 必须是字符串")
+		return
+	}
+	name, hasName, nameOK := plazaField(body, "name")
+	if !nameOK {
+		plazaFail(c, 400, "name 必须是字符串")
+		return
+	}
+	avatar, hasAvatar, avatarOK := plazaField(body, "avatar_url")
+	if !avatarOK {
+		plazaFail(c, 400, "avatar_url 必须是字符串")
+		return
+	}
+	if plazaBotLevelPatch(body) {
+		owner := s.lookupPlazaBotOwner(c, agentID)
+		if owner == "" || owner != currentUserID(c) {
+			plazaFail(c, 403, "只有 Bot 主人可以修改")
+			return
+		}
+	}
+	if hasName {
+		name = strings.TrimSpace(name)
+		if name == "" {
+			plazaFail(c, 400, "Bot 名称不能为空")
+			return
+		}
+		status, catalog, err := s.plazaV1(c, http.MethodGet, "/api/v1/agents/"+url.PathEscape(agentID), nil)
+		if err != nil || status >= 300 {
+			plazaFail(c, 502, "读取 Bot 失败")
+			return
+		}
 		agent, _ := catalog["agent"].(map[string]any)
-		_, _, _ = s.plazaV1(c, http.MethodPatch, "/api/v1/agents/"+url.PathEscape(agentID), gin.H{
+		status, _, err = s.plazaV1(c, http.MethodPatch, "/api/v1/agents/"+url.PathEscape(agentID), gin.H{
 			"displayName": name, "version": agent["version"],
 		})
+		if err != nil || status >= 300 {
+			plazaFail(c, 502, "修改 Bot 名称失败")
+			return
+		}
 	}
-	if avatar := strings.TrimSpace(fmt.Sprint(body["avatar_url"])); avatar != "" && avatar != "<nil>" {
-		s.plazaSaveBotAvatar(c, agentID, avatar)
+	if hasSystem || hasDescription {
+		var sysPtr *string
+		var descPtr *string
+		if hasSystem {
+			sysPtr = &system
+		}
+		if hasDescription {
+			descPtr = &description
+		}
+		if code, msg := s.plazaPatchDefinition(c, agentID, sysPtr, descPtr); code != 0 {
+			plazaFail(c, code, msg)
+			return
+		}
+	}
+	if hasAvatar {
+		if err := s.plazaKVPut(c.Request.Context(), "bot_avatar", agentID, gin.H{"avatar_url": strings.TrimSpace(avatar)}); err != nil {
+			plazaFail(c, 500, "保存头像失败")
+			return
+		}
+	}
+	if hasRules {
+		if err := s.plazaSaveUserBotRules(c, agentID, rules); err != nil {
+			plazaFail(c, 500, "保存沟通规则失败")
+			return
+		}
 	}
 	s.plazaPublicGetBot(c)
 }

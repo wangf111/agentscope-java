@@ -16,6 +16,7 @@
 package io.agentscope.builder.web.contextopt;
 
 import io.agentscope.builder.control.ControlPlaneClient;
+import io.agentscope.builder.control.ControlPlaneClient.CommunicationPref;
 import io.agentscope.builder.control.ControlPlaneClient.HotMemoryFact;
 import io.agentscope.builder.control.ControlPlaneClient.UserMemoryContextResult;
 import io.agentscope.core.agent.Agent;
@@ -45,7 +46,11 @@ public class UserHotMemoryMiddleware implements MiddlewareBase {
     private final String agentId;
     private final int maxChars;
     private final Function<String, UserMemoryContextResult> loader;
-    private final ConcurrentHashMap<String, String> sessionSnapshots = new ConcurrentHashMap<>();
+    private final ConcurrentHashMap<String, CachedHotMemory> sessionSnapshots =
+            new ConcurrentHashMap<>();
+
+    private record CachedHotMemory(
+            UserMemoryContextResult data, String block, boolean loadFailed) {}
 
     public UserHotMemoryMiddleware(
             ControlPlaneClient controlPlaneClient, String sessionId, String agentId, int maxChars) {
@@ -81,34 +86,85 @@ public class UserHotMemoryMiddleware implements MiddlewareBase {
         if (sid == null || sid.isBlank()) {
             return Mono.just(currentPrompt == null ? "" : currentPrompt);
         }
-        String existing = sessionSnapshots.get(sid);
-        if (existing != null) {
-            return Mono.just(appendBlock(currentPrompt, existing));
-        }
-        return Mono.fromCallable(
-                        () ->
-                                sessionSnapshots.computeIfAbsent(
-                                        sid,
-                                        key -> {
-                                            try {
-                                                UserMemoryContextResult data = loader.apply(key);
-                                                return formatHotMemoryBlock(data, maxChars);
-                                            } catch (Exception ex) {
-                                                log.warn(
-                                                        "Failed to load hot memory for session {}"
-                                                                + " (agent={}): {}",
-                                                        key,
-                                                        agentId,
-                                                        ex.getMessage());
-                                                return "";
-                                            }
-                                        }))
+        return Mono.fromCallable(() -> resolveSnapshot(sid))
                 .subscribeOn(Schedulers.boundedElastic())
                 .map(block -> appendBlock(currentPrompt, block));
     }
 
+    private String resolveSnapshot(String sid) {
+        CachedHotMemory existing = sessionSnapshots.get(sid);
+        if (existing == null) {
+            CachedHotMemory loaded = loadSnapshot(sid);
+            CachedHotMemory raced = sessionSnapshots.putIfAbsent(sid, loaded);
+            return raced == null ? loaded.block() : raced.block();
+        }
+        if (existing.loadFailed() || existing.data() == null) {
+            return existing.block();
+        }
+        UserMemoryContextResult latest;
+        try {
+            latest = loader.apply(sid);
+        } catch (Exception ex) {
+            log.warn(
+                    "Failed to refresh communication rules for session {} (agent={}): {}",
+                    sid,
+                    agentId,
+                    ex.getMessage());
+            return existing.block();
+        }
+        if (latest == null || rulesOf(latest).equals(rulesOf(existing.data()))) {
+            return existing.block();
+        }
+        UserMemoryContextResult merged = withRules(existing.data(), rulesOf(latest));
+        String block = formatHotMemoryBlock(merged, maxChars);
+        sessionSnapshots.put(sid, new CachedHotMemory(merged, block, false));
+        return block;
+    }
+
+    private CachedHotMemory loadSnapshot(String sid) {
+        try {
+            UserMemoryContextResult data = loader.apply(sid);
+            return new CachedHotMemory(data, formatHotMemoryBlock(data, maxChars), false);
+        } catch (Exception ex) {
+            log.warn(
+                    "Failed to load hot memory for session {} (agent={}): {}",
+                    sid,
+                    agentId,
+                    ex.getMessage());
+            return new CachedHotMemory(null, "", true);
+        }
+    }
+
+    private static String rulesOf(UserMemoryContextResult data) {
+        if (data == null
+                || data.communicationPref() == null
+                || data.communicationPref().rules() == null) {
+            return "";
+        }
+        return data.communicationPref().rules().trim();
+    }
+
+    private static UserMemoryContextResult withRules(UserMemoryContextResult data, String rules) {
+        CommunicationPref pref = data.communicationPref();
+        List<String> preferences = pref == null ? List.of() : pref.preferences();
+        return new UserMemoryContextResult(
+                data.sessionId(),
+                data.resolvedUserId(),
+                data.agentId(),
+                data.globalEnabled(),
+                data.botMemoryEnabled(),
+                data.profile(),
+                data.hotFacts(),
+                new CommunicationPref(rules, preferences),
+                data.hasColdMemory());
+    }
+
     public String getCachedSnapshot(String sessionId) {
-        return sessionId == null ? null : sessionSnapshots.get(sessionId);
+        if (sessionId == null) {
+            return null;
+        }
+        CachedHotMemory cached = sessionSnapshots.get(sessionId);
+        return cached == null ? null : cached.block();
     }
 
     private static String appendBlock(String currentPrompt, String block) {

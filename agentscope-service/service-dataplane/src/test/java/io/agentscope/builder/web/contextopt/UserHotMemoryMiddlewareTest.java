@@ -67,11 +67,53 @@ class UserHotMemoryMiddlewareTest {
         String turn2 = mw.onSystemPrompt(null, null, "BASE_PROMPT").block();
         String turn3 = mw.onSystemPrompt(null, null, "BASE_PROMPT").block();
 
-        assertEquals(1, calls.get(), "should only load hot memory once per session");
+        assertEquals(
+                3,
+                calls.get(),
+                "later turns reload context so a changed communication rule can be applied");
         assertEquals(turn1, turn2);
         assertEquals(turn2, turn3);
         assertTrue(turn1.startsWith("BASE_PROMPT\n\n"));
         assertTrue(turn1.contains("负责人-1"));
+        assertFalse(
+                turn2.contains("负责人-2"),
+                "unchanged rules must keep the original hot-memory snapshot");
+    }
+
+    @Test
+    void refreshesOnlyCommunicationRulesWhenTheyChange() {
+        AtomicInteger calls = new AtomicInteger(0);
+        UserHotMemoryMiddleware mw =
+                new UserHotMemoryMiddleware(
+                        "sess-rules",
+                        "bot-1",
+                        1400,
+                        sid -> {
+                            int n = calls.incrementAndGet();
+                            String rules = n == 1 ? "中文" : "始终先给结论";
+                            return new UserMemoryContextResult(
+                                    sid,
+                                    "admin",
+                                    "bot-1",
+                                    true,
+                                    true,
+                                    new UserMemoryProfile("负责人-" + n, "concise", "", "先结论"),
+                                    List.of(),
+                                    new CommunicationPref(rules, List.of("简洁")),
+                                    true);
+                        });
+
+        String turn1 = mw.onSystemPrompt(null, null, "BASE_PROMPT").block();
+        String turn2 = mw.onSystemPrompt(null, null, "BASE_PROMPT").block();
+        String turn3 = mw.onSystemPrompt(null, null, "BASE_PROMPT").block();
+
+        assertTrue(turn1.contains("中文"));
+        assertTrue(turn2.contains("始终先给结论"));
+        assertFalse(turn2.contains("- 沟通规则：中文"));
+        assertTrue(turn2.contains("负责人-1"), "profile snapshot must stay from the first load");
+        assertFalse(turn2.contains("负责人-2"));
+        assertEquals(turn2, turn3);
+        assertTrue(turn3.contains("负责人-1"));
     }
 
     @Test
