@@ -8,6 +8,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"time"
 )
 
 func TestBotDelegationA2A_QueueClaimNoDoubleClaimAcrossInstances(t *testing.T) {
@@ -217,5 +218,152 @@ func TestBotDelegationA2A_ArtifactsCardVisibilityAndBackgroundApproval(t *testin
 	_ = json.Unmarshal(wHard.Body.Bytes(), &dec)
 	if dec["decision"] != "deny" {
 		t.Fatalf("expected deny for hardBoundary even under run_all, got %v", dec)
+	}
+}
+
+func TestBotDelegationA2A_AuthorizeWakeNamespaceAndCrossUserDenied(t *testing.T) {
+	s := delegationTestServer(t)
+	ensureDelegationRuntimeTables(t, s)
+	ctx := context.Background()
+
+	sharedBot := "44444444-4444-4444-8444-444444444444"
+	aliceBot := "55555555-5555-4555-8555-555555555555"
+	_, err := s.db.Pool.Exec(ctx, `INSERT INTO rt.agents (id, tenant, namespace, agent_key, display_name, description, status, labels) VALUES
+		($1, 'default', 'default', 'demo-coord-wk', 'Demo-协调员', '协调员', 'active', '{}'::jsonb),
+		($2, 'default', 'default', 'alice-priv-wk', 'Alice私有', '私有', 'active', '{"plaza.visibility":"private","plaza.owner_id":"alice"}'::jsonb)
+		ON CONFLICT (id) DO NOTHING`, sharedBot, aliceBot)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	now := time.Now().UnixMilli()
+	_, err = s.db.Pool.Exec(ctx, `INSERT INTO sessions (session_id, owner_id, agent_id, environment_id, status, version, created_at, updated_at) VALUES
+		('sess-ns-shared-wk', 'namespace:default:default', $1, 'env-1', 'idle', 1, $3, $3),
+		('sess-ns-alice-wk', 'namespace:default:default', $2, 'env-1', 'idle', 1, $3, $3),
+		('sess-alice-direct-wk', 'alice', $2, 'env-1', 'idle', 1, $3, $3)
+		ON CONFLICT (session_id) DO NOTHING`, sharedBot, aliceBot, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// 1. admin waking namespace:default:default session for visible shared Bot -> 200 ALLOWED
+	_, err = s.db.Pool.Exec(ctx, `INSERT INTO cp.bot_delegations (id, chain_id, user_id, coordinator_bot_id, origin_session_id, status, wake_state)
+		VALUES ('dlg-ns-ok-wk', 'dlg-ns-ok-wk', 'admin', $1, 'sess-ns-shared-wk', 'waking', 'pending')
+		ON CONFLICT (id) DO NOTHING`, sharedBot)
+	if err != nil {
+		t.Fatal(err)
+	}
+	w1 := delegationDo(t, s, http.MethodPost, "/api/internal/plaza/delegations/dlg-ns-ok-wk/authorize-wake", map[string]any{})
+	if w1.Code != http.StatusOK {
+		t.Fatalf("expected 200 for authorized namespace wake, got %d: %s", w1.Code, w1.Body.String())
+	}
+	var resp1 struct {
+		Authorized     bool   `json:"authorized"`
+		SessionOwnerID string `json:"sessionOwnerId"`
+		UserID         string `json:"userId"`
+	}
+	_ = json.Unmarshal(w1.Body.Bytes(), &resp1)
+	if !resp1.Authorized || resp1.SessionOwnerID != "namespace:default:default" || resp1.UserID != "admin" {
+		t.Fatalf("unexpected authorize-wake response: %+v", resp1)
+	}
+
+	// 2. bob trying to wake alice's private bot namespace session -> 403 DENIED
+	_, err = s.db.Pool.Exec(ctx, `INSERT INTO cp.bot_delegations (id, chain_id, user_id, coordinator_bot_id, origin_session_id, status, wake_state)
+		VALUES ('dlg-ns-deny-wk', 'dlg-ns-deny-wk', 'bob', $1, 'sess-ns-alice-wk', 'waking', 'pending')
+		ON CONFLICT (id) DO NOTHING`, aliceBot)
+	if err != nil {
+		t.Fatal(err)
+	}
+	w2 := delegationDo(t, s, http.MethodPost, "/api/internal/plaza/delegations/dlg-ns-deny-wk/authorize-wake", map[string]any{})
+	if w2.Code != http.StatusForbidden {
+		t.Fatalf("expected 403 for unauthorized private bot namespace wake, got %d: %s", w2.Code, w2.Body.String())
+	}
+
+	// 3. bob trying to wake alice's direct user-owned session -> 403 DENIED
+	_, err = s.db.Pool.Exec(ctx, `INSERT INTO cp.bot_delegations (id, chain_id, user_id, coordinator_bot_id, origin_session_id, status, wake_state)
+		VALUES ('dlg-dir-deny-wk', 'dlg-dir-deny-wk', 'bob', $1, 'sess-alice-direct-wk', 'waking', 'pending')
+		ON CONFLICT (id) DO NOTHING`, aliceBot)
+	if err != nil {
+		t.Fatal(err)
+	}
+	w3 := delegationDo(t, s, http.MethodPost, "/api/internal/plaza/delegations/dlg-dir-deny-wk/authorize-wake", map[string]any{})
+	if w3.Code != http.StatusForbidden {
+		t.Fatalf("expected 403 for cross-user direct session wake, got %d: %s", w3.Code, w3.Body.String())
+	}
+}
+
+func TestBotDelegationA2A_WakeMaxAttemptsStopsAt5(t *testing.T) {
+	s := delegationTestServer(t)
+	ensureDelegationRuntimeTables(t, s)
+	ctx := context.Background()
+
+	_, _ = s.db.Pool.Exec(ctx, `DELETE FROM cp.plaza_dispatch_queue`)
+	_, err := s.db.Pool.Exec(ctx, `INSERT INTO cp.bot_delegations (id, chain_id, user_id, coordinator_bot_id, origin_session_id, status, wake_state)
+		VALUES ('dlg-max5-wk', 'dlg-max5-wk', 'admin', 'bot-coord', 'sess-origin-max5', 'running', 'none')
+		ON CONFLICT (id) DO UPDATE SET status='running', wake_state='none'`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = s.db.Pool.Exec(ctx, `INSERT INTO cp.bot_delegation_steps (id, delegation_id, seq, target_bot_id, target_bot_name, status, task_text)
+		VALUES ('dls-max5-wk-1', 'dlg-max5-wk', 1, 'bot-dev', 'dev', 'completed', 't1')
+		ON CONFLICT (id) DO UPDATE SET status='completed'`)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	mw := delegationDo(t, s, http.MethodPost, "/api/internal/plaza/delegations/dlg-max5-wk/maybe-wake", map[string]any{})
+	if mw.Code != http.StatusOK {
+		t.Fatalf("maybe-wake failed: %d %s", mw.Code, mw.Body.String())
+	}
+
+	var qid string
+	var maxAttempts int
+	err = s.db.Pool.QueryRow(ctx, `SELECT id, max_attempts FROM cp.plaza_dispatch_queue WHERE kind='delegation_wake' AND payload_json->>'delegation_id'='dlg-max5-wk'`).Scan(&qid, &maxAttempts)
+	if err != nil {
+		t.Fatalf("wake queue item not found: %v", err)
+	}
+	if maxAttempts != 5 {
+		t.Fatalf("expected delegation_wake max_attempts=5, got %d", maxAttempts)
+	}
+
+	for i := 1; i <= 5; i++ {
+		cw := delegationDo(t, s, http.MethodPost, "/api/internal/plaza/queue/claim", map[string]any{"lease_ms": 60000})
+		if cw.Code != http.StatusOK {
+			t.Fatalf("claim %d failed: %d %s", i, cw.Code, cw.Body.String())
+		}
+		var claimResp struct {
+			Item *struct {
+				ID       string `json:"id"`
+				Attempts int    `json:"attempts"`
+			} `json:"item"`
+		}
+		_ = json.Unmarshal(cw.Body.Bytes(), &claimResp)
+		if claimResp.Item == nil || claimResp.Item.ID != qid {
+			t.Fatalf("attempt %d: expected item %s, got %+v", i, qid, claimResp.Item)
+		}
+		rw := delegationDo(t, s, http.MethodPost, "/api/internal/plaza/queue/"+qid+"/retry", map[string]any{
+			"delay_ms": 0,
+			"error":    "simulated transient wake error",
+		})
+		if rw.Code != http.StatusOK {
+			t.Fatalf("retry %d failed: %d %s", i, rw.Code, rw.Body.String())
+		}
+		var retryResp map[string]any
+		_ = json.Unmarshal(rw.Body.Bytes(), &retryResp)
+		if i < 5 && retryResp["status"] != "pending" {
+			t.Fatalf("attempt %d: expected pending, got %+v", i, retryResp)
+		}
+		if i == 5 && retryResp["status"] != "dead_letter" {
+			t.Fatalf("attempt 5: expected dead_letter, got %+v", retryResp)
+		}
+	}
+
+	cw6 := delegationDo(t, s, http.MethodPost, "/api/internal/plaza/queue/claim", map[string]any{"lease_ms": 60000})
+	var claim6 struct {
+		Item *struct{ ID string `json:"id"` } `json:"item"`
+	}
+	_ = json.Unmarshal(cw6.Body.Bytes(), &claim6)
+	if claim6.Item != nil && claim6.Item.ID == qid {
+		t.Fatalf("expected item %s to stop after max_attempts=5 dead_letter", qid)
 	}
 }

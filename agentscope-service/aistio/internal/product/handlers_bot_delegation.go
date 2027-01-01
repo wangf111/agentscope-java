@@ -816,7 +816,7 @@ func (s *Server) plazaMaybeWakeDelegation(c *gin.Context) {
 	qid := "q_" + plazaNewID()[:16]
 	_, err = tx.Exec(ctx, `INSERT INTO cp.plaza_dispatch_queue
  (id, kind, partition_key, user_id, payload_json, status, attempts, max_attempts, next_run_at)
- VALUES ($1,'delegation_wake',$2,$3,$4::jsonb,'pending',0,30,NOW())`, qid, "deleg-wake:"+origin, userID, string(payload))
+ VALUES ($1,'delegation_wake',$2,$3,$4::jsonb,'pending',0,5,NOW())`, qid, "deleg-wake:"+origin, userID, string(payload))
 	if err != nil {
 		writeErr(c, http.StatusInternalServerError, err.Error())
 		return

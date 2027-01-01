@@ -44,6 +44,7 @@ func (s *Server) registerBotDelegationA2A(r gin.IRouter) {
 	p.GET("/delegation-chains/:chainId/artifacts", s.plazaListChainArtifacts)
 	p.GET("/bots/:agentId/a2a-card", s.plazaGetBotA2ACard)
 	p.POST("/delegation-steps/:id/ensure-session", s.plazaEnsureDelegationStepSession)
+	p.POST("/delegations/:id/authorize-wake", s.plazaAuthorizeDelegationWake)
 	p.GET("/sessions/:id/delegation-context", s.plazaGetSessionDelegationContext)
 	p.POST("/tool-approval/evaluate-background", s.plazaEvaluateBackgroundToolApproval)
 }
@@ -259,6 +260,7 @@ func (s *Server) plazaEnsureDelegationStepSession(c *gin.Context) {
 	}
 	if scopeSessionID != "" {
 		if sess, err := s.loadSession(ctx, scopeSessionID); err == nil {
+			s.ensureRuntimeSessionMirror(ctx, sess.SessionID, targetBotID, delegID)
 			c.JSON(http.StatusOK, gin.H{
 				"sessionId": sess.SessionID,
 				"ownerId":   sess.OwnerID,
@@ -282,12 +284,102 @@ func (s *Server) plazaEnsureDelegationStepSession(c *gin.Context) {
 		return
 	}
 	_, _ = s.db.Pool.Exec(ctx, `UPDATE cp.bot_delegation_steps SET scope_session_id=$2, updated_at=NOW() WHERE id=$1`, stepID, sess.SessionID)
+	s.ensureRuntimeSessionMirror(ctx, sess.SessionID, targetBotID, delegID)
 	c.JSON(http.StatusOK, gin.H{
 		"sessionId": sess.SessionID,
 		"ownerId":   sess.OwnerID,
 		"agentId":   sess.AgentID,
 		"userId":    userID,
 		"scope":     scopeKey,
+	})
+}
+
+// ensureRuntimeSessionMirror ensures rt.sessions has a row matching cp.sessions.session_id
+// so dataplane's POST /api/internal/runtime-sessions/:id/events persists child-Bot events into rt.session_events.
+func (s *Server) ensureRuntimeSessionMirror(ctx context.Context, sessionID, targetBotID, delegID string) {
+	if sessionID == "" || !s.pgTableExists(ctx, "rt.sessions") {
+		return
+	}
+	agentName := targetBotID
+	if s.pgTableExists(ctx, "rt.agents") {
+		var dn string
+		if err := s.db.Pool.QueryRow(ctx, `SELECT COALESCE(NULLIF(display_name,''), id::text) FROM rt.agents WHERE id::text=$1 LIMIT 1`, targetBotID).Scan(&dn); err == nil && dn != "" {
+			agentName = dn
+		}
+	}
+	_, _ = s.db.Pool.Exec(ctx, `
+INSERT INTO rt.sessions (tenant, namespace, session_id, agent_id, agent_name, framework, phase, origin_type, origin_ref, started_at, last_active_at)
+SELECT 'default', 'default', $1,
+       CASE WHEN $2 ~ '^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$' THEN $2::uuid ELSE NULL END,
+       $3, 'agentscope-java', 'active', 'bot_delegation', $4, NOW(), NOW()
+WHERE NOT EXISTS (SELECT 1 FROM rt.sessions WHERE session_id = $1)
+`, sessionID, targetBotID, agentName, delegID)
+}
+
+// plazaAuthorizeDelegationWake verifies that the delegation's recorded originating user
+// actually has access to the recorded origin session (supporting both direct user-owned
+// sessions and namespace-owned plaza sessions without ever loosening to anyone-can-wake).
+func (s *Server) plazaAuthorizeDelegationWake(c *gin.Context) {
+	delegID := strings.TrimSpace(c.Param("id"))
+	ctx := c.Request.Context()
+	var userID, originSessionID, coordBotID string
+	err := s.db.Pool.QueryRow(ctx, `SELECT COALESCE(user_id,''), COALESCE(origin_session_id,''), COALESCE(coordinator_bot_id,'')
+ FROM cp.bot_delegations WHERE id=$1`, delegID).Scan(&userID, &originSessionID, &coordBotID)
+	if err != nil {
+		c.JSON(http.StatusNotFound, gin.H{"authorized": false, "error": "delegation not found"})
+		return
+	}
+	userID = strings.TrimSpace(userID)
+	originSessionID = strings.TrimSpace(originSessionID)
+	if userID == "" || originSessionID == "" {
+		c.JSON(http.StatusForbidden, gin.H{"authorized": false, "error": "派活记录缺少发起用户或原会话信息，拒绝唤醒"})
+		return
+	}
+	sess, err := s.loadSession(ctx, originSessionID)
+	if err != nil {
+		c.JSON(http.StatusNotFound, gin.H{"authorized": false, "error": "origin session not found"})
+		return
+	}
+	authorized := false
+	if sess.OwnerID == userID {
+		authorized = true
+	} else if strings.HasPrefix(sess.OwnerID, "namespace:") {
+		// Verify the originating user actually has access to the session's Bot and
+		// does not collide with another user's private chat on the same session.
+		visible, err := s.listVisibleBotsForUser(ctx, userID, "")
+		if err == nil {
+			for _, b := range visible {
+				if b.BotID == sess.AgentID {
+					authorized = true
+					break
+				}
+			}
+		}
+		if authorized && s.pgTableExists(ctx, "cp.plaza_chats") {
+			var chatUser string
+			if err := s.db.Pool.QueryRow(ctx, `SELECT COALESCE(user_id,'') FROM cp.plaza_chats WHERE session_id=$1 LIMIT 1`, originSessionID).Scan(&chatUser); err == nil {
+				chatUser = strings.TrimSpace(chatUser)
+				if chatUser != "" && chatUser != userID {
+					authorized = false
+				}
+			}
+		}
+	}
+	if !authorized {
+		c.JSON(http.StatusForbidden, gin.H{
+			"authorized":      false,
+			"error":           "发起用户无权访问原会话，拒绝唤醒",
+			"userId":          userID,
+			"originSessionId": originSessionID,
+		})
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{
+		"authorized":      true,
+		"sessionOwnerId":  sess.OwnerID,
+		"userId":          userID,
+		"originSessionId": originSessionID,
+		"agentId":         sess.AgentID,
 	})
 }
 
