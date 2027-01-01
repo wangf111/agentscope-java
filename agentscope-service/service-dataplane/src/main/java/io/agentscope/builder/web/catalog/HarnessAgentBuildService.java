@@ -638,6 +638,11 @@ public class HarnessAgentBuildService {
                     new io.agentscope.builder.web.contextopt.CompactionEventObserverMiddleware(
                             agentStateStore, managedEventLog, session.ownerId(), session.id()));
         }
+        var otelObserver =
+                new io.agentscope.builder.web.contextopt.ModelRequestStructureOtelMiddleware(
+                        session.id(), agentId);
+        b.middleware(otelObserver.preObserver());
+        b.middleware(otelObserver);
         Model compactionModel = resolveCompactionModel(modelName, model);
         b.compaction(compactionProperties.toCompactionConfig(compactionModel));
         b.toolResultEviction(compactionProperties.toToolResultEvictionConfig());

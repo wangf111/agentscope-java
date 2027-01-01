@@ -43,6 +43,12 @@
             <artifactId>agentscope-harness</artifactId>
         </dependency>
 
+        <dependency>
+            <groupId>io.opentelemetry</groupId>
+            <artifactId>opentelemetry-sdk</artifactId>
+            <version>1.61.0</version>
+        </dependency>
+
         <!-- Aistio transport and distributed-store adapters. -->
         <dependency>
             <groupId>io.agentscope</groupId>
