@@ -100,4 +100,38 @@ public final class SharedWorkspacePaths {
         }
         return agentScopeBase.resolve(p).normalize();
     }
+
+    /**
+     * Stable on-disk root for cross-session personal memory ({@code MEMORY.md} + {@code memory/})
+     * shared by one real user and one Bot. Derives directory names with the same
+     * {@link java.util.UUID#nameUUIDFromBytes} scheme as {@link #resolveSessionDataPath} so
+     * different Bot ids / user ids never map to the same directory.
+     *
+     * @param botId bot / agent id (required)
+     * @param userId real caller user id from the control plane (required)
+     */
+    public Path resolveUserBotMemoryPath(String botId, String userId) {
+        if (botId == null || botId.isBlank() || userId == null || userId.isBlank()) {
+            throw new IllegalArgumentException("botId and userId are required");
+        }
+        return workspaceRoot
+                .toAbsolutePath()
+                .normalize()
+                .resolve("user-bot-memory")
+                .resolve(stableKey(botId))
+                .resolve(stableKey(userId));
+    }
+
+    /**
+     * Derives a collision-resistant directory segment from an opaque id. Public for unit tests.
+     */
+    public static String stableKey(String raw) {
+        if (raw == null || raw.isBlank()) {
+            throw new IllegalArgumentException("raw id is required");
+        }
+        return java.util
+                .UUID
+                .nameUUIDFromBytes(raw.getBytes(java.nio.charset.StandardCharsets.UTF_8))
+                .toString();
+    }
 }

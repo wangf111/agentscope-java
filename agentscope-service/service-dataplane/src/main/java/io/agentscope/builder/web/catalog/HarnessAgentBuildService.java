@@ -25,9 +25,11 @@ import io.agentscope.builder.web.catalog.spec.AgentSpecTypes.McpServerSpec;
 import io.agentscope.builder.web.catalog.spec.AgentSpecTypes.SkillRef;
 import io.agentscope.builder.web.managed.AgentVersionSnapshot;
 import io.agentscope.builder.web.managed.EnvironmentSpecFactory;
+import io.agentscope.builder.web.managed.EnvironmentTypes;
 import io.agentscope.builder.web.managed.ManagedSessionDto;
 import io.agentscope.builder.web.managed.MemoryMountService;
 import io.agentscope.builder.web.managed.MemoryStoreFilesystem;
+import io.agentscope.builder.web.managed.PersonalMemoryRouteSupport;
 import io.agentscope.builder.web.managed.SessionAgentBuildSpec;
 import io.agentscope.builder.web.managed.SessionResourceMountService;
 import io.agentscope.builder.web.managed.VaultCredentialResolver;
@@ -45,6 +47,8 @@ import io.agentscope.core.permission.PermissionRule;
 import io.agentscope.core.skill.repository.AgentSkillRepository;
 import io.agentscope.core.state.AgentStateStore;
 import io.agentscope.harness.agent.HarnessAgent;
+import io.agentscope.harness.agent.IsolationScope;
+import io.agentscope.harness.agent.filesystem.AbstractFilesystem;
 import io.agentscope.harness.agent.tools.McpServerConfig;
 import io.agentscope.harness.agent.tools.ToolsConfig;
 import java.nio.file.Files;
@@ -277,23 +281,56 @@ public class HarnessAgentBuildService {
                     connectorsRuntime.personalInjected(),
                     connectorNames);
         }
+        PersonalMemoryRouteSupport.NestedProbe nestedProbe =
+                PersonalMemoryRouteSupport.resolveNestedDelegation(
+                        (method, path) -> {
+                            if (controlPlaneClient == null) {
+                                return null;
+                            }
+                            return controlPlaneClient.callDelegationApi(method, path, null);
+                        },
+                        session.id());
+        boolean nestedDelegation = nestedProbe.skipMount();
+        String personalMemoryToken =
+                PersonalMemoryRouteSupport.cacheToken(callerUserId, session, nestedDelegation);
         String prefix =
                 session.ownerId() + "/" + session.agentId() + "/session/" + session.id() + "/";
         String cacheKey =
                 prefix
                         + materializationFingerprint(
-                                resolved, spec, connectorsRuntime.safeRevision());
+                                resolved, spec, connectorsRuntime.safeRevision())
+                        + "/pmem/"
+                        + personalMemoryToken;
         if (connectorsRuntime.personalInjected()) {
             closeCachedAgents(k -> k.startsWith(prefix));
             String ephemeralKey = cacheKey + "/ephemeral/" + java.util.UUID.randomUUID();
-            HarnessAgent fresh = build(session, spec, resolved, connectorsRuntime, ephemeralKey);
+            HarnessAgent fresh =
+                    build(
+                            session,
+                            spec,
+                            resolved,
+                            connectorsRuntime,
+                            ephemeralKey,
+                            callerUserId,
+                            nestedDelegation);
             return new BuiltAgent(fresh, true);
         }
         closeCachedAgents(k -> k.startsWith(prefix) && !k.equals(cacheKey));
         if (degradedInstances.remove(cacheKey)) closeCachedAgents(cacheKey::equals);
+        final String buildCallerUserId = callerUserId;
+        final boolean buildNestedDelegation = nestedDelegation;
         HarnessAgent cached =
                 agentCache.computeIfAbsent(
-                        cacheKey, k -> build(session, spec, resolved, connectorsRuntime, k));
+                        cacheKey,
+                        k ->
+                                build(
+                                        session,
+                                        spec,
+                                        resolved,
+                                        connectorsRuntime,
+                                        k,
+                                        buildCallerUserId,
+                                        buildNestedDelegation));
         return new BuiltAgent(cached, false);
     }
 
@@ -444,6 +481,34 @@ public class HarnessAgentBuildService {
             SessionResolveResult preResolved,
             ControlPlaneClient.AgentConnectorsRuntimeResult connectorsRuntime,
             String cacheKey) {
+        String callerUserId = RuntimeConnectorSupport.resolveCallerUserId(preResolved, null);
+        PersonalMemoryRouteSupport.NestedProbe nestedProbe =
+                PersonalMemoryRouteSupport.resolveNestedDelegation(
+                        (method, path) -> {
+                            if (controlPlaneClient == null) {
+                                return null;
+                            }
+                            return controlPlaneClient.callDelegationApi(method, path, null);
+                        },
+                        session.id());
+        return build(
+                session,
+                spec,
+                preResolved,
+                connectorsRuntime,
+                cacheKey,
+                callerUserId,
+                nestedProbe.skipMount());
+    }
+
+    protected HarnessAgent build(
+            ManagedSessionDto session,
+            SessionAgentBuildSpec spec,
+            SessionResolveResult preResolved,
+            ControlPlaneClient.AgentConnectorsRuntimeResult connectorsRuntime,
+            String cacheKey,
+            String turnCallerUserId,
+            boolean nestedDelegation) {
         String agentId = session.agentId();
         String agentOwnerId = session.agentOwnerId();
         boolean global = agentOwnerId == null;
@@ -676,8 +741,10 @@ public class HarnessAgentBuildService {
                 workspace,
                 spec,
                 sysPrompt,
-                session.id(),
-                resolved);
+                session,
+                resolved,
+                turnCallerUserId,
+                nestedDelegation);
         HarnessAgent agent = b.build();
         if (agent.getToolkit() != null) {
             io.agentscope.builder.web.contextopt.MultiKeywordMemorySearchTool.replaceIfPresent(
@@ -907,25 +974,37 @@ public class HarnessAgentBuildService {
             Path workspace,
             SessionAgentBuildSpec spec,
             String baseSysPrompt,
-            String sessionId,
-            SessionResolveResult resolved) {
+            ManagedSessionDto session,
+            SessionResolveResult resolved,
+            String turnCallerUserId,
+            boolean nestedDelegation) {
+        String sessionId = session.id();
         var environment =
                 resolved.environment() != null ? resolved.environment() : spec.environment();
-        if (environment != null) {
-            environmentSpecFactory.applyEnvironment(b, environment, workspace);
-            String sandboxToolToken =
-                    sandboxToolTokenService == null
-                            ? null
-                            : sandboxToolTokenService.issue(
-                                    resolved.session() != null
-                                            ? resolved.session().ownerId()
-                                            : buildOwnerId,
-                                    sessionId);
-            io.agentscope.builder.web.managed.ForkDockerSandboxSupport.apply(
-                    b, environment, workspace, sandboxToolToken);
-        } else {
-            environmentSpecFactory.applyAgentSandboxFields(b, null, null, workspace);
-        }
+        String envType =
+                environment == null || environment.type() == null
+                        ? EnvironmentTypes.TYPE_LOCAL
+                        : environment.type().toLowerCase();
+        boolean localMode = EnvironmentTypes.TYPE_LOCAL.equals(envType) || environment == null;
+
+        String callerUserId =
+                RuntimeConnectorSupport.resolveCallerUserId(resolved, turnCallerUserId);
+        PersonalMemoryRouteSupport.NestedProbe nestedProbe =
+                nestedDelegation
+                        ? new PersonalMemoryRouteSupport.NestedProbe(
+                                true, PersonalMemoryRouteSupport.SKIP_NESTED)
+                        : PersonalMemoryRouteSupport.resolveNestedDelegation(
+                                (method, path) -> {
+                                    if (controlPlaneClient == null) {
+                                        return null;
+                                    }
+                                    return controlPlaneClient.callDelegationApi(method, path, null);
+                                },
+                                sessionId);
+        String skip =
+                PersonalMemoryRouteSupport.skipReason(
+                        callerUserId, session, nestedProbe, environment);
+        boolean mountPersonal = skip == null;
 
         var filesystems =
                 memoryMountService.createResolvedFilesystems(
@@ -939,7 +1018,84 @@ public class HarnessAgentBuildService {
                                         : resolved.memoryMounts().stream()
                                                 .map(mount -> (String) mount.get("storeId"))
                                                 .toList()));
-        environmentSpecFactory.applyMemoryStoreRoutes(b, buildOwnerId, filesystems);
+
+        java.util.LinkedHashMap<String, AbstractFilesystem> localRoutes =
+                new java.util.LinkedHashMap<>();
+        if (mountPersonal) {
+            try {
+                AbstractFilesystem personalFs =
+                        PersonalMemoryRouteSupport.createPersonalMemoryFilesystem(
+                                sharedWorkspacePaths, session.agentId(), callerUserId);
+                PersonalMemoryRouteSupport.putPersonalMemoryRoutes(localRoutes, personalFs);
+                PersonalMemoryRouteSupport.logDecision(
+                        sessionId,
+                        session.agentId(),
+                        PersonalMemoryRouteSupport.MOUNTED,
+                        "caller=" + SharedWorkspacePaths.stableKey(callerUserId));
+            } catch (Exception ex) {
+                throw new ResponseStatusException(
+                        HttpStatus.INTERNAL_SERVER_ERROR,
+                        "Failed to prepare personal memory filesystem: " + ex.getMessage(),
+                        ex);
+            }
+        } else {
+            PersonalMemoryRouteSupport.logDecision(sessionId, session.agentId(), "skipped", skip);
+        }
+        PersonalMemoryRouteSupport.putMemoryStoreRoutes(localRoutes, filesystems);
+
+        if (localMode) {
+            IsolationScope scope = IsolationScope.SESSION;
+            if (environment != null && environment.config() != null) {
+                Object raw = environment.config().get("isolationScope");
+                if (raw != null && !String.valueOf(raw).isBlank()) {
+                    try {
+                        scope = IsolationScope.valueOf(String.valueOf(raw).trim().toUpperCase());
+                    } catch (IllegalArgumentException ignored) {
+                        scope = IsolationScope.SESSION;
+                    }
+                }
+            }
+            if (localRoutes.isEmpty()) {
+                if (environment != null) {
+                    environmentSpecFactory.applyEnvironment(b, environment, workspace);
+                } else {
+                    environmentSpecFactory.applyAgentSandboxFields(b, null, null, workspace);
+                }
+            } else {
+                PersonalMemoryRouteSupport.applyLocalPrimaryWithRoutes(
+                        b, scope, workspace, localRoutes);
+            }
+        } else if (environment != null) {
+            environmentSpecFactory.applyEnvironment(b, environment, workspace);
+            String sandboxToolToken =
+                    sandboxToolTokenService == null
+                            ? null
+                            : sandboxToolTokenService.issue(
+                                    resolved.session() != null
+                                            ? resolved.session().ownerId()
+                                            : buildOwnerId,
+                                    sessionId);
+            io.agentscope.builder.web.managed.ForkDockerSandboxSupport.apply(
+                    b, environment, workspace, sandboxToolToken);
+            environmentSpecFactory.applyMemoryStoreRoutes(b, buildOwnerId, filesystems);
+            if (mountPersonal) {
+                AbstractFilesystem personalFs = localRoutes.get("MEMORY.md");
+                if (personalFs != null) {
+                    b.filesystemRoute("MEMORY.md", personalFs);
+                    b.filesystemRoute("memory/", personalFs);
+                }
+            }
+        } else {
+            environmentSpecFactory.applyAgentSandboxFields(b, null, null, workspace);
+            environmentSpecFactory.applyMemoryStoreRoutes(b, buildOwnerId, filesystems);
+            if (mountPersonal) {
+                AbstractFilesystem personalFs = localRoutes.get("MEMORY.md");
+                if (personalFs != null) {
+                    b.filesystemRoute("MEMORY.md", personalFs);
+                    b.filesystemRoute("memory/", personalFs);
+                }
+            }
+        }
         if (!filesystems.isEmpty()) {
             var memoryToolkit = new io.agentscope.core.tool.Toolkit();
             memoryToolkit.registerTool(
