@@ -45,6 +45,8 @@ public class UserHotMemoryMiddleware implements MiddlewareBase {
     /** Per-call flag set only when a cached communication rule actually changes. Not persisted. */
     public static final String RULES_CHANGED_CONTEXT_KEY = "communication_rules_changed";
 
+    public static final String RULES_CLEARED_CONTEXT_KEY = "communication_rules_cleared";
+
     private final String fixedSessionId;
     private final String agentId;
     private final int maxChars;
@@ -123,6 +125,8 @@ public class UserHotMemoryMiddleware implements MiddlewareBase {
         sessionSnapshots.put(sid, new CachedHotMemory(merged, block, false));
         if (ctx != null && existing.data().globalEnabled() && latest.globalEnabled()) {
             ctx.put(RULES_CHANGED_CONTEXT_KEY, Boolean.TRUE);
+            boolean cleared = !rulesOf(existing.data()).isEmpty() && rulesOf(latest).isEmpty();
+            ctx.put(RULES_CLEARED_CONTEXT_KEY, cleared ? Boolean.TRUE : null);
         }
         return block;
     }
