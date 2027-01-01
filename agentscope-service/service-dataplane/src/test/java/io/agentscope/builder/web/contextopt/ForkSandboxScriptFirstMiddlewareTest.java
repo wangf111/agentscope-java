@@ -23,7 +23,7 @@ import reactor.core.publisher.Flux;
 class ForkSandboxScriptFirstMiddlewareTest {
 
     @Test
-    void reasoningAlwaysRemindsThatBatchWorkWritesScripts() {
+    void reasoningDoesNotInjectPreCompactionReminderIntoHistory() {
         ForkSandboxScriptFirstMiddleware middleware = new ForkSandboxScriptFirstMiddleware();
         AtomicReference<ReasoningInput> seen = new AtomicReference<>();
         middleware
@@ -37,9 +37,8 @@ class ForkSandboxScriptFirstMiddlewareTest {
                         })
                 .collectList()
                 .block();
-        String reminder = seen.get().messages().get(0).getContent().get(0).toString();
-        assertTrue(reminder.contains("批量任务默认写脚本执行"));
-        assertTrue(reminder.contains("agentscope_tools.call_tool"));
+        assertTrue(seen.get().messages().isEmpty());
+        assertTrue(ForkSandboxScriptFirstMiddleware.REMINDER.contains("仅限本 Bot 自己职责内的工作"));
     }
 
     @Test

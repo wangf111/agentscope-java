@@ -61,6 +61,32 @@ public class BotDelegationGuidanceMiddleware implements MiddlewareBase {
                 availableBotsSupplier == null ? () -> null : availableBotsSupplier;
     }
 
+    public static boolean isNestedDelegationSession(
+            ControlPlaneClient controlPlaneClient, String sessionId) {
+        if (controlPlaneClient == null || sessionId == null || sessionId.isBlank()) {
+            return false;
+        }
+        try {
+            String raw =
+                    controlPlaneClient.callDelegationApi(
+                            "GET", "/api/internal/sessions/" + sessionId + "/available-bots", null);
+            return isNestedJson(raw);
+        } catch (Exception ignored) {
+            return false;
+        }
+    }
+
+    static boolean isNestedJson(String raw) {
+        if (raw == null || raw.isBlank()) {
+            return false;
+        }
+        try {
+            return MAPPER.readTree(raw).path("nested").asBoolean(false);
+        } catch (Exception ignored) {
+            return false;
+        }
+    }
+
     @Override
     public int order() {
         return 3;

@@ -19,15 +19,12 @@ import io.agentscope.core.agent.Agent;
 import io.agentscope.core.agent.RuntimeContext;
 import io.agentscope.core.event.AgentEvent;
 import io.agentscope.core.message.Msg;
-import io.agentscope.core.message.MsgRole;
 import io.agentscope.core.message.TextBlock;
 import io.agentscope.core.message.ToolResultBlock;
 import io.agentscope.core.message.ToolUseBlock;
 import io.agentscope.core.middleware.ActingInput;
 import io.agentscope.core.middleware.MiddlewareBase;
-import io.agentscope.core.middleware.ReasoningInput;
 import io.agentscope.core.state.AgentState;
-import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
@@ -46,9 +43,9 @@ public class ForkSandboxScriptFirstMiddleware implements MiddlewareBase {
     static final int PREVIEW_CHARS = 1200;
     static final String REMINDER =
             "<system-reminder>\n"
-                    + "批量任务默认写脚本执行。多页数据、汇总或生成文件时，先写 /workspace 下的 Python 脚本并"
-                    + " execute 运行；脚本用 agentscope_tools.call_tool 取数，完整结果落盘。对话里的列表工具只用于"
-                    + " 单次查询或先看一页字段和总数。\n"
+                    + "批量任务默认写脚本执行（仅限本 Bot 自己职责内的工作；若任务属于协作 Bot 职责范围，按派活规则处理）。"
+                    + "多页数据、汇总或生成文件时，先写脚本并 execute 运行；脚本用 agentscope_tools.call_tool 取数，完整结果落盘。"
+                    + "对话里的列表工具只用于单次查询或先看一页字段和总数。\n"
                     + "</system-reminder>";
     static final String PREVIEW_HINT =
             "\n以上只是分页结果预览。完整数据请写 Python 脚本，用 agentscope_tools.call_tool 循环拉取，"
@@ -87,29 +84,8 @@ public class ForkSandboxScriptFirstMiddleware implements MiddlewareBase {
         return 5;
     }
 
-    @Override
-    public Flux<AgentEvent> onReasoning(
-            Agent agent,
-            RuntimeContext ctx,
-            ReasoningInput input,
-            Function<ReasoningInput, Flux<AgentEvent>> next) {
-        Msg reminder =
-                Msg.builder()
-                        .role(MsgRole.USER)
-                        .name("system")
-                        .content(TextBlock.builder().text(REMINDER).build())
-                        .metadata(
-                                Map.of(
-                                        Msg.METADATA_SYNTHETIC,
-                                        true,
-                                        Msg.METADATA_REMINDER_KIND,
-                                        "sandbox_script_first"))
-                        .build();
-        List<Msg> messages =
-                input.messages() != null ? new ArrayList<>(input.messages()) : new ArrayList<>();
-        messages.add(reminder);
-        return next.apply(new ReasoningInput(messages, input.tools(), input.options()));
-    }
+    // Tail reminder is merged and injected on onModelCall by BotRulesTailReminderMiddleware
+    // so it runs after CompactionMiddleware and is never persisted into session history.
 
     @Override
     public Flux<AgentEvent> onActing(
