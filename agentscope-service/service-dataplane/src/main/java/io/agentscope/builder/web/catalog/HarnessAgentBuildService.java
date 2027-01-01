@@ -166,6 +166,25 @@ public class HarnessAgentBuildService {
     private io.agentscope.builder.web.contextopt.ContextCompactionProperties compactionProperties =
             io.agentscope.builder.web.contextopt.ContextCompactionProperties.defaults();
 
+    private int memorySearchMaxResults =
+            io.agentscope.builder.web.contextopt.MultiKeywordMemorySearchTool.DEFAULT_MAX_RESULTS;
+
+    /**
+     * Result cap for the multi-keyword {@code memory_search} path. Single-keyword searches keep the
+     * upstream behaviour and are not capped. Non-positive values fall back to the default.
+     */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setMemorySearchMaxResults(
+            @org.springframework.beans.factory.annotation.Value(
+                            "${builder.memory-search.max-results:${BUILDER_MEMORY_SEARCH_MAX_RESULTS:50}}")
+                    int memorySearchMaxResults) {
+        this.memorySearchMaxResults =
+                memorySearchMaxResults > 0
+                        ? memorySearchMaxResults
+                        : io.agentscope.builder.web.contextopt.MultiKeywordMemorySearchTool
+                                .DEFAULT_MAX_RESULTS;
+    }
+
     private io.agentscope.builder.web.webtools.WebResearchTools webResearchTools;
     private io.agentscope.builder.web.managed.ForkSandboxToolTokenService sandboxToolTokenService;
 
@@ -661,6 +680,8 @@ public class HarnessAgentBuildService {
                 resolved);
         HarnessAgent agent = b.build();
         if (agent.getToolkit() != null) {
+            io.agentscope.builder.web.contextopt.MultiKeywordMemorySearchTool.replaceIfPresent(
+                    agent.getToolkit(), agent.getWorkspaceManager(), memorySearchMaxResults);
             agent.getToolkit().registerTool(new AskUserQuestionTool());
             if (controlPlaneClient != null) {
                 agent.getToolkit()
