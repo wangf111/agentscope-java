@@ -83,6 +83,26 @@ class ExecuteTimeoutGuardMiddlewareTest {
     }
 
     @Test
+    void prependsPreProvisionedPortablePythonBinToPath() {
+        ExecuteTimeoutGuardMiddleware mw =
+                new ExecuteTimeoutGuardMiddleware(true, 30, 60, true, "/opt/agentscope-python/bin");
+        ToolUseBlock execCall =
+                ToolUseBlock.builder()
+                        .id("call-py")
+                        .name("execute")
+                        .input(Map.of("command", "python3 --version"))
+                        .build();
+
+        ToolUseBlock guarded = mw.guardExecuteCall(execCall);
+        String wrapped = String.valueOf(guarded.getInput().get("command"));
+        assertTrue(
+                wrapped.contains(
+                        "export PATH='\\''/opt/agentscope-python/bin'\\'':\"$PATH\"; python3"
+                                + " --version"),
+                "Must prepend portable Python bin dir to PATH, got: " + wrapped);
+    }
+
+    @Test
     void wrappedRunawayPythonProcessExitsWith124WithoutHanging() throws Exception {
         String os = System.getProperty("os.name", "").toLowerCase();
         if (os.contains("win")) {

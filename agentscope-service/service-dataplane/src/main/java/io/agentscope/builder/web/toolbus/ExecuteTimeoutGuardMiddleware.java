@@ -21,6 +21,8 @@ import io.agentscope.core.event.AgentEvent;
 import io.agentscope.core.message.ToolUseBlock;
 import io.agentscope.core.middleware.ActingInput;
 import io.agentscope.core.middleware.MiddlewareBase;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -35,12 +37,9 @@ import reactor.core.publisher.Flux;
 
 /**
  * Enforces a configurable per-command timeout cap on {@code execute} tool calls in the data plane
- * (without modifying upstream {@code agentscope-harness}).
- *
- * <p>On POSIX hosts, commands are wrapped with GNU {@code timeout -k 5 <N>s sh -c '...'} so that
- * when a command hangs (e.g. an infinite loop in a generated Python unit test), the child process
- * tree is terminated cleanly (exit 124) and stdout/stderr pipes close immediately instead of
- * hanging the sandbox pipe drainers and stalling an entire delegation chain.
+ * (without modifying upstream {@code agentscope-harness}) and optionally puts a pre-provisioned
+ * rootless portable Python runtime ({@code python-build-standalone}) onto {@code PATH} so child
+ * Bots never need runtime {@code apt-get}, root privileges, or internet access.
  */
 @Component
 public class ExecuteTimeoutGuardMiddleware implements MiddlewareBase {
@@ -49,14 +48,16 @@ public class ExecuteTimeoutGuardMiddleware implements MiddlewareBase {
     static final String EXECUTE_TOOL_NAME = "execute";
     static final int OUTER_GRACE_SECONDS = 10;
     static final int KILL_AFTER_SECONDS = 5;
+    public static final String DEFAULT_PORTABLE_PYTHON_BIN = "/opt/agentscope-python/bin";
 
     private final boolean enabled;
     private final int defaultTimeoutSeconds;
     private final int maxTimeoutSeconds;
     private final boolean posixHost;
+    private final String pythonBinDir;
 
     public ExecuteTimeoutGuardMiddleware() {
-        this(true, 30, 60, isPosixOs());
+        this(true, 30, 60, isPosixOs(), resolvePythonBinDir(""));
     }
 
     @org.springframework.beans.factory.annotation.Autowired
@@ -64,17 +65,42 @@ public class ExecuteTimeoutGuardMiddleware implements MiddlewareBase {
             @Value("${builder.dataplane.execute.timeout-guard-enabled:true}") boolean enabled,
             @Value("${builder.dataplane.execute.default-timeout-seconds:30}")
                     int defaultTimeoutSeconds,
-            @Value("${builder.dataplane.execute.max-timeout-seconds:60}") int maxTimeoutSeconds) {
-        this(enabled, defaultTimeoutSeconds, maxTimeoutSeconds, isPosixOs());
+            @Value("${builder.dataplane.execute.max-timeout-seconds:60}") int maxTimeoutSeconds,
+            @Value("${builder.dataplane.execute.python-bin-dir:${BUILDER_PYTHON_BIN_DIR:}}")
+                    String configuredPythonBinDir) {
+        this(
+                enabled,
+                defaultTimeoutSeconds,
+                maxTimeoutSeconds,
+                isPosixOs(),
+                resolvePythonBinDir(configuredPythonBinDir));
     }
 
     ExecuteTimeoutGuardMiddleware(
             boolean enabled, int defaultTimeoutSeconds, int maxTimeoutSeconds, boolean posixHost) {
+        this(enabled, defaultTimeoutSeconds, maxTimeoutSeconds, posixHost, "");
+    }
+
+    ExecuteTimeoutGuardMiddleware(
+            boolean enabled,
+            int defaultTimeoutSeconds,
+            int maxTimeoutSeconds,
+            boolean posixHost,
+            String pythonBinDir) {
         this.enabled = enabled;
         this.maxTimeoutSeconds = Math.max(1, maxTimeoutSeconds);
         this.defaultTimeoutSeconds =
                 Math.min(this.maxTimeoutSeconds, Math.max(1, defaultTimeoutSeconds));
         this.posixHost = posixHost;
+        this.pythonBinDir = pythonBinDir == null ? "" : pythonBinDir.trim();
+        if (!this.pythonBinDir.isBlank()) {
+            log.info(
+                    "ExecuteTimeoutGuardMiddleware active: defaultTimeout={}s, maxTimeout={}s,"
+                            + " portablePythonBin={}",
+                    this.defaultTimeoutSeconds,
+                    this.maxTimeoutSeconds,
+                    this.pythonBinDir);
+        }
     }
 
     @Override
@@ -107,9 +133,7 @@ public class ExecuteTimeoutGuardMiddleware implements MiddlewareBase {
         Object rawCmd = orig.get("command");
         if (rawCmd instanceof String cmd && !cmd.isBlank()) {
             if (posixHost) {
-                updated.put("command", wrapPosixCommand(cmd, effectiveTimeout));
-                // Give GNU timeout + SIGKILL grace window time to reap the child tree cleanly
-                // before LocalFilesystemWithShell's waitFor timeout fires.
+                updated.put("command", wrapPosixCommand(cmd, effectiveTimeout, pythonBinDir));
                 updated.put("timeout", effectiveTimeout + OUTER_GRACE_SECONDS);
             } else {
                 updated.put("timeout", effectiveTimeout);
@@ -153,18 +177,46 @@ public class ExecuteTimeoutGuardMiddleware implements MiddlewareBase {
         return Math.max(1, capped);
     }
 
-    /**
-     * Wraps a shell command with GNU {@code timeout -k 5 <N>s sh -c '<single-quoted>'} so any
-     * runaway subprocess tree is reaped cleanly (exit code 124) without leaving pipe FDs open.
-     */
     public static String wrapPosixCommand(String command, int timeoutSeconds) {
-        String quoted = "'" + command.replace("'", "'\\''") + "'";
+        return wrapPosixCommand(command, timeoutSeconds, "");
+    }
+
+    /**
+     * Wraps a shell command with GNU {@code timeout -k 5 <N>s sh -c '<single-quoted>'} and
+     * optionally prepends a pre-provisioned portable Python bin directory onto {@code PATH}.
+     */
+    public static String wrapPosixCommand(String command, int timeoutSeconds, String pythonBinDir) {
+        String effectiveCmd = command;
+        if (pythonBinDir != null && !pythonBinDir.isBlank()) {
+            String quotedBin = "'" + pythonBinDir.trim().replace("'", "'\\''") + "'";
+            effectiveCmd = "export PATH=" + quotedBin + ":\"$PATH\"; " + command;
+        }
+        String quoted = "'" + effectiveCmd.replace("'", "'\\''") + "'";
         return "timeout -k "
                 + KILL_AFTER_SECONDS
                 + " "
                 + Math.max(1, timeoutSeconds)
                 + "s sh -c "
                 + quoted;
+    }
+
+    static String resolvePythonBinDir(String configured) {
+        if (configured != null && !configured.isBlank()) {
+            Path p = Path.of(configured.trim());
+            if (Files.isExecutable(p.resolve("python3"))) {
+                return p.toAbsolutePath().normalize().toString();
+            }
+            log.warn(
+                    "Configured builder.dataplane.execute.python-bin-dir={} has no executable"
+                            + " python3; ignoring",
+                    configured);
+            return "";
+        }
+        Path defaultDir = Path.of(DEFAULT_PORTABLE_PYTHON_BIN);
+        if (Files.isExecutable(defaultDir.resolve("python3"))) {
+            return defaultDir.toAbsolutePath().normalize().toString();
+        }
+        return "";
     }
 
     private static boolean isPosixOs() {
