@@ -50,7 +50,6 @@ public class ForkInternalWorkspaceController {
                     "node_modules",
                     ".venv",
                     "venv",
-                    "python-portable",
                     "target",
                     "dist",
                     "build",
@@ -125,13 +124,11 @@ public class ForkInternalWorkspaceController {
         return items;
     }
 
-    private ResponseEntity<ByteArrayResource> readFile(String sessionId, String relative)
+    ResponseEntity<ByteArrayResource> readFile(String sessionId, String relative)
             throws IOException {
         Path root = sessionRoot(sessionId);
-        Path target = root.resolve(relative).normalize();
-        if (!target.startsWith(root)
-                || !Files.isRegularFile(target)
-                || skip(root.relativize(target))) {
+        Path target = resolveReadableTarget(root, relative);
+        if (target == null) {
             throw new ResponseStatusException(HttpStatus.NOT_FOUND, "产物不存在");
         }
         byte[] bytes = Files.readAllBytes(target);
@@ -150,6 +147,32 @@ public class ForkInternalWorkspaceController {
                         "attachment; filename=\"download\"; filename*=UTF-8''" + encoded)
                 .contentType(media)
                 .body(new ByteArrayResource(bytes));
+    }
+
+    static Path resolveReadableTarget(Path root, String relative) throws IOException {
+        if (root == null || relative == null || relative.isBlank()) {
+            return null;
+        }
+        String trimmed = relative.trim();
+        Path direct = root.resolve(trimmed).normalize();
+        if (direct.startsWith(root)
+                && Files.isRegularFile(direct)
+                && !skip(root.relativize(direct))) {
+            return direct;
+        }
+        if (trimmed.contains("/") || trimmed.contains("\\") || trimmed.contains("..")) {
+            return null;
+        }
+        if (!Files.isDirectory(root)) {
+            return null;
+        }
+        try (Stream<Path> walk = Files.walk(root, 6)) {
+            return walk.filter(Files::isRegularFile)
+                    .filter(p -> !skip(root.relativize(p)))
+                    .filter(p -> trimmed.equals(p.getFileName().toString()))
+                    .findFirst()
+                    .orElse(null);
+        }
     }
 
     private Path sessionRoot(String sessionId) {

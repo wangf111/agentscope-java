@@ -394,6 +394,12 @@ public class DelegationQueuePoller {
             throw new NonRetryableDelegationException(err);
         }
 
+        String chainId = deleg.path("chainId").asText(delegationId).trim();
+        if (artifactHandoff != null && !chainId.isBlank()) {
+            artifactHandoff.materializeChainArtifacts(
+                    chainId, verifiedSessionOwner, originSessionId, false);
+        }
+
         String wakeMessage = buildWakeMessage(deleg);
         try {
             wakeSender.sendWake(

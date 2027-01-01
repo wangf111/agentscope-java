@@ -45,7 +45,6 @@ public class DelegationArtifactHandoffService {
                     "node_modules",
                     ".venv",
                     "venv",
-                    "python-portable",
                     "target",
                     "dist",
                     "build",
@@ -116,6 +115,11 @@ public class DelegationArtifactHandoffService {
      */
     public List<String> materializeChainArtifacts(
             String chainId, String ownerId, String scopeSessionId) {
+        return materializeChainArtifacts(chainId, ownerId, scopeSessionId, true);
+    }
+
+    public List<String> materializeChainArtifacts(
+            String chainId, String ownerId, String scopeSessionId, boolean writeSessionSubdir) {
         List<String> written = new ArrayList<>();
         if (chainId == null || chainId.isBlank()) return written;
         String raw =
@@ -139,7 +143,7 @@ public class DelegationArtifactHandoffService {
                 Files.createDirectories(target.getParent());
                 byte[] bytes = Base64.getDecoder().decode(b64);
                 Files.write(target, bytes);
-                if (scopeSessionId != null && !scopeSessionId.isBlank()) {
+                if (writeSessionSubdir && scopeSessionId != null && !scopeSessionId.isBlank()) {
                     Path nsRoot = root.resolve(scopeSessionId).normalize();
                     Path nsTarget = nsRoot.resolve(rel).normalize();
                     if (nsTarget.startsWith(nsRoot)) {

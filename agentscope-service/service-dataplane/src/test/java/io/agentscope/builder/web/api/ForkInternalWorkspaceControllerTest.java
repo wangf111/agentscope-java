@@ -15,6 +15,7 @@
  */
 package io.agentscope.builder.web.api;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -95,5 +96,28 @@ class ForkInternalWorkspaceControllerTest {
         var download = ctrl.content("sess_coord_1", "text_stats.py", auth).block();
         assertTrue(download != null && download.getBody() != null);
         assertTrue(new String(download.getBody().getByteArray()).contains("print('hi')"));
+    }
+
+    @Test
+    void resolveReadableTargetSupportsExactPathAndSafeBasenameFallback(@TempDir Path root)
+            throws Exception {
+        Path nested = Files.createDirectories(root.resolve("outbox"));
+        Path pyFile = nested.resolve("text_stats.py");
+        Files.writeString(pyFile, "def count(): return 1\n");
+        Path hiddenDir = Files.createDirectories(root.resolve(".git"));
+        Files.writeString(hiddenDir.resolve("config"), "secret");
+
+        assertEquals(
+                pyFile,
+                ForkInternalWorkspaceController.resolveReadableTarget(
+                        root, "outbox/text_stats.py"));
+        assertEquals(
+                pyFile,
+                ForkInternalWorkspaceController.resolveReadableTarget(root, "text_stats.py"));
+        assertEquals(
+                null, ForkInternalWorkspaceController.resolveReadableTarget(root, ".git/config"));
+        assertEquals(null, ForkInternalWorkspaceController.resolveReadableTarget(root, "config"));
+        assertEquals(
+                null, ForkInternalWorkspaceController.resolveReadableTarget(root, "../outside.py"));
     }
 }

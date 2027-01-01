@@ -715,4 +715,67 @@ class A2aBotDelegationTest {
             httpServer.stop(0);
         }
     }
+
+    @Test
+    void handleWakeSyncsChainArtifactsIntoCoordinatorSessionRoot(@TempDir Path tmp)
+            throws Exception {
+        SharedWorkspacePaths wsPaths = new SharedWorkspacePaths(tmp);
+        String ownerId = "namespace:default:default";
+        String originSessionId = "sess-coord-wake-sync";
+        String chainId = "dlg-chain-sync-1";
+        String pyContent = "def stats(s):\n    return len(s)\n";
+        String b64 =
+                java.util.Base64.getEncoder()
+                        .encodeToString(pyContent.getBytes(StandardCharsets.UTF_8));
+
+        AtomicReference<String> wokenSession = new AtomicReference<>();
+        DelegationQueuePoller.ControlPlaneApi fakeApi =
+                (method, path, body) -> {
+                    if (path.endsWith("/delegations/" + chainId)) {
+                        return "{\"delegation\":{\"id\":\""
+                                + chainId
+                                + "\",\"chainId\":\""
+                                + chainId
+                                + "\",\"userId\":\"admin\",\"originSessionId\":\""
+                                + originSessionId
+                                + "\",\"status\":\"running\",\"wakeState\":\"pending\","
+                                + "\"steps\":[{\"targetBotName\":\"ChildBot\",\"status\":\"completed\",\"outputSummary\":\"done\"}]}}";
+                    }
+                    if (path.endsWith("/authorize-wake")) {
+                        return "{\"authorized\":true,\"sessionOwnerId\":\"" + ownerId + "\"}";
+                    }
+                    if (path.endsWith("/delegation-chains/" + chainId + "/artifacts")) {
+                        return "{\"items\":[{\"relPath\":\"text_stats.py\",\"filename\":\"text_stats.py\",\"contentBase64\":\""
+                                + b64
+                                + "\"}]}";
+                    }
+                    return "{\"ok\":true}";
+                };
+
+        DelegationArtifactHandoffService handoff =
+                new DelegationArtifactHandoffService(fakeApi::call, wsPaths);
+        DelegationQueuePoller poller =
+                new DelegationQueuePoller(
+                        fakeApi,
+                        null,
+                        handoff,
+                        (o, s, u, m) -> wokenSession.set(s),
+                        false,
+                        1000L,
+                        1000L,
+                        Duration.ofSeconds(30));
+
+        poller.handleWake(MAPPER.readTree("{\"delegation_id\":\"" + chainId + "\"}"));
+
+        assertEquals(originSessionId, wokenSession.get());
+        Path coordRoot = wsPaths.resolveSessionDataPath(ownerId, originSessionId);
+        Path synced = coordRoot.resolve("text_stats.py");
+        assertTrue(
+                Files.isRegularFile(synced),
+                "Child artifact must be materialized in coordinator workspace");
+        assertEquals(pyContent, Files.readString(synced));
+        assertFalse(
+                Files.exists(coordRoot.resolve(originSessionId).resolve("text_stats.py")),
+                "Coordinator sync must not create duplicate session-subdir copy");
+    }
 }
