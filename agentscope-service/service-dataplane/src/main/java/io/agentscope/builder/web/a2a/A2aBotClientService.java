@@ -3,17 +3,21 @@ package io.agentscope.builder.web.a2a;
 import io.a2a.client.config.ClientConfig;
 import io.a2a.client.transport.jsonrpc.JSONRPCTransport;
 import io.a2a.client.transport.jsonrpc.JSONRPCTransportConfig;
+import io.a2a.spec.AgentCard;
 import io.agentscope.builder.control.ControlPlaneClient;
 import io.agentscope.builder.web.auth.InternalTokenAuthFilter;
 import io.agentscope.core.a2a.agent.A2aAgent;
 import io.agentscope.core.a2a.agent.A2aAgentConfig;
+import io.agentscope.core.a2a.agent.card.AgentCardResolver;
 import io.agentscope.core.a2a.agent.card.WellKnownAgentCardResolver;
 import io.agentscope.core.message.Msg;
 import io.agentscope.core.message.MsgRole;
 import java.net.ConnectException;
+import java.net.InetAddress;
 import java.net.NoRouteToHostException;
 import java.net.UnknownHostException;
 import java.time.Duration;
+import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.Locale;
 import java.util.Map;
@@ -24,13 +28,22 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 
 /**
- * Invokes target Bots via upstream {@code agentscope-extensions-a2a-client} ({@link A2aAgent}).
+ * Invokes target Bots via upstream {@code agentscope-extensions-a2a-client} ({@link A2aAgent})
+ * using Agent Card discovery ({@link AgentCardResolver} / {@link WellKnownAgentCardResolver}).
+ *
+ * <p>Target resolution order:
+ * <ol>
+ *   <li>Optional Spring {@link AgentCardResolver} bean (e.g. Nacos A2A discovery when enabled).
+ *   <li>Per-Bot base URL map ({@code builder.a2a.bot-base-urls} / {@code BUILDER_A2A_BOT_BASE_URLS})
+ *       for multi-instance or cross-server routing.
+ *   <li>Configured default base URL ({@code builder.a2a.base-url} / {@code BUILDER_A2A_BASE_URL}).
+ *   <li>Single-host fallback derived from runtime {@code server.address} / loopback address and
+ *       {@code server.port}.
+ * </ol>
  *
  * <p>Duplicate-execution guard: falls back to direct dataplane turn ONLY when the request is
- * confirmed NOT delivered (e.g. A2A URL unconfigured, AgentCard fetch unreachable, or TCP
- * connection refused before dispatch). Once {@code message/send} has been delivered, a read timeout
- * or parse error NEVER re-runs the turn; it observes the already-running session's real completion
- * status or propagates failure.
+ * confirmed NOT delivered. Once {@code message/send} has been delivered, a read timeout or parse
+ * error NEVER re-runs the turn.
  */
 @Service
 public class A2aBotClientService {
@@ -48,17 +61,106 @@ public class A2aBotClientService {
 
     private final DataplaneBotTurnBridge turnBridge;
     private final String a2aBaseUrl;
+    private final Map<String, String> botBaseUrls;
     private final String internalToken;
+    private final AgentCardResolver externalAgentCardResolver;
 
     @Autowired
     public A2aBotClientService(
             DataplaneBotTurnBridge turnBridge,
-            @Value("${builder.a2a.base-url:http://127.0.0.1:${server.port:8082}}")
-                    String a2aBaseUrl,
-            @Value("${builder.internal-token:${BUILDER_INTERNAL_TOKEN:}}") String internalToken) {
+            @Value("${builder.a2a.base-url:${BUILDER_A2A_BASE_URL:}}") String configuredBaseUrl,
+            @Value("${builder.a2a.bot-base-urls:${BUILDER_A2A_BOT_BASE_URLS:}}")
+                    String configuredBotBaseUrls,
+            @Value("${server.address:}") String serverAddress,
+            @Value("${server.port:0}") int serverPort,
+            @Value("${builder.internal-token:${BUILDER_INTERNAL_TOKEN:}}") String internalToken,
+            @Autowired(required = false) AgentCardResolver externalAgentCardResolver) {
+        this(
+                turnBridge,
+                resolveDefaultBaseUrl(configuredBaseUrl, serverAddress, serverPort),
+                parseBotBaseUrls(configuredBotBaseUrls),
+                internalToken,
+                externalAgentCardResolver);
+    }
+
+    public A2aBotClientService(
+            DataplaneBotTurnBridge turnBridge, String a2aBaseUrl, String internalToken) {
+        this(turnBridge, a2aBaseUrl, Map.of(), internalToken, null);
+    }
+
+    A2aBotClientService(
+            DataplaneBotTurnBridge turnBridge,
+            String a2aBaseUrl,
+            Map<String, String> botBaseUrls,
+            String internalToken,
+            AgentCardResolver externalAgentCardResolver) {
         this.turnBridge = turnBridge;
-        this.a2aBaseUrl = a2aBaseUrl == null ? "" : a2aBaseUrl.trim().replaceAll("/+$", "");
+        this.a2aBaseUrl = normalizeBaseUrl(a2aBaseUrl);
+        Map<String, String> cleaned = new LinkedHashMap<>();
+        if (botBaseUrls != null) {
+            botBaseUrls.forEach(
+                    (k, v) -> {
+                        if (k != null && !k.isBlank() && v != null && !v.isBlank()) {
+                            cleaned.put(k.trim(), normalizeBaseUrl(v));
+                        }
+                    });
+        }
+        this.botBaseUrls = Collections.unmodifiableMap(cleaned);
         this.internalToken = internalToken == null ? "" : internalToken.trim();
+        this.externalAgentCardResolver = externalAgentCardResolver;
+    }
+
+    String resolveTargetBaseUrl(String targetBotId) {
+        if (targetBotId != null && !targetBotId.isBlank()) {
+            String override = botBaseUrls.get(targetBotId.trim());
+            if (override != null && !override.isBlank()) {
+                return override;
+            }
+        }
+        return a2aBaseUrl;
+    }
+
+    static String resolveDefaultBaseUrl(
+            String configuredBaseUrl, String serverAddress, int serverPort) {
+        String normalized = normalizeBaseUrl(configuredBaseUrl);
+        if (!normalized.isBlank()) {
+            return normalized;
+        }
+        if (serverPort <= 0) {
+            return "";
+        }
+        String host = serverAddress == null ? "" : serverAddress.trim();
+        if (host.isEmpty() || "0.0.0.0".equals(host) || "::".equals(host)) {
+            host = InetAddress.getLoopbackAddress().getHostAddress();
+        }
+        if (host.contains(":") && !host.startsWith("[")) {
+            host = "[" + host + "]";
+        }
+        return "http://" + host + ":" + serverPort;
+    }
+
+    static Map<String, String> parseBotBaseUrls(String raw) {
+        Map<String, String> result = new LinkedHashMap<>();
+        if (raw == null || raw.isBlank()) {
+            return result;
+        }
+        for (String entry : raw.split("[,;]+")) {
+            String trimmed = entry.trim();
+            int eq = trimmed.indexOf('=');
+            if (eq <= 0 || eq >= trimmed.length() - 1) {
+                continue;
+            }
+            String key = trimmed.substring(0, eq).trim();
+            String url = normalizeBaseUrl(trimmed.substring(eq + 1));
+            if (!key.isEmpty() && !url.isEmpty()) {
+                result.put(key, url);
+            }
+        }
+        return result;
+    }
+
+    private static String normalizeBaseUrl(String raw) {
+        return raw == null ? "" : raw.trim().replaceAll("/+$", "");
     }
 
     public InvocationResult invokeTargetBot(
@@ -91,9 +193,6 @@ public class A2aBotClientService {
         } catch (DataplaneBotTurnBridge.BotTurnFailureException failure) {
             throw failure;
         } catch (Exception postDeliveryEx) {
-            // Post-delivery failure (read timeout / parse failure / server error after dispatch):
-            // NEVER re-trigger runTurn! Check if the already-delivered session turn finished or
-            // failed.
             if (isConfirmedConnectFailure(postDeliveryEx)) {
                 log.warn(
                         "A2A TCP connect failed before delivery for targetBotId={}, falling back to"
@@ -134,9 +233,6 @@ public class A2aBotClientService {
             String taskPrompt,
             Duration timeout,
             long beforeSeq) {
-        if (a2aBaseUrl.isBlank()) {
-            throw new PreDeliveryUnavailableException("A2A base URL is not configured", null);
-        }
         Map<String, String> headers = new LinkedHashMap<>();
         if (!internalToken.isBlank()) {
             headers.put(InternalTokenAuthFilter.INTERNAL_TOKEN_HEADER, internalToken);
@@ -145,17 +241,12 @@ public class A2aBotClientService {
             headers.put(ControlPlaneClient.CALLER_USER_HEADER, originatingUserId.trim());
         }
 
-        String cardPath = "/api/internal/a2a/bots/" + targetBotId + "/.well-known/agent-card.json";
-        WellKnownAgentCardResolver resolver =
-                WellKnownAgentCardResolver.builder()
-                        .baseUrl(a2aBaseUrl)
-                        .relativeCardPath(cardPath)
-                        .authHeaders(headers)
-                        .build();
+        AgentCardResolver resolver = resolveAgentCardResolver(targetBotId, headers);
 
-        // Phase 1: Confirm AgentCard is reachable BEFORE delivery.
+        // Phase 1: Discover and validate target AgentCard BEFORE delivery.
+        AgentCard discoveredCard;
         try {
-            resolver.getAgentCard(targetBotId);
+            discoveredCard = resolver.getAgentCard(targetBotId);
         } catch (Exception cardEx) {
             if (isConfirmedPreDeliveryCardFailure(cardEx)) {
                 throw new PreDeliveryUnavailableException(
@@ -163,6 +254,10 @@ public class A2aBotClientService {
             }
             throw new DataplaneBotTurnBridge.BotTurnFailureException(
                     "目标 Bot A2A Card 校验失败：" + cardEx.getMessage());
+        }
+        if (discoveredCard == null) {
+            throw new PreDeliveryUnavailableException(
+                    "Agent card discovery returned null for targetBotId=" + targetBotId, null);
         }
 
         HeaderInjectingA2AHttpClient httpClient =
@@ -178,7 +273,7 @@ public class A2aBotClientService {
         A2aAgent remote =
                 A2aAgent.builder()
                         .name(targetBotId)
-                        .agentCardResolver(resolver)
+                        .agentCard(discoveredCard)
                         .a2aAgentConfig(config)
                         .build();
 
@@ -220,6 +315,23 @@ public class A2aBotClientService {
                     text.isBlank() ? "A2A 任务执行失败 (" + taskStatus + ")" : text);
         }
         return new InvocationResult(text, taskId, contextId, true);
+    }
+
+    private AgentCardResolver resolveAgentCardResolver(
+            String targetBotId, Map<String, String> headers) {
+        if (externalAgentCardResolver != null) {
+            return externalAgentCardResolver;
+        }
+        String targetBaseUrl = resolveTargetBaseUrl(targetBotId);
+        if (targetBaseUrl.isBlank()) {
+            throw new PreDeliveryUnavailableException("A2A base URL is not configured", null);
+        }
+        String cardPath = "/api/internal/a2a/bots/" + targetBotId + "/.well-known/agent-card.json";
+        return WellKnownAgentCardResolver.builder()
+                .baseUrl(targetBaseUrl)
+                .relativeCardPath(cardPath)
+                .authHeaders(headers)
+                .build();
     }
 
     static boolean isConfirmedConnectFailure(Throwable ex) {

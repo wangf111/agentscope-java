@@ -605,4 +605,114 @@ class A2aBotDelegationTest {
         assertFalse(retried.get(), "403 unauthorized wake must NOT retry");
         assertEquals("failed", delegStatus.get());
     }
+
+    @Test
+    void a2aClientResolvesPerBotBaseUrlsAndCustomAgentCardResolver() {
+        Map<String, String> perBot =
+                A2aBotClientService.parseBotBaseUrls(
+                        "bot-remote-a=http://node-a.internal:9001/,bot-remote-b=http://node-b.internal:9002");
+        A2aBotClientService client =
+                new A2aBotClientService(
+                        null, "http://default.internal:8080", perBot, TEST_TOKEN, null);
+        assertEquals("http://node-a.internal:9001", client.resolveTargetBaseUrl("bot-remote-a"));
+        assertEquals("http://node-b.internal:9002", client.resolveTargetBaseUrl("bot-remote-b"));
+        assertEquals("http://default.internal:8080", client.resolveTargetBaseUrl("bot-local"));
+
+        // Default base URL derivation avoids hardcoded hosts and uses configured or loopback host.
+        String derived = A2aBotClientService.resolveDefaultBaseUrl("", "0.0.0.0", 9090);
+        assertTrue(derived.startsWith("http://") && derived.endsWith(":9090"), derived);
+        assertEquals(
+                "http://svc.internal:9090",
+                A2aBotClientService.resolveDefaultBaseUrl("http://svc.internal:9090/", "", 9090));
+
+        // Server controller honors configured advertisedBaseUrl when request is absent.
+        A2aBotServerController ctrl =
+                new A2aBotServerController(
+                        (id, u) -> null,
+                        (o, s, u, p, t) -> "",
+                        "http://dataplane-2.internal:8088/",
+                        8088,
+                        Duration.ofSeconds(30));
+        assertEquals(
+                "http://dataplane-2.internal:8088/api/internal/a2a/bots/bot-x",
+                ctrl.resolveEndpointUrl(null, "bot-x"));
+    }
+
+    @Test
+    void a2aClientUsesExternalAgentCardResolverWhenProvided() throws Exception {
+        String botId = "bot-discovered-1";
+        HttpServer httpServer = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        int port = httpServer.getAddress().getPort();
+        String baseUrl = "http://127.0.0.1:" + port;
+
+        A2aBotServerController controller =
+                new A2aBotServerController(
+                        (id, userId) ->
+                                botId.equals(id)
+                                        ? new A2aBotServerController.BotCardMeta(
+                                                botId, "DiscoveredBot", "Discovered via registry")
+                                        : null,
+                        (ownerId, sessionId, callerUserId, prompt, timeout) -> "discovered-ok",
+                        baseUrl,
+                        port,
+                        Duration.ofSeconds(30));
+
+        httpServer.createContext(
+                "/api/internal/a2a/bots/",
+                exchange -> {
+                    try {
+                        String id =
+                                exchange.getRequestURI()
+                                        .getPath()
+                                        .substring("/api/internal/a2a/bots/".length());
+                        String body =
+                                new String(
+                                        exchange.getRequestBody().readAllBytes(),
+                                        StandardCharsets.UTF_8);
+                        Map<String, String> hdrs = new LinkedHashMap<>();
+                        exchange.getRequestHeaders()
+                                .forEach(
+                                        (k, v) -> {
+                                            if (v != null && !v.isEmpty()) hdrs.put(k, v.get(0));
+                                        });
+                        Object resp =
+                                controller
+                                        .handleJsonRpc(id, body, hdrs, null, internalAuth())
+                                        .block();
+                        byte[] bytes =
+                                Utils.OBJECT_MAPPER
+                                        .writeValueAsString(resp)
+                                        .getBytes(StandardCharsets.UTF_8);
+                        exchange.getResponseHeaders()
+                                .add("Content-Type", "application/json; charset=utf-8");
+                        exchange.sendResponseHeaders(200, bytes.length);
+                        try (OutputStream os = exchange.getResponseBody()) {
+                            os.write(bytes);
+                        }
+                    } catch (Exception ex) {
+                        exchange.sendResponseHeaders(500, -1);
+                    }
+                });
+        httpServer.start();
+        try {
+            AgentCard registeredCard =
+                    controller.getAgentCard(botId, "user-1", null, internalAuth()).block();
+            AtomicInteger resolverCalls = new AtomicInteger();
+            io.agentscope.core.a2a.agent.card.AgentCardResolver customResolver =
+                    agentName -> {
+                        resolverCalls.incrementAndGet();
+                        return registeredCard;
+                    };
+            A2aBotClientService client =
+                    new A2aBotClientService(null, "", Map.of(), TEST_TOKEN, customResolver);
+            A2aBotClientService.InvocationResult res =
+                    client.invokeTargetBot(
+                            botId, "owner-1", "sess-1", "user-1", "hello", Duration.ofSeconds(15));
+            assertTrue(res.usedA2a());
+            assertEquals("discovered-ok", res.replyText());
+            assertEquals(1, resolverCalls.get());
+        } finally {
+            httpServer.stop(0);
+        }
+    }
 }

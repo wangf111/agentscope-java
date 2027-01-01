@@ -12,6 +12,8 @@ import io.agentscope.core.a2a.server.AgentScopeA2aServer;
 import io.agentscope.core.a2a.server.card.ConfigurableAgentCard;
 import io.agentscope.core.a2a.server.transport.TransportProperties;
 import io.agentscope.core.a2a.server.transport.jsonrpc.JsonRpcTransportWrapper;
+import java.net.InetAddress;
+import java.net.URI;
 import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
@@ -61,6 +63,7 @@ public class A2aBotServerController {
 
     private final BotCardLookup botCardLookup;
     private final DataplaneBotAgentRunner.TurnExecutor turnExecutor;
+    private final String advertisedBaseUrl;
     private final int serverPort;
     private final Duration turnTimeout;
     private final ConcurrentHashMap<String, AgentScopeA2aServer> serverCache =
@@ -70,12 +73,14 @@ public class A2aBotServerController {
     public A2aBotServerController(
             ControlPlaneClient controlPlaneClient,
             DataplaneBotTurnBridge turnBridge,
-            @Value("${server.port:8082}") int serverPort,
+            @Value("${builder.a2a.base-url:${BUILDER_A2A_BASE_URL:}}") String advertisedBaseUrl,
+            @Value("${server.port:0}") int serverPort,
             DelegationTimeoutProperties timeoutProperties) {
         this(
                 (botId, callerUserId) ->
                         lookupViaControlPlane(controlPlaneClient, botId, callerUserId),
                 turnBridge::runTurnAndAwaitReply,
+                advertisedBaseUrl,
                 serverPort,
                 timeoutProperties.stepTimeout());
     }
@@ -85,8 +90,19 @@ public class A2aBotServerController {
             DataplaneBotAgentRunner.TurnExecutor turnExecutor,
             int serverPort,
             Duration turnTimeout) {
+        this(botCardLookup, turnExecutor, "", serverPort, turnTimeout);
+    }
+
+    A2aBotServerController(
+            BotCardLookup botCardLookup,
+            DataplaneBotAgentRunner.TurnExecutor turnExecutor,
+            String advertisedBaseUrl,
+            int serverPort,
+            Duration turnTimeout) {
         this.botCardLookup = botCardLookup;
         this.turnExecutor = turnExecutor;
+        this.advertisedBaseUrl =
+                advertisedBaseUrl == null ? "" : advertisedBaseUrl.trim().replaceAll("/+$", "");
         this.serverPort = serverPort;
         this.turnTimeout = DelegationTimeoutProperties.resolveOrDefault(turnTimeout);
     }
@@ -163,10 +179,19 @@ public class A2aBotServerController {
                                     .description(meta.description())
                                     .url(endpointUrl)
                                     .build();
+                    URI uri = URI.create(endpointUrl);
+                    String host =
+                            uri.getHost() != null
+                                    ? uri.getHost()
+                                    : InetAddress.getLoopbackAddress().getHostAddress();
+                    int port =
+                            uri.getPort() > 0
+                                    ? uri.getPort()
+                                    : ("https".equalsIgnoreCase(uri.getScheme()) ? 443 : 80);
                     TransportProperties jsonRpcProps =
                             TransportProperties.builder(TransportProtocol.JSONRPC.asString())
-                                    .host("127.0.0.1")
-                                    .port(serverPort)
+                                    .host(host)
+                                    .port(port)
                                     .path("/api/internal/a2a/bots/" + meta.botId())
                                     .build();
                     return AgentScopeA2aServer.builder(runner)
@@ -176,7 +201,7 @@ public class A2aBotServerController {
                 });
     }
 
-    private String resolveEndpointUrl(ServerHttpRequest request, String botId) {
+    String resolveEndpointUrl(ServerHttpRequest request, String botId) {
         if (request != null && request.getURI() != null && request.getURI().getHost() != null) {
             String scheme =
                     request.getURI().getScheme() == null ? "http" : request.getURI().getScheme();
@@ -185,7 +210,14 @@ public class A2aBotServerController {
             String portPart = port > 0 ? ":" + port : "";
             return scheme + "://" + host + portPart + "/api/internal/a2a/bots/" + botId;
         }
-        return "http://127.0.0.1:" + serverPort + "/api/internal/a2a/bots/" + botId;
+        if (!advertisedBaseUrl.isBlank()) {
+            return advertisedBaseUrl + "/api/internal/a2a/bots/" + botId;
+        }
+        String host = InetAddress.getLoopbackAddress().getHostAddress();
+        if (host.contains(":") && !host.startsWith("[")) {
+            host = "[" + host + "]";
+        }
+        return "http://" + host + ":" + serverPort + "/api/internal/a2a/bots/" + botId;
     }
 
     private BotCardMeta requireVisibleBot(String botId, String callerUserId) {
