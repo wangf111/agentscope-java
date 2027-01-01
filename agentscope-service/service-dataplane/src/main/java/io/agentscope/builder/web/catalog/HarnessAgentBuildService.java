@@ -140,6 +140,15 @@ public class HarnessAgentBuildService {
             executeTimeoutGuardMiddleware =
                     new io.agentscope.builder.web.toolbus.ExecuteTimeoutGuardMiddleware();
 
+    private io.agentscope.builder.web.toolbus.SessionWorkspacePathMiddleware
+            sessionWorkspacePathMiddleware;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setSessionWorkspacePathMiddleware(
+            io.agentscope.builder.web.toolbus.SessionWorkspacePathMiddleware middleware) {
+        this.sessionWorkspacePathMiddleware = middleware;
+    }
+
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     public void setExecuteTimeoutGuardMiddleware(
             io.agentscope.builder.web.toolbus.ExecuteTimeoutGuardMiddleware middleware) {
@@ -595,6 +604,9 @@ public class HarnessAgentBuildService {
         b.middleware(new ToolNotificationMiddleware(toolEventBus));
         b.middleware(toolConfirmationMiddleware);
         b.middleware(executeTimeoutGuardMiddleware);
+        if (sessionWorkspacePathMiddleware != null) {
+            b.middleware(sessionWorkspacePathMiddleware);
+        }
         b.middleware(new TurnModelOverrideMiddleware());
         if (sandboxToolTokenService != null) {
             b.middleware(
@@ -868,7 +880,7 @@ public class HarnessAgentBuildService {
         var environment =
                 resolved.environment() != null ? resolved.environment() : spec.environment();
         if (environment != null) {
-            environmentSpecFactory.applyEnvironment(b, environment);
+            environmentSpecFactory.applyEnvironment(b, environment, workspace);
             String sandboxToolToken =
                     sandboxToolTokenService == null
                             ? null
@@ -880,7 +892,7 @@ public class HarnessAgentBuildService {
             io.agentscope.builder.web.managed.ForkDockerSandboxSupport.apply(
                     b, environment, workspace, sandboxToolToken);
         } else {
-            environmentSpecFactory.applyAgentSandboxFields(b, null, null);
+            environmentSpecFactory.applyAgentSandboxFields(b, null, null, workspace);
         }
 
         var filesystems =
