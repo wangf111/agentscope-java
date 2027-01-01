@@ -2908,8 +2908,9 @@ function Detail({
                       setArtifactName(item.path);
                       setArtifactPreview(text);
                     }}
+                    title={item.path}
                   >
-                    {item.kind === "outbox" ? "产物" : "输入"} · {item.path}
+                    {item.kind === "outbox" ? "产物" : "输入"} · {item.name || item.path}
                   </button>
                   <button
                     type="button"
