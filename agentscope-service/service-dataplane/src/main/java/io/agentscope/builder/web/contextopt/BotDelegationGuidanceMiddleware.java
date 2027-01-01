@@ -92,38 +92,108 @@ public class BotDelegationGuidanceMiddleware implements MiddlewareBase {
         return 3;
     }
 
+    /** RuntimeContext key holding why system delegation guidance was skipped. */
+    public static final String SKIP_CONTEXT_KEY = "delegation_guidance_skipped";
+
+    public static final String SKIP_QUERY_FAILED = "query_failed";
+    public static final String SKIP_NO_COLLABORATORS = "no_collaborators";
+
+    enum AvailableBotsDecision {
+        NESTED,
+        HAS_COLLABORATORS,
+        NO_COLLABORATORS,
+        QUERY_FAILED
+    }
+
+    /**
+     * Shared collaborator check. A Bot counts only when its {@code name} is non-blank, matching
+     * {@link BotRulesTailReminderMiddleware}.
+     */
+    static boolean hasNamedCollaborator(JsonNode bots) {
+        if (bots == null || !bots.isArray()) {
+            return false;
+        }
+        for (JsonNode b : bots) {
+            if (b != null && !b.path("name").asText("").trim().isEmpty()) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    static AvailableBotsDecision classifyAvailableBots(String raw) {
+        if (raw == null || raw.isBlank()) {
+            return AvailableBotsDecision.QUERY_FAILED;
+        }
+        try {
+            JsonNode root = MAPPER.readTree(raw);
+            if (root == null || !root.isObject()) {
+                return AvailableBotsDecision.QUERY_FAILED;
+            }
+            if (root.path("nested").asBoolean(false)) {
+                return AvailableBotsDecision.NESTED;
+            }
+            JsonNode bots = root.get("bots");
+            if (bots == null || !bots.isArray()) {
+                return AvailableBotsDecision.QUERY_FAILED;
+            }
+            return hasNamedCollaborator(bots)
+                    ? AvailableBotsDecision.HAS_COLLABORATORS
+                    : AvailableBotsDecision.NO_COLLABORATORS;
+        } catch (Exception ignored) {
+            return AvailableBotsDecision.QUERY_FAILED;
+        }
+    }
+
     @Override
     public Mono<String> onSystemPrompt(Agent agent, RuntimeContext ctx, String currentPrompt) {
         String base = currentPrompt == null ? "" : currentPrompt;
         if (base.contains(SECTION_HEADER)) {
             return Mono.just(base);
         }
-        String block = buildGuidanceBlock();
+        String raw = null;
+        boolean queryFailed = false;
+        try {
+            raw = availableBotsSupplier.get();
+        } catch (Exception ignored) {
+            queryFailed = true;
+        }
+        AvailableBotsDecision decision =
+                queryFailed ? AvailableBotsDecision.QUERY_FAILED : classifyAvailableBots(raw);
+        recordSkip(ctx, decision);
+        if (decision == AvailableBotsDecision.QUERY_FAILED
+                || decision == AvailableBotsDecision.NO_COLLABORATORS) {
+            return Mono.just(base);
+        }
+        String block =
+                decision == AvailableBotsDecision.NESTED
+                        ? NESTED_GUIDANCE.trim()
+                        : buildCollaboratorGuidance(raw);
+        if (block == null || block.isBlank()) {
+            return Mono.just(base);
+        }
         if (base.isBlank()) {
             return Mono.just(block);
         }
         return Mono.just(base + "\n\n" + block);
     }
 
-    private String buildGuidanceBlock() {
-        String raw = null;
-        try {
-            raw = availableBotsSupplier.get();
-        } catch (Exception ignored) {
-            // Fall back to static guidance when control plane is temporarily unreachable.
+    private static void recordSkip(RuntimeContext ctx, AvailableBotsDecision decision) {
+        if (ctx == null) {
+            return;
         }
-        if (raw == null || raw.isBlank()) {
-            return GUIDANCE.trim();
+        if (decision == AvailableBotsDecision.QUERY_FAILED) {
+            ctx.put(SKIP_CONTEXT_KEY, SKIP_QUERY_FAILED);
+        } else if (decision == AvailableBotsDecision.NO_COLLABORATORS) {
+            ctx.put(SKIP_CONTEXT_KEY, SKIP_NO_COLLABORATORS);
+        } else {
+            ctx.put(SKIP_CONTEXT_KEY, null);
         }
+    }
+
+    private String buildCollaboratorGuidance(String raw) {
         try {
-            JsonNode root = MAPPER.readTree(raw);
-            if (root.path("nested").asBoolean(false)) {
-                return NESTED_GUIDANCE.trim();
-            }
-            JsonNode bots = root.path("bots");
-            if (!bots.isArray() || bots.isEmpty()) {
-                return GUIDANCE.trim();
-            }
+            JsonNode bots = MAPPER.readTree(raw).path("bots");
             List<String> lines = new ArrayList<>();
             lines.add(GUIDANCE.trim());
             lines.add("");
@@ -134,14 +204,16 @@ public class BotDelegationGuidanceMiddleware implements MiddlewareBase {
                 String id = b.path("botId").asText("").trim();
                 String name = b.path("name").asText("").trim();
                 String desc = b.path("description").asText("").trim();
-                if (id.isEmpty() && name.isEmpty()) continue;
+                if (name.isEmpty()) {
+                    continue;
+                }
                 String duty = desc.isEmpty() ? "（未填写职责简介）" : desc;
                 lines.add("- " + name + "（botId=" + id + "）：" + duty);
                 count++;
             }
             return String.join("\n", lines);
         } catch (Exception ignored) {
-            return GUIDANCE.trim();
+            return "";
         }
     }
 }

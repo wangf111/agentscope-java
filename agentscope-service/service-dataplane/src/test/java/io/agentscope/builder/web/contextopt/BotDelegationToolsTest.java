@@ -1,8 +1,10 @@
 package io.agentscope.builder.web.contextopt;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import io.agentscope.core.agent.RuntimeContext;
 import java.util.ArrayList;
 import java.util.List;
 import org.junit.jupiter.api.Test;
@@ -68,7 +70,9 @@ class BotDelegationToolsTest {
 
     @Test
     void guidanceIsStableAndAppendedOnce() {
-        BotDelegationGuidanceMiddleware mw = new BotDelegationGuidanceMiddleware();
+        BotDelegationGuidanceMiddleware mw =
+                new BotDelegationGuidanceMiddleware(
+                        () -> "{\"nested\":false,\"bots\":[{\"botId\":\"b1\",\"name\":\"Dev\"}]}");
         String once = mw.onSystemPrompt(null, null, "base").block();
         assertTrue(once.contains("delegate_to_bot"));
         String twice = mw.onSystemPrompt(null, null, once).block();
@@ -103,5 +107,63 @@ class BotDelegationToolsTest {
         String out = mw.onSystemPrompt(null, null, "base").block();
         assertTrue(out.contains("被派活子会话"));
         assertTrue(out.contains("禁止在本子会话中再次调用 delegate_to_bot"));
+    }
+
+    @Test
+    void guidanceSkippedWhenNoNamedCollaborator() {
+        BotDelegationGuidanceMiddleware mw =
+                new BotDelegationGuidanceMiddleware(() -> "{\"nested\":false,\"bots\":[]}");
+        RuntimeContext ctx = RuntimeContext.builder().sessionId("solo").build();
+        String out = mw.onSystemPrompt(null, ctx, "base").block();
+        assertEquals("base", out);
+        assertEquals(
+                BotDelegationGuidanceMiddleware.SKIP_NO_COLLABORATORS,
+                ctx.get(BotDelegationGuidanceMiddleware.SKIP_CONTEXT_KEY));
+
+        BotDelegationGuidanceMiddleware unnamed =
+                new BotDelegationGuidanceMiddleware(
+                        () -> "{\"nested\":false,\"bots\":[{\"botId\":\"b1\",\"name\":\"\"}]}");
+        String unnamedOut = unnamed.onSystemPrompt(null, null, "base").block();
+        assertEquals("base", unnamedOut);
+    }
+
+    @Test
+    void guidanceSkippedWhenCollaboratorQueryFails() {
+        BotDelegationGuidanceMiddleware missing = new BotDelegationGuidanceMiddleware(() -> null);
+        RuntimeContext ctx = RuntimeContext.builder().sessionId("fail").build();
+        assertEquals("base", missing.onSystemPrompt(null, ctx, "base").block());
+        assertEquals(
+                BotDelegationGuidanceMiddleware.SKIP_QUERY_FAILED,
+                ctx.get(BotDelegationGuidanceMiddleware.SKIP_CONTEXT_KEY));
+
+        BotDelegationGuidanceMiddleware broken =
+                new BotDelegationGuidanceMiddleware(
+                        () -> {
+                            throw new IllegalStateException("unavailable");
+                        });
+        RuntimeContext ctx2 = RuntimeContext.builder().sessionId("fail2").build();
+        assertEquals("base", broken.onSystemPrompt(null, ctx2, "base").block());
+        assertEquals(
+                BotDelegationGuidanceMiddleware.SKIP_QUERY_FAILED,
+                ctx2.get(BotDelegationGuidanceMiddleware.SKIP_CONTEXT_KEY));
+
+        BotDelegationGuidanceMiddleware errorBody =
+                new BotDelegationGuidanceMiddleware(
+                        () -> "{\"error\":\"delegation control plane unavailable\"}");
+        RuntimeContext ctx3 = RuntimeContext.builder().sessionId("fail3").build();
+        assertEquals("base", errorBody.onSystemPrompt(null, ctx3, "base").block());
+        assertEquals(
+                BotDelegationGuidanceMiddleware.SKIP_QUERY_FAILED,
+                ctx3.get(BotDelegationGuidanceMiddleware.SKIP_CONTEXT_KEY));
+    }
+
+    @Test
+    void nestedSessionKeepsNoRedelegateGuidance() {
+        BotDelegationGuidanceMiddleware mw =
+                new BotDelegationGuidanceMiddleware(() -> "{\"nested\":true,\"bots\":[]}");
+        RuntimeContext ctx = RuntimeContext.builder().sessionId("child").build();
+        String out = mw.onSystemPrompt(null, ctx, "base").block();
+        assertTrue(out.contains("禁止在本子会话中再次调用 delegate_to_bot"));
+        assertNull(ctx.get(BotDelegationGuidanceMiddleware.SKIP_CONTEXT_KEY));
     }
 }

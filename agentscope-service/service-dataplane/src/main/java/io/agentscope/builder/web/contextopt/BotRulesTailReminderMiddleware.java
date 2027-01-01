@@ -181,7 +181,7 @@ public class BotRulesTailReminderMiddleware implements MiddlewareBase {
                 JsonNode root = MAPPER.readTree(raw);
                 nested = root.path("nested").asBoolean(false);
                 JsonNode bots = root.path("bots");
-                if (!nested && bots.isArray()) {
+                if (!nested && BotDelegationGuidanceMiddleware.hasNamedCollaborator(bots)) {
                     for (JsonNode b : bots) {
                         if (collabLines.size() >= 6) break;
                         String name = b.path("name").asText("").trim();

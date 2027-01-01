@@ -170,4 +170,84 @@ class ModelRequestStructureOtelMiddlewareTest {
             GlobalOpenTelemetry.resetForTest();
         }
     }
+
+    @Test
+    void recordsDelegationGuidanceSkipReasonsWithoutRawText(@TempDir Path tmp) throws Exception {
+        Path logFile = tmp.resolve("otel-skip.jsonl");
+        OtelStructureLogExporter exporter = new OtelStructureLogExporter(true, logFile.toString());
+        GlobalOpenTelemetry.resetForTest();
+        try (SdkTracerProvider provider =
+                SdkTracerProvider.builder()
+                        .addSpanProcessor(SimpleSpanProcessor.create(exporter))
+                        .build()) {
+            OpenTelemetrySdk.builder().setTracerProvider(provider).buildAndRegisterGlobal();
+            Model fakeModel = mock(Model.class);
+            when(fakeModel.getModelName()).thenReturn("deepseek-v4-flash");
+            ModelRequestStructureOtelMiddleware otel =
+                    new ModelRequestStructureOtelMiddleware("sess-skip", "agent-skip");
+
+            RuntimeContext emptyCtx = RuntimeContext.builder().sessionId("sess-skip").build();
+            String emptyPrompt =
+                    new BotDelegationGuidanceMiddleware(() -> "{\"nested\":false,\"bots\":[]}")
+                            .onSystemPrompt(null, emptyCtx, "PERSONA_SECRET")
+                            .block();
+            assertEquals("PERSONA_SECRET", emptyPrompt);
+            callOtel(otel, fakeModel, emptyCtx, emptyPrompt);
+
+            RuntimeContext failCtx = RuntimeContext.builder().sessionId("sess-skip").build();
+            String failPrompt =
+                    new BotDelegationGuidanceMiddleware(() -> null)
+                            .onSystemPrompt(null, failCtx, "PERSONA_SECRET")
+                            .block();
+            assertEquals("PERSONA_SECRET", failPrompt);
+            callOtel(otel, fakeModel, failCtx, failPrompt);
+
+            RuntimeContext collabCtx = RuntimeContext.builder().sessionId("sess-skip").build();
+            String collabPrompt =
+                    new BotDelegationGuidanceMiddleware(
+                                    () ->
+                                            "{\"nested\":false,\"bots\":[{\"botId\":\"b1\",\"name\":\"Dev\"}]}")
+                            .onSystemPrompt(null, collabCtx, "PERSONA_SECRET")
+                            .block();
+            assertTrue(collabPrompt.contains("1对1 后台协作"));
+            callOtel(otel, fakeModel, collabCtx, collabPrompt);
+
+            String jsonl = Files.readString(logFile);
+            assertTrue(
+                    jsonl.contains(
+                            "\"agentscope.structure.delegation_guidance_skipped\":\"no_collaborators\""),
+                    jsonl);
+            assertTrue(
+                    jsonl.contains(
+                            "\"agentscope.structure.delegation_guidance_skipped\":\"query_failed\""),
+                    jsonl);
+            assertTrue(jsonl.contains("delegation_guidance"), jsonl);
+            assertFalse(jsonl.contains("PERSONA_SECRET"));
+        } finally {
+            GlobalOpenTelemetry.resetForTest();
+        }
+    }
+
+    private static void callOtel(
+            ModelRequestStructureOtelMiddleware otel,
+            Model fakeModel,
+            RuntimeContext ctx,
+            String systemPrompt) {
+        Msg system =
+                Msg.builder()
+                        .role(MsgRole.SYSTEM)
+                        .content(TextBlock.builder().text(systemPrompt).build())
+                        .build();
+        otel.onModelCall(
+                        mock(Agent.class),
+                        ctx,
+                        new ModelCallInput(
+                                List.of(system),
+                                List.of(),
+                                GenerateOptions.builder().build(),
+                                fakeModel),
+                        in -> Flux.just(new ModelCallEndEvent("reply-skip", null)))
+                .collectList()
+                .block();
+    }
 }

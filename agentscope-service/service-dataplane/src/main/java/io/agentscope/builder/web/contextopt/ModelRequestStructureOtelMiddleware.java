@@ -134,12 +134,13 @@ public class ModelRequestStructureOtelMiddleware extends OtelTracingMiddleware {
                                                     reactor.util.context.Context.of(ctxView),
                                                     Context.current());
                                     Span span = Span.fromContext(otelCtx);
-                                    enrichSpan(span, inner, reqIdx, pre);
+                                    enrichSpan(span, inner, reqIdx, pre, ctx);
                                     return next.apply(inner);
                                 }));
     }
 
-    private void enrichSpan(Span span, ModelCallInput input, int reqIdx, PreSample pre) {
+    private void enrichSpan(
+            Span span, ModelCallInput input, int reqIdx, PreSample pre, RuntimeContext ctx) {
         if (span == null || !span.isRecording() || input == null) {
             return;
         }
@@ -208,6 +209,12 @@ public class ModelRequestStructureOtelMiddleware extends OtelTracingMiddleware {
         span.setAttribute("agentscope.structure.post_compaction_messages", (long) postMsgs);
         span.setAttribute("agentscope.structure.post_compaction_est_tokens", (long) postTokens);
         span.setAttribute("agentscope.structure.compaction_triggered", compacted);
+        if (ctx != null) {
+            Object skipped = ctx.get(BotDelegationGuidanceMiddleware.SKIP_CONTEXT_KEY);
+            if (skipped instanceof String reason && !reason.isBlank()) {
+                span.setAttribute("agentscope.structure.delegation_guidance_skipped", reason);
+            }
+        }
     }
 
     private static void detectSystemSegments(String text, Set<String> out) {
