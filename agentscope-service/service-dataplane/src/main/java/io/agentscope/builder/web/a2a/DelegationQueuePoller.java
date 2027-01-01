@@ -289,7 +289,8 @@ public class DelegationQueuePoller {
                         : List.of();
         Map<String, String> beforeSnap =
                 artifactHandoff != null
-                        ? artifactHandoff.snapshotWorkspace(sessionOwnerId, scopeSessionId)
+                        ? artifactHandoff.snapshotWorkspace(
+                                sessionOwnerId, scopeSessionId, targetBotId)
                         : Map.of();
 
         String effectivePrompt = buildStepPrompt(taskText, delivered);
@@ -322,7 +323,12 @@ public class DelegationQueuePoller {
         List<String> produced =
                 artifactHandoff != null
                         ? artifactHandoff.collectAndUploadArtifacts(
-                                delegationId, stepId, sessionOwnerId, scopeSessionId, beforeSnap)
+                                delegationId,
+                                stepId,
+                                sessionOwnerId,
+                                scopeSessionId,
+                                beforeSnap,
+                                targetBotId)
                         : List.of();
 
         String summary = reply;

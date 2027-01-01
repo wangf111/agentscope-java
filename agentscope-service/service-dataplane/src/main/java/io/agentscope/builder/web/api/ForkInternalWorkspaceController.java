@@ -112,6 +112,7 @@ public class ForkInternalWorkspaceController {
                                     item.put("path", relative.toString().replace('\\', '/'));
                                     item.put("kind", "outbox");
                                     item.put("size", size);
+                                    item.put("sha256", sha256Hex(file));
                                     item.put(
                                             "updated_at",
                                             Files.getLastModifiedTime(file).toMillis() / 1000.0);
@@ -204,6 +205,15 @@ public class ForkInternalWorkspaceController {
                                                 authority.getAuthority()))) {
             throw new ResponseStatusException(
                     HttpStatus.FORBIDDEN, "Internal control-plane authentication is required");
+        }
+    }
+
+    static String sha256Hex(Path file) {
+        try {
+            java.security.MessageDigest md = java.security.MessageDigest.getInstance("SHA-256");
+            return java.util.HexFormat.of().formatHex(md.digest(Files.readAllBytes(file)));
+        } catch (Exception ex) {
+            return "";
         }
     }
 }

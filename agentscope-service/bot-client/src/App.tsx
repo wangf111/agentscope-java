@@ -81,6 +81,39 @@ import { BotAvatarPicker } from "./BotFacePicker";
 import { encodeBotAvatar, resolveBotAvatar, type BotAvatarSpec } from "./botAvatarSpec";
 import { useStickToBottom } from "./stickToBottom";
 
+
+function fileNameOf(path?: string) {
+  const value = String(path || "");
+  const parts = value.split("/").filter(Boolean);
+  return parts.length ? parts[parts.length - 1] : value;
+}
+
+function dirNameOf(path?: string) {
+  const value = String(path || "");
+  const idx = value.lastIndexOf("/");
+  return idx > 0 ? value.slice(0, idx) : "";
+}
+
+function dedupeArtifacts(artifacts: any[] | null | undefined) {
+  const items = Array.isArray(artifacts) ? artifacts : [];
+  const best = new Map<string, any>();
+  const order: string[] = [];
+  for (const item of items) {
+    const hash = String(item?.sha256 || "");
+    const key = hash ? "sha:" + hash : "path:" + String(item?.path || item?.name || "");
+    const prev = best.get(key);
+    if (!prev) {
+      best.set(key, item);
+      order.push(key);
+      continue;
+    }
+    const prevPath = String(prev.path || prev.name || "");
+    const nextPath = String(item.path || item.name || "");
+    if (nextPath.length < prevPath.length) best.set(key, item);
+  }
+  return order.map((key) => best.get(key));
+}
+
 function confirmationBlocks(content: unknown): ToolConfirmationBlock[] {
   if (!Array.isArray(content)) return [];
   return content.filter(
@@ -2879,8 +2912,8 @@ function Detail({
         {tab === "产物" ? (
           <div className="block">
             <h3>工作区产物</h3>
-            {(detail?.artifacts || []).length ? (
-              (detail?.artifacts || []).map((item: any) => (
+            {dedupeArtifacts(detail?.artifacts).length ? (
+              dedupeArtifacts(detail?.artifacts).map((item: any) => (
                 <div className="artifact-item-row" key={item.path}>
                   <button
                     type="button"
@@ -2908,9 +2941,12 @@ function Detail({
                       setArtifactName(item.path);
                       setArtifactPreview(text);
                     }}
-                    title={item.path}
+                    title={item.path || item.name}
                   >
-                    {item.kind === "outbox" ? "产物" : "输入"} · {item.path || item.name}
+                    <span className="artifact-item-name">{item.name || fileNameOf(item.path)}</span>
+                    {dirNameOf(item.path) ? (
+                      <span className="artifact-item-dir">{dirNameOf(item.path)}</span>
+                    ) : null}
                   </button>
                   <button
                     type="button"

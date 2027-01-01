@@ -13,6 +13,7 @@ import io.a2a.util.Utils;
 import io.agentscope.builder.control.ControlPlaneClient;
 import io.agentscope.builder.web.auth.InternalTokenAuthFilter;
 import io.agentscope.builder.web.managed.DataSessionService;
+import io.agentscope.builder.web.managed.SessionEventDto;
 import io.agentscope.builder.web.managed.service.SessionEventLog;
 import io.agentscope.builder.web.workspace.SharedWorkspacePaths;
 import java.io.OutputStream;
@@ -505,8 +506,9 @@ class A2aBotDelegationTest {
                         "Handle Agent execute error: java.lang.RuntimeException: boom"));
 
         DelegationTimeoutProperties props = new DelegationTimeoutProperties();
-        assertEquals(Duration.ofSeconds(420), props.stepTimeout());
-        assertEquals(Duration.ofSeconds(420), DelegationTimeoutProperties.resolveOrDefault(null));
+        assertEquals(Duration.ofSeconds(3600), props.stepTimeout());
+        assertEquals(Duration.ofSeconds(600), props.inactivityTimeout());
+        assertEquals(Duration.ofSeconds(3600), DelegationTimeoutProperties.resolveOrDefault(null));
 
         List<String> apiCalls = new ArrayList<>();
         DelegationQueuePoller poller =
@@ -780,8 +782,8 @@ class A2aBotDelegationTest {
     }
 
     @Test
-    void collectsReportReferencedByTranscriptOutsideWorkspaceAndIgnoresUnchangedOnes(
-            @TempDir Path tempDir) throws Exception {
+    void doesNotCollectTranscriptReferencedFilesOutsideSessionWorkspace(@TempDir Path tempDir)
+            throws Exception {
         SharedWorkspacePaths paths = new SharedWorkspacePaths(tempDir);
         List<Map<String, Object>> stored = new ArrayList<>();
         DelegationArtifactHandoffService handoff =
@@ -829,9 +831,10 @@ class A2aBotDelegationTest {
             List<String> up =
                     handoff.collectAndUploadArtifacts(
                             "dlg_t", "dls_t", "user-1", "sess-review", before);
-            assertTrue(up.contains("deliverables/" + tag + "-report.md"), up.toString());
+            assertFalse(up.contains("deliverables/" + tag + "-report.md"), up.toString());
             assertFalse(up.contains("deliverables/" + tag + "-stale.md"), up.toString());
             assertFalse(up.contains("deliverables/" + tag + "-unreferenced.md"), up.toString());
+            assertTrue(up.stream().noneMatch(x -> x.contains(tag)), up.toString());
         } finally {
             Files.deleteIfExists(report);
             Files.deleteIfExists(stale);
@@ -901,9 +904,9 @@ class A2aBotDelegationTest {
                 handoff.collectAndUploadArtifacts("dlg_1", "dls_2", "user-1", "sess-qa", before2);
 
         assertTrue(up1.contains("text_stats.py"), up1.toString());
-        assertTrue(up1.contains("deliverables/proj/text_stats.py"), up1.toString());
-        assertTrue(up1.contains("deliverables/proj/tests/test_text_stats.py"), up1.toString());
-        assertTrue(up1.contains("deliverables/proj/sample.txt"), up1.toString());
+        assertFalse(up1.contains("deliverables/proj/text_stats.py"), up1.toString());
+        assertFalse(up1.contains("deliverables/proj/tests/test_text_stats.py"), up1.toString());
+        assertFalse(up1.contains("deliverables/proj/sample.txt"), up1.toString());
         assertFalse(up1.contains("deliverables/shared_project/old.txt"), up1.toString());
         assertTrue(up1.stream().noneMatch(p -> p.contains("__pycache__")), up1.toString());
         assertTrue(up1.stream().noneMatch(p -> p.contains("leak.txt")), up1.toString());
@@ -915,14 +918,211 @@ class A2aBotDelegationTest {
                 handoff.materializeChainArtifacts("chain_1", "user-1", "sess-coord", false);
         Path coord = paths.resolveSessionDataPath("user-1", "sess-coord");
         assertEquals("session-copy\n", Files.readString(coord.resolve("text_stats.py")));
-        assertEquals(
-                "dev-code\n", Files.readString(coord.resolve("deliverables/proj/text_stats.py")));
-        assertEquals(
-                "dev-test\n",
-                Files.readString(coord.resolve("deliverables/proj/tests/test_text_stats.py")));
-        assertEquals("sample\n", Files.readString(coord.resolve("deliverables/proj/sample.txt")));
+        assertFalse(Files.exists(coord.resolve("deliverables/proj/text_stats.py")));
+        assertFalse(Files.exists(coord.resolve("deliverables/proj/tests/test_text_stats.py")));
+        assertFalse(Files.exists(coord.resolve("deliverables/proj/sample.txt")));
         assertEquals("verify\n", Files.readString(coord.resolve("proj/verify.py")));
         assertEquals("# report\n", Files.readString(coord.resolve("verify_report.md")));
-        assertTrue(synced.size() >= 6, synced.toString());
+        assertTrue(synced.size() >= 3, synced.toString());
+    }
+
+    @Test
+    void doesNotCollectConcurrentFileFromAnotherSessionOrSharedRoot(@TempDir Path tempDir)
+            throws Exception {
+        SharedWorkspacePaths paths = new SharedWorkspacePaths(tempDir);
+        List<Map<String, Object>> stored = new ArrayList<>();
+        DelegationArtifactHandoffService handoff =
+                new DelegationArtifactHandoffService(
+                        (method, path, body) -> {
+                            if ("POST".equals(method) && path.endsWith("/artifacts")) {
+                                @SuppressWarnings("unchecked")
+                                Map<String, Object> m = (Map<String, Object>) body;
+                                @SuppressWarnings("unchecked")
+                                List<Map<String, Object>> items =
+                                        (List<Map<String, Object>>) m.get("items");
+                                stored.addAll(items);
+                            }
+                            return "{\"items\":[]}";
+                        },
+                        paths);
+        Path mine = paths.resolveSessionDataPath("user-1", "sess-mine");
+        Path other = paths.resolveSessionDataPath("user-2", "sess-other");
+        Files.createDirectories(mine);
+        Files.createDirectories(other);
+        Map<String, String> before = handoff.snapshotWorkspace("user-1", "sess-mine");
+        Files.writeString(mine.resolve("mine.py"), "mine\n");
+        Files.createDirectories(mine.resolve("tests"));
+        Files.writeString(mine.resolve("tests").resolve("test_mine.py"), "test\n");
+        Files.writeString(other.resolve("foreign.py"), "foreign\n");
+        Files.writeString(tempDir.resolve("shared-concurrent.txt"), "shared\n");
+        List<String> up =
+                handoff.collectAndUploadArtifacts(
+                        "dlg_iso", "dls_iso", "user-1", "sess-mine", before);
+        assertTrue(up.contains("mine.py"), up.toString());
+        assertTrue(up.contains("tests/test_mine.py"), up.toString());
+        assertTrue(up.stream().noneMatch(x -> x.contains("foreign")), up.toString());
+        assertTrue(up.stream().noneMatch(x -> x.contains("shared-concurrent")), up.toString());
+    }
+
+    @Test
+    void collectsConfiguredExtraRootChangesButNotUnchangedOrForeignFiles(@TempDir Path tempDir)
+            throws Exception {
+        SharedWorkspacePaths paths = new SharedWorkspacePaths(tempDir);
+        Path extra = Files.createDirectories(tempDir.resolve("repos/app"));
+        Path otherRepo = Files.createDirectories(tempDir.resolve("repos/other"));
+        Files.writeString(extra.resolve("keep.java"), "old\n");
+        DelegationArtifactHandoffService handoff =
+                new DelegationArtifactHandoffService(
+                        (method, path, body) -> "{\"items\":[]}", paths);
+        handoff.setExtraWorkRoots(extra.toString(), "bot-dev=" + extra);
+        Path mine = paths.resolveSessionDataPath("user-1", "sess-mine");
+        Files.createDirectories(mine);
+        Map<String, String> before = handoff.snapshotWorkspace("user-1", "sess-mine", "bot-dev");
+        Files.writeString(mine.resolve("main.py"), "main\n");
+        Files.createDirectories(mine.resolve("tests"));
+        Files.writeString(mine.resolve("tests/test_main.py"), "test\n");
+        Files.writeString(extra.resolve("changed.java"), "new\n");
+        Files.writeString(otherRepo.resolve("foreign.java"), "foreign\n");
+        Files.writeString(tempDir.resolve("shared-concurrent.txt"), "shared\n");
+        List<String> uploaded =
+                handoff.collectAndUploadArtifacts(
+                        "dlg_extra", "step_extra", "user-1", "sess-mine", before, "bot-dev");
+        assertTrue(uploaded.contains("main.py"), uploaded.toString());
+        assertTrue(uploaded.contains("tests/test_main.py"), uploaded.toString());
+        assertTrue(
+                uploaded.stream().anyMatch(x -> x.endsWith("changed.java")), uploaded.toString());
+        assertTrue(uploaded.stream().noneMatch(x -> x.contains("keep.java")), uploaded.toString());
+        assertTrue(
+                uploaded.stream().noneMatch(x -> x.contains("foreign.java")), uploaded.toString());
+        assertTrue(
+                uploaded.stream().noneMatch(x -> x.contains("shared-concurrent")),
+                uploaded.toString());
+
+        DelegationArtifactHandoffService none =
+                new DelegationArtifactHandoffService(
+                        (method, path, body) -> "{\"items\":[]}", paths);
+        Map<String, String> beforeNone = none.snapshotWorkspace("user-1", "sess-mine");
+        Files.writeString(extra.resolve("later.java"), "later\n");
+        List<String> without =
+                none.collectAndUploadArtifacts(
+                        "dlg_none", "step_none", "user-1", "sess-mine", beforeNone);
+        assertTrue(without.stream().noneMatch(x -> x.contains("later.java")), without.toString());
+    }
+
+    @Test
+    void inactivityAndAbsoluteStepTimeoutsAreIndependent() throws Exception {
+        DelegationTimeoutProperties props =
+                new DelegationTimeoutProperties(
+                        250L,
+                        5_000L,
+                        Map.of(
+                                "bot-long",
+                                new DelegationTimeoutProperties.Limits(
+                                        Duration.ofMillis(400), Duration.ofSeconds(8))));
+        assertEquals(Duration.ofMillis(250), props.inactivityTimeout());
+        assertEquals(Duration.ofMillis(400), props.limitsFor("bot-long").inactivity());
+
+        SessionEventLog silentLog = org.mockito.Mockito.mock(SessionEventLog.class);
+        org.mockito.Mockito.when(silentLog.list("sess-silent", null)).thenReturn(List.of());
+        DataplaneBotTurnBridge silent =
+                new DataplaneBotTurnBridge(
+                        org.mockito.Mockito.mock(DataSessionService.class), silentLog);
+        silent.setTimeoutProperties(props);
+        long silentStart = System.nanoTime();
+        DataplaneBotTurnBridge.BotTurnTimeoutException silentEx =
+                assertThrows(
+                        DataplaneBotTurnBridge.BotTurnTimeoutException.class,
+                        () ->
+                                silent.awaitExistingTurnCompletion(
+                                        "sess-silent", 0L, Duration.ofSeconds(5)));
+        long silentMs = (System.nanoTime() - silentStart) / 1_000_000L;
+        assertTrue(silentEx.getMessage().contains("无新事件"), silentEx.getMessage());
+        assertTrue(silentMs < 2_000L, "silent took " + silentMs);
+
+        java.util.concurrent.atomic.AtomicLong seq = new java.util.concurrent.atomic.AtomicLong(1);
+        long activeStart = System.currentTimeMillis();
+        SessionEventLog activeLog = org.mockito.Mockito.mock(SessionEventLog.class);
+        org.mockito.Mockito.when(activeLog.list("sess-active", null))
+                .thenAnswer(
+                        inv -> {
+                            long elapsed = System.currentTimeMillis() - activeStart;
+                            List<SessionEventDto> events = new ArrayList<>();
+                            long n = Math.max(1L, elapsed / 80L);
+                            for (long i = 1; i <= n; i++) {
+                                events.add(
+                                        new SessionEventDto(
+                                                "e" + i,
+                                                "sess-active",
+                                                i,
+                                                "agent.delta",
+                                                Map.of("text", "tick"),
+                                                null,
+                                                System.currentTimeMillis()));
+                            }
+                            if (elapsed > 700L) {
+                                events.add(
+                                        new SessionEventDto(
+                                                "done",
+                                                "sess-active",
+                                                n + 1,
+                                                io.agentscope.builder.web.managed.SessionEventTypes
+                                                        .SESSION_STATUS_IDLE,
+                                                Map.of(),
+                                                null,
+                                                System.currentTimeMillis()));
+                            }
+                            seq.set(n);
+                            return events;
+                        });
+        DataplaneBotTurnBridge active =
+                new DataplaneBotTurnBridge(
+                        org.mockito.Mockito.mock(DataSessionService.class), activeLog);
+        active.setTimeoutProperties(props);
+        String reply = active.awaitExistingTurnCompletion("sess-active", 0L, Duration.ofSeconds(5));
+        assertTrue(System.currentTimeMillis() - activeStart > 250L);
+        assertEquals("", reply);
+
+        long capStart = System.currentTimeMillis();
+        SessionEventLog capLog = org.mockito.Mockito.mock(SessionEventLog.class);
+        org.mockito.Mockito.when(capLog.list("sess-cap", null))
+                .thenAnswer(
+                        inv -> {
+                            long n = Math.max(1L, (System.currentTimeMillis() - capStart) / 40L);
+                            return List.of(
+                                    new SessionEventDto(
+                                            "e" + n,
+                                            "sess-cap",
+                                            n,
+                                            "agent.delta",
+                                            Map.of("text", "tick"),
+                                            null,
+                                            System.currentTimeMillis()));
+                        });
+        DelegationTimeoutProperties capProps =
+                new DelegationTimeoutProperties(2_000L, 400L, Map.of());
+        DataplaneBotTurnBridge cap =
+                new DataplaneBotTurnBridge(
+                        org.mockito.Mockito.mock(DataSessionService.class), capLog);
+        cap.setTimeoutProperties(capProps);
+        DataplaneBotTurnBridge.BotTurnTimeoutException capEx =
+                assertThrows(
+                        DataplaneBotTurnBridge.BotTurnTimeoutException.class,
+                        () ->
+                                cap.awaitExistingTurnCompletion(
+                                        "sess-cap", 0L, Duration.ofMillis(400)));
+        assertTrue(capEx.getMessage().contains("绝对上限"), capEx.getMessage());
+    }
+
+    @Test
+    void legacyStepTimeoutKeyMapsToAbsoluteCap() {
+        org.springframework.mock.env.MockEnvironment env =
+                new org.springframework.mock.env.MockEnvironment();
+        env.setProperty("builder.delegation.step-timeout-ms", "420000");
+        DelegationTimeoutProperties props = new DelegationTimeoutProperties(env);
+        assertEquals(420_000L, props.stepTimeoutMs());
+        assertEquals(600_000L, props.inactivityTimeout().toMillis());
+        env.setProperty("builder.delegation.step-absolute-timeout-ms", "3600000");
+        DelegationTimeoutProperties overridden = new DelegationTimeoutProperties(env);
+        assertEquals(3_600_000L, overridden.stepTimeoutMs());
     }
 }
