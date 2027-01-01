@@ -83,5 +83,7 @@ class ContextCompactionPropertiesTest {
         CompactionConfig cfg3 = props.toCompactionConfig(unknownModel);
         assertEquals(51200, cfg3.getTriggerTokens());
         assertTrue(cfg3.getSummaryPrompt().contains("Historical actions are NOT rules"));
+        assertTrue(cfg3.getSummaryPrompt().contains("{messages}"));
+        assertTrue(cfg3.getSummaryPrompt().contains("<summary>"));
     }
 }

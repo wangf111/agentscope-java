@@ -163,4 +163,165 @@ class SessionCompactionServiceTest {
         verifyNoInteractions(stateStore);
         verifyNoInteractions(eventLog);
     }
+
+    @Test
+    void chainedCompactionsFeedPriorSummaryIntoNextCompactionInput() {
+        ControlPlaneClient cp = mock(ControlPlaneClient.class);
+        TurnLeaseService leaseService = mock(TurnLeaseService.class);
+        AgentStateStore stateStore = mock(AgentStateStore.class);
+        SessionEventLog eventLog = mock(SessionEventLog.class);
+
+        SessionResolveResult resolved =
+                resolveResult("sess-chain", "namespace:default:default", "agent-1");
+        when(cp.resolveSession("sess-chain")).thenReturn(resolved);
+        TurnLeaseService.TurnLease lease = mock(TurnLeaseService.TurnLease.class);
+        when(leaseService.acquireOrConflict(
+                        eq("sess-chain"), eq("namespace:default:default"), isNull()))
+                .thenReturn(lease);
+
+        List<Msg> liveContext = new ArrayList<>();
+        liveContext.add(Msg.builder().role(MsgRole.SYSTEM).textContent("System prompt").build());
+        liveContext.add(
+                Msg.builder()
+                        .role(MsgRole.USER)
+                        .textContent("请记住：项目代号 ORION-9981，预算 42 万元，负责人陈工。" + "背景说明".repeat(25))
+                        .build());
+        liveContext.add(
+                Msg.builder()
+                        .role(MsgRole.ASSISTANT)
+                        .textContent("已记住 ORION-9981 / 42 万元 / 陈工。" + "确认回复".repeat(25))
+                        .build());
+        for (int i = 2; i <= 5; i++) {
+            liveContext.add(
+                    Msg.builder()
+                            .role(MsgRole.USER)
+                            .textContent("Turn " + i + " question: " + "常规问答内容".repeat(25))
+                            .build());
+            liveContext.add(
+                    Msg.builder()
+                            .role(MsgRole.ASSISTANT)
+                            .textContent("Turn " + i + " answer: " + "常规回答详情".repeat(25))
+                            .build());
+        }
+
+        AgentState[] currentState = {
+            AgentState.builder()
+                    .sessionId("sess-chain")
+                    .userId("namespace:default:default")
+                    .context(new ArrayList<>(liveContext))
+                    .build()
+        };
+        when(stateStore.get(
+                        "namespace:default:default", "sess-chain", "agent_state", AgentState.class))
+                .thenAnswer(inv -> Optional.of(currentState[0]));
+        org.mockito.Mockito.doAnswer(
+                        inv -> {
+                            currentState[0] = inv.getArgument(3);
+                            return null;
+                        })
+                .when(stateStore)
+                .save(
+                        eq("namespace:default:default"),
+                        eq("sess-chain"),
+                        eq("agent_state"),
+                        org.mockito.ArgumentMatchers.any(AgentState.class));
+
+        List<String> capturedPrompts = new ArrayList<>();
+        Model recordingModel =
+                new Model() {
+                    @Override
+                    public Flux<ChatResponse> stream(
+                            List<Msg> messages, List<ToolSchema> tools, GenerateOptions options) {
+                        String promptText = messages.get(0).getTextContent();
+                        capturedPrompts.add(promptText);
+                        int callIdx = capturedPrompts.size();
+                        String out =
+                                promptText.contains("ORION-9981")
+                                        ? "事实摘要#" + callIdx + "：项目代号=ORION-9981，预算=42万元，负责人=陈工。"
+                                        : "No earlier conversation exists to summarize.";
+                        return Flux.just(
+                                ChatResponse.builder()
+                                        .content(List.of(TextBlock.builder().text(out).build()))
+                                        .build());
+                    }
+
+                    @Override
+                    public String getModelName() {
+                        return "recording-compaction-model";
+                    }
+                };
+
+        SessionCompactionService svc =
+                new SessionCompactionService(
+                        cp, leaseService, stateStore, eventLog, recordingModel, null, null);
+
+        // Compaction #1
+        Map<String, Object> r1 = svc.compress("sess-chain");
+        assertEquals("compacted", r1.get("status"));
+        assertEquals(1, capturedPrompts.size());
+        assertTrue(
+                capturedPrompts.get(0).contains("ORION-9981"),
+                "Compaction #1 input must contain Round 1 facts via {messages}");
+
+        // Append turns for Compaction #2
+        for (int i = 6; i <= 8; i++) {
+            currentState[0]
+                    .contextMutable()
+                    .add(
+                            Msg.builder()
+                                    .role(MsgRole.USER)
+                                    .textContent("Turn " + i + " question: " + "后续技术问答".repeat(25))
+                                    .build());
+            currentState[0]
+                    .contextMutable()
+                    .add(
+                            Msg.builder()
+                                    .role(MsgRole.ASSISTANT)
+                                    .textContent("Turn " + i + " answer: " + "后续技术解答".repeat(25))
+                                    .build());
+        }
+        Map<String, Object> r2 = svc.compress("sess-chain");
+        assertEquals("compacted", r2.get("status"));
+        assertEquals(2, capturedPrompts.size());
+        assertTrue(
+                capturedPrompts.get(1).contains("事实摘要#1")
+                        && capturedPrompts.get(1).contains("ORION-9981"),
+                "Compaction #2 input must receive Compaction #1 prior summary");
+
+        // Append turns for Compaction #3
+        for (int i = 9; i <= 11; i++) {
+            currentState[0]
+                    .contextMutable()
+                    .add(
+                            Msg.builder()
+                                    .role(MsgRole.USER)
+                                    .textContent("Turn " + i + " question: " + "第三阶段问答".repeat(25))
+                                    .build());
+            currentState[0]
+                    .contextMutable()
+                    .add(
+                            Msg.builder()
+                                    .role(MsgRole.ASSISTANT)
+                                    .textContent("Turn " + i + " answer: " + "第三阶段解答".repeat(25))
+                                    .build());
+        }
+        Map<String, Object> r3 = svc.compress("sess-chain");
+        assertEquals("compacted", r3.get("status"));
+        assertEquals(3, capturedPrompts.size());
+        assertTrue(
+                capturedPrompts.get(2).contains("事实摘要#2")
+                        && capturedPrompts.get(2).contains("ORION-9981"),
+                "Compaction #3 input must receive Compaction #2 prior summary");
+
+        Msg finalSummary =
+                currentState[0].getContext().stream()
+                        .filter(m -> ConversationCompactor.SUMMARY_MSG_NAME.equals(m.getName()))
+                        .findFirst()
+                        .orElseThrow();
+        assertTrue(
+                finalSummary.getTextContent().contains("ORION-9981")
+                        && finalSummary.getTextContent().contains("42万元")
+                        && finalSummary.getTextContent().contains("陈工"),
+                "Final summary after 3 chained compactions must retain Round 1 facts");
+    }
 }
