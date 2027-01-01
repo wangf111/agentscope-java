@@ -780,6 +780,66 @@ class A2aBotDelegationTest {
     }
 
     @Test
+    void collectsReportReferencedByTranscriptOutsideWorkspaceAndIgnoresUnchangedOnes(
+            @TempDir Path tempDir) throws Exception {
+        SharedWorkspacePaths paths = new SharedWorkspacePaths(tempDir);
+        List<Map<String, Object>> stored = new ArrayList<>();
+        DelegationArtifactHandoffService handoff =
+                new DelegationArtifactHandoffService(
+                        (method, path, body) -> {
+                            if ("POST".equals(method) && path.endsWith("/artifacts")) {
+                                @SuppressWarnings("unchecked")
+                                Map<String, Object> m = (Map<String, Object>) body;
+                                @SuppressWarnings("unchecked")
+                                List<Map<String, Object>> items =
+                                        (List<Map<String, Object>>) m.get("items");
+                                stored.addAll(items);
+                            }
+                            return "{\"items\":[]}";
+                        },
+                        paths);
+        Path conventional = Path.of("/workspace").toAbsolutePath().normalize();
+        org.junit.jupiter.api.Assumptions.assumeTrue(
+                Files.isDirectory(conventional) && Files.isWritable(conventional));
+        String tag = "handoff-test-" + System.nanoTime();
+        Path report = conventional.resolve(tag + "-report.md");
+        Path stale = conventional.resolve(tag + "-stale.md");
+        Path unreferenced = conventional.resolve(tag + "-unreferenced.md");
+        try {
+            Files.writeString(stale, "stale\n");
+            Files.setLastModifiedTime(
+                    stale,
+                    java.nio.file.attribute.FileTime.fromMillis(
+                            System.currentTimeMillis() - 3_600_000L));
+            Path session = paths.resolveSessionDataPath("user-1", "sess-review");
+            Files.createDirectories(session.resolve("agents"));
+            Map<String, String> before = handoff.snapshotWorkspace("user-1", "sess-review");
+
+            Files.writeString(report, "# report\n");
+            Files.writeString(unreferenced, "other agent\n");
+            Files.writeString(
+                    session.resolve("agents").resolve("s.jsonl"),
+                    "{\"command\":\"cat "
+                            + report
+                            + "\"}\n"
+                            + "{\"command\":\"cat "
+                            + stale
+                            + "\"}\n");
+
+            List<String> up =
+                    handoff.collectAndUploadArtifacts(
+                            "dlg_t", "dls_t", "user-1", "sess-review", before);
+            assertTrue(up.contains("deliverables/" + tag + "-report.md"), up.toString());
+            assertFalse(up.contains("deliverables/" + tag + "-stale.md"), up.toString());
+            assertFalse(up.contains("deliverables/" + tag + "-unreferenced.md"), up.toString());
+        } finally {
+            Files.deleteIfExists(report);
+            Files.deleteIfExists(stale);
+            Files.deleteIfExists(unreferenced);
+        }
+    }
+
+    @Test
     void collectsMultiStepSubdirectoryDeliverablesWrittenOutsideSessionWorkspace(
             @TempDir Path tempDir) throws Exception {
         SharedWorkspacePaths paths = new SharedWorkspacePaths(tempDir);

@@ -80,6 +80,16 @@ public class DelegationArtifactHandoffService {
     public Map<String, String> snapshotWorkspace(String ownerId, String sessionId) {
         Path root = workspacePaths.resolveSessionDataPath(ownerId, sessionId);
         Map<String, String> snap = new LinkedHashMap<>(snapshotDirectory(root));
+        snap.put(SNAPSHOT_TIME_KEY, Long.toString(System.currentTimeMillis()));
+        for (Path ref : referencedExternalFiles(root)) {
+            try {
+                snap.put(
+                        TRANSCRIPT_PREFIX + ref,
+                        Files.getLastModifiedTime(ref).toMillis() + ":" + Files.size(ref));
+            } catch (IOException ignored) {
+                // ignore unreadable referenced file
+            }
+        }
         for (ExtraRoot extra : extraRoots()) {
             for (Map.Entry<String, String> e : snapshotDirectory(extra.root()).entrySet()) {
                 snap.put(extra.prefix() + e.getKey(), e.getValue());
@@ -98,16 +108,15 @@ public class DelegationArtifactHandoffService {
 
     List<ExtraRoot> extraRoots() {
         List<ExtraRoot> roots = new ArrayList<>();
-        Path shared = workspacePaths.workspaceRoot().toAbsolutePath().normalize();
-        roots.add(new ExtraRoot("@shared/", shared));
-        Path conventional = Path.of("/workspace").toAbsolutePath().normalize();
-        if (!conventional.equals(shared) && Files.isDirectory(conventional)) {
-            roots.add(new ExtraRoot("@workspace/", conventional));
-        }
+        roots.add(
+                new ExtraRoot(
+                        "@shared/", workspacePaths.workspaceRoot().toAbsolutePath().normalize()));
         return roots;
     }
 
     static final String EXTRA_DELIVERABLE_DIR = "deliverables";
+    static final String SNAPSHOT_TIME_KEY = "@snapshotTime";
+    static final String TRANSCRIPT_PREFIX = "@transcript/";
 
     static Map<String, String> snapshotDirectory(Path root) {
         Map<String, String> snap = new LinkedHashMap<>();
@@ -262,6 +271,7 @@ public class DelegationArtifactHandoffService {
             walkFiles(root, sessionVisitor);
         }
         collectExtraRootArtifacts(root, beforeSnapshot, items, uploaded);
+        collectTranscriptReferencedArtifacts(root, beforeSnapshot, items, uploaded);
         if (items.isEmpty()) return uploaded;
         Map<String, Object> body = new LinkedHashMap<>();
         body.put("stepId", stepId);
@@ -353,6 +363,117 @@ public class DelegationArtifactHandoffService {
                 walkFiles(extraRoot, extraVisitor);
             }
         }
+    }
+
+    /**
+     * Collects files outside the session workspace that this step referenced by absolute path in its
+     * own transcript, e.g. a report written to the conventional external workspace directory named by
+     * the sandbox guidance. Only paths under the shared workspace root or that conventional directory
+     * qualify, never anything under sessions/, and only files created or modified since step start.
+     */
+    private void collectTranscriptReferencedArtifacts(
+            Path sessionRoot,
+            Map<String, String> beforeSnapshot,
+            List<Map<String, Object>> items,
+            List<String> uploaded) {
+        Set<String> seenHashes = new java.util.HashSet<>();
+        Set<String> seenRel = new java.util.HashSet<>();
+        for (Map<String, Object> it : items) {
+            seenHashes.add(String.valueOf(it.get("sha256")));
+            seenRel.add(String.valueOf(it.get("relPath")));
+        }
+        long startedAt = 0L;
+        if (beforeSnapshot != null && beforeSnapshot.get(SNAPSHOT_TIME_KEY) != null) {
+            try {
+                startedAt = Long.parseLong(beforeSnapshot.get(SNAPSHOT_TIME_KEY));
+            } catch (NumberFormatException ignored) {
+                startedAt = 0L;
+            }
+        }
+        Path shared = workspacePaths.workspaceRoot().toAbsolutePath().normalize();
+        Path conventional = Path.of("/workspace").toAbsolutePath().normalize();
+        for (Path file : referencedExternalFiles(sessionRoot)) {
+            if (items.size() >= MAX_FILES_PER_STEP) break;
+            try {
+                String sig = Files.getLastModifiedTime(file).toMillis() + ":" + Files.size(file);
+                if (beforeSnapshot != null
+                        && sig.equals(beforeSnapshot.get(TRANSCRIPT_PREFIX + file))) {
+                    continue;
+                }
+                if (startedAt > 0
+                        && Files.getLastModifiedTime(file).toMillis() < startedAt - 2000L) {
+                    continue;
+                }
+                long size = Files.size(file);
+                if (size <= 0 || size > MAX_FILE_BYTES) continue;
+                Path base = file.startsWith(shared) ? shared : conventional;
+                String relStr = base.relativize(file).toString().replace('\\', '/');
+                if (relStr.startsWith("sessions/")) continue;
+                if (shouldSkip(Path.of(relStr))) continue;
+                byte[] bytes = Files.readAllBytes(file);
+                String sha = sha256Hex(bytes);
+                if (!seenHashes.add(sha)) continue;
+                String outRel = EXTRA_DELIVERABLE_DIR + "/" + relStr;
+                if (!seenRel.add(outRel)) continue;
+                Map<String, Object> item = new LinkedHashMap<>();
+                item.put("filename", file.getFileName().toString());
+                item.put("relPath", outRel);
+                item.put("contentType", guessContentType(file.getFileName().toString()));
+                item.put("contentBase64", Base64.getEncoder().encodeToString(bytes));
+                item.put("sha256", sha);
+                items.add(item);
+                uploaded.add(outRel);
+            } catch (IOException ignored) {
+                // skip unreadable file
+            }
+        }
+    }
+
+    /** Absolute file paths mentioned in this session transcript that are eligible deliverables. */
+    List<Path> referencedExternalFiles(Path sessionRoot) {
+        java.util.LinkedHashSet<Path> found = new java.util.LinkedHashSet<>();
+        if (sessionRoot == null || !Files.isDirectory(sessionRoot)) {
+            return new ArrayList<>(found);
+        }
+        Path shared = workspacePaths.workspaceRoot().toAbsolutePath().normalize();
+        Path sessionsDir = shared.resolve("sessions");
+        Path conventional = Path.of("/workspace").toAbsolutePath().normalize();
+        java.util.regex.Pattern pathPattern =
+                java.util.regex.Pattern.compile("/[^\\s\"'`<>|:*?()\\\\,;]+");
+        walkFiles(
+                sessionRoot,
+                f -> {
+                    String n = f.getFileName().toString();
+                    if (!n.endsWith(".jsonl")) return;
+                    try {
+                        if (Files.size(f) > 50L * 1024 * 1024) return;
+                        String text = Files.readString(f, java.nio.charset.StandardCharsets.UTF_8);
+                        java.util.regex.Matcher m = pathPattern.matcher(text);
+                        while (m.find()) {
+                            String raw = m.group();
+                            while (!raw.isEmpty()
+                                    && ".,]}:".indexOf(raw.charAt(raw.length() - 1)) >= 0) {
+                                raw = raw.substring(0, raw.length() - 1);
+                            }
+                            Path cand;
+                            try {
+                                cand = Path.of(raw).normalize();
+                            } catch (RuntimeException ex) {
+                                continue;
+                            }
+                            if (!Files.isRegularFile(cand)) continue;
+                            cand = cand.toAbsolutePath().normalize();
+                            if (cand.startsWith(sessionRoot)) continue;
+                            if (cand.startsWith(sessionsDir)) continue;
+                            if (cand.startsWith(shared) || cand.startsWith(conventional)) {
+                                found.add(cand);
+                            }
+                        }
+                    } catch (IOException ignored) {
+                        // ignore unreadable transcript
+                    }
+                });
+        return new ArrayList<>(found);
     }
 
     static boolean shouldSkip(Path relative) {
