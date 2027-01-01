@@ -80,6 +80,7 @@ func (s *Server) registerBotDelegations(r gin.IRouter) {
 	p.POST("/delegations/:id/maybe-wake", s.plazaMaybeWakeDelegation)
 	p.PATCH("/delegation-steps/:id", s.plazaPatchDelegationStep)
 	p.POST("/delegations/:id/cancel", s.plazaCancelDelegationByID)
+	s.registerBotDelegationA2A(r)
 }
 
 type delegationTaskIn struct {
@@ -148,6 +149,8 @@ type stepRow struct {
 	OutputSummary  string     `json:"outputSummary"`
 	ErrorMessage   string     `json:"errorMessage"`
 	DurationMs     int64      `json:"durationMs"`
+	A2ATaskID      string     `json:"a2aTaskId,omitempty"`
+	A2AContextID   string     `json:"a2aContextId,omitempty"`
 	StartedAt      *time.Time `json:"startedAt,omitempty"`
 	EndedAt        *time.Time `json:"endedAt,omitempty"`
 	CreatedAt      time.Time  `json:"createdAt"`
@@ -182,7 +185,7 @@ func (s *Server) loadDelegation(ctx context.Context, id string) (delegationRow, 
 
 func (s *Server) loadDelegationSteps(ctx context.Context, delegationID string) ([]stepRow, error) {
 	rows, err := s.db.Pool.Query(ctx, `SELECT id, delegation_id, seq, target_bot_id, target_bot_name, role, status,
- scope_session_id, task_text, output_summary, error_message, duration_ms, started_at, ended_at, created_at, updated_at
+ scope_session_id, task_text, output_summary, error_message, duration_ms, a2a_task_id, a2a_context_id, started_at, ended_at, created_at, updated_at
  FROM cp.bot_delegation_steps WHERE delegation_id=$1 ORDER BY seq`, delegationID)
 	if err != nil {
 		return nil, err
@@ -192,7 +195,7 @@ func (s *Server) loadDelegationSteps(ctx context.Context, delegationID string) (
 	for rows.Next() {
 		var st stepRow
 		if err := rows.Scan(&st.ID, &st.DelegationID, &st.Seq, &st.TargetBotID, &st.TargetBotName, &st.Role, &st.Status,
-			&st.ScopeSessionID, &st.TaskText, &st.OutputSummary, &st.ErrorMessage, &st.DurationMs, &st.StartedAt, &st.EndedAt,
+			&st.ScopeSessionID, &st.TaskText, &st.OutputSummary, &st.ErrorMessage, &st.DurationMs, &st.A2ATaskID, &st.A2AContextID, &st.StartedAt, &st.EndedAt,
 			&st.CreatedAt, &st.UpdatedAt); err != nil {
 			return nil, err
 		}
@@ -352,6 +355,7 @@ func (s *Server) listVisibleBotsForUser(ctx context.Context, userID, coordinator
 		}
 		out = append(out, availableBot{BotID: it.id, Name: it.name, Description: it.desc})
 	}
+	s.enrichAvailableBotDescriptions(ctx, out)
 	return out, nil
 }
 
@@ -718,6 +722,8 @@ func (s *Server) plazaPatchDelegationStep(c *gin.Context) {
 		OutputSummary  *string `json:"outputSummary"`
 		ErrorMessage   *string `json:"errorMessage"`
 		DurationMs     *int64  `json:"durationMs"`
+		A2ATaskID      *string `json:"a2aTaskId"`
+		A2AContextID   *string `json:"a2aContextId"`
 		MarkStarted    bool    `json:"markStarted"`
 		MarkEnded      bool    `json:"markEnded"`
 	}
@@ -750,10 +756,12 @@ func (s *Server) plazaPatchDelegationStep(c *gin.Context) {
  output_summary=COALESCE($4, output_summary),
  error_message=COALESCE($5, error_message),
  duration_ms=COALESCE($6, duration_ms),
+ a2a_task_id=COALESCE($9, a2a_task_id),
+ a2a_context_id=COALESCE($10, a2a_context_id),
  started_at=CASE WHEN $7 THEN COALESCE(started_at, NOW()) ELSE started_at END,
  ended_at=CASE WHEN $8 OR $2 IN ('completed','failed','cancelled') THEN COALESCE(ended_at, NOW()) ELSE ended_at END,
  updated_at=NOW()
- WHERE id=$1`, id, status, body.ScopeSessionID, body.OutputSummary, body.ErrorMessage, body.DurationMs, body.MarkStarted, body.MarkEnded)
+ WHERE id=$1`, id, status, body.ScopeSessionID, body.OutputSummary, body.ErrorMessage, body.DurationMs, body.MarkStarted, body.MarkEnded, body.A2ATaskID, body.A2AContextID)
 	if err != nil {
 		writeErr(c, http.StatusInternalServerError, err.Error())
 		return
