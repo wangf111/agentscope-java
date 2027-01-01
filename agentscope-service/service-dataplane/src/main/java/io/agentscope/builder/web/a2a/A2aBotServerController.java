@@ -71,13 +71,13 @@ public class A2aBotServerController {
             ControlPlaneClient controlPlaneClient,
             DataplaneBotTurnBridge turnBridge,
             @Value("${server.port:8082}") int serverPort,
-            @Value("${builder.delegation.step-timeout-ms:180000}") long stepTimeoutMs) {
+            DelegationTimeoutProperties timeoutProperties) {
         this(
                 (botId, callerUserId) ->
                         lookupViaControlPlane(controlPlaneClient, botId, callerUserId),
                 turnBridge::runTurnAndAwaitReply,
                 serverPort,
-                Duration.ofMillis(Math.max(10_000L, stepTimeoutMs)));
+                timeoutProperties.stepTimeout());
     }
 
     A2aBotServerController(
@@ -88,7 +88,7 @@ public class A2aBotServerController {
         this.botCardLookup = botCardLookup;
         this.turnExecutor = turnExecutor;
         this.serverPort = serverPort;
-        this.turnTimeout = turnTimeout;
+        this.turnTimeout = DelegationTimeoutProperties.resolveOrDefault(turnTimeout);
     }
 
     @GetMapping(

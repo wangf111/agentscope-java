@@ -87,10 +87,7 @@ public class DataplaneBotTurnBridge {
      * BotTurnTimeoutException} if no terminal event arrives before deadline.
      */
     public String awaitExistingTurnCompletion(String sessionId, long afterSeq, Duration timeout) {
-        Duration wait =
-                timeout == null || timeout.isNegative() || timeout.isZero()
-                        ? Duration.ofSeconds(420)
-                        : timeout;
+        Duration wait = DelegationTimeoutProperties.resolveOrDefault(timeout);
         long hardDeadlineNanos = System.nanoTime() + wait.toNanos();
         long pollSleepMs = Math.min(250L, Math.max(10L, wait.toMillis() / 10L));
 

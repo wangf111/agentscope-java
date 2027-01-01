@@ -44,7 +44,7 @@ final class DataplaneBotAgentRunner implements AgentRunner {
         this.botName = botName == null || botName.isBlank() ? botId : botName;
         this.botDescription = botDescription == null ? "" : botDescription;
         this.turnExecutor = turnExecutor;
-        this.turnTimeout = turnTimeout == null ? Duration.ofSeconds(180) : turnTimeout;
+        this.turnTimeout = DelegationTimeoutProperties.resolveOrDefault(turnTimeout);
     }
 
     @Override

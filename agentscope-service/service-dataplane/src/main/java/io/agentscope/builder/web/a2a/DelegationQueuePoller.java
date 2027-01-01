@@ -67,7 +67,7 @@ public class DelegationQueuePoller {
             DataplaneBotTurnBridge turnBridge,
             @Value("${builder.delegation.poller.enabled:true}") boolean enabled,
             @Value("${builder.delegation.poller.interval-ms:1000}") long pollIntervalMs,
-            @Value("${builder.delegation.step-timeout-ms:420000}") long stepTimeoutMs) {
+            DelegationTimeoutProperties timeoutProperties) {
         this(
                 controlPlaneClient == null ? null : controlPlaneClient::callDelegationApi,
                 a2aClient,
@@ -75,8 +75,8 @@ public class DelegationQueuePoller {
                 turnBridge::triggerTurnAsync,
                 enabled && controlPlaneClient != null,
                 Math.max(200L, pollIntervalMs),
-                Math.max(60_000L, stepTimeoutMs + 60_000L),
-                Duration.ofMillis(Math.max(10_000L, stepTimeoutMs)));
+                timeoutProperties.leaseMs(),
+                timeoutProperties.stepTimeout());
     }
 
     DelegationQueuePoller(
@@ -95,7 +95,7 @@ public class DelegationQueuePoller {
         this.enabled = enabled;
         this.pollIntervalMs = pollIntervalMs;
         this.leaseMs = leaseMs;
-        this.stepTimeout = stepTimeout;
+        this.stepTimeout = DelegationTimeoutProperties.resolveOrDefault(stepTimeout);
     }
 
     @PostConstruct
@@ -309,6 +309,9 @@ public class DelegationQueuePoller {
                             effectivePrompt,
                             stepTimeout);
             reply = res.replyText() == null ? "" : res.replyText();
+            if (A2aBotClientService.looksLikeTurnFailureText(reply)) {
+                failed = reply;
+            }
             a2aTaskId = res.a2aTaskId() == null ? "" : res.a2aTaskId();
             a2aContextId = res.a2aContextId() == null ? "" : res.a2aContextId();
         } catch (Exception ex) {

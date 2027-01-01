@@ -496,6 +496,70 @@ class A2aBotDelegationTest {
     }
 
     @Test
+    void handleAgentExecuteErrorTextRecordedAsFailedNotCompleted() throws Exception {
+        assertTrue(
+                A2aBotClientService.looksLikeTurnFailureText(
+                        "Handle Agent execute error: 子 Bot 执行超时（超过 420s 未达到完成状态）"));
+        assertTrue(
+                A2aBotClientService.looksLikeTurnFailureText(
+                        "Handle Agent execute error: java.lang.RuntimeException: boom"));
+
+        DelegationTimeoutProperties props = new DelegationTimeoutProperties();
+        assertEquals(Duration.ofSeconds(420), props.stepTimeout());
+        assertEquals(Duration.ofSeconds(420), DelegationTimeoutProperties.resolveOrDefault(null));
+
+        List<String> apiCalls = new ArrayList<>();
+        DelegationQueuePoller poller =
+                new DelegationQueuePoller(
+                        (m, p, b) -> {
+                            apiCalls.add(m + " " + p + " " + String.valueOf(b));
+                            if ("GET".equals(m) && p.contains("/delegations/dlg_err_txt")) {
+                                return "{\"delegation\":{\"id\":\"dlg_err_txt\",\"chainId\":\"dlg_err_txt\",\"userId\":\"admin\",\"originSessionId\":\"sess_orig\",\"status\":\"running\",\"steps\":[{\"id\":\"step_err_1\",\"targetBotId\":\"bot-dev\",\"targetBotName\":\"Demo-开发\",\"status\":\"queued\",\"taskText\":\"run\"}]}}";
+                            }
+                            if ("POST".equals(m) && p.endsWith("/ensure-session")) {
+                                return "{\"sessionId\":\"sess_child_err\",\"ownerId\":\"namespace:default:default\"}";
+                            }
+                            return "{}";
+                        },
+                        new A2aBotClientService(null, "http://127.0.0.1:1", "") {
+                            @Override
+                            public InvocationResult invokeTargetBot(
+                                    String targetBotId,
+                                    String ownerId,
+                                    String scopeSessionId,
+                                    String originatingUserId,
+                                    String taskPrompt,
+                                    Duration timeout) {
+                                return new InvocationResult(
+                                        "Handle Agent execute error: 子 Bot 执行超时（超过 420s 未达到完成状态）",
+                                        "t1",
+                                        "c1",
+                                        true);
+                            }
+                        },
+                        null,
+                        (o, s, u, msg) -> {},
+                        false,
+                        1000,
+                        60000,
+                        props.stepTimeout());
+
+        poller.handleStep(
+                MAPPER.readTree("{\"delegation_id\":\"dlg_err_txt\",\"step_id\":\"step_err_1\"}"));
+
+        assertTrue(
+                apiCalls.stream()
+                        .anyMatch(
+                                c ->
+                                        c.startsWith(
+                                                        "PATCH"
+                                                            + " /api/internal/plaza/delegation-steps/step_err_1")
+                                                && c.contains("status=failed")
+                                                && c.contains("Handle Agent execute error")),
+                "Handle Agent execute error must be recorded as status=failed, got: " + apiCalls);
+    }
+
+    @Test
     void unauthorizedWakeDeadLettersImmediatelyWithoutRetryStorm() throws Exception {
         AtomicReference<Boolean> deadLettered = new AtomicReference<>(false);
         AtomicReference<Boolean> retried = new AtomicReference<>(false);

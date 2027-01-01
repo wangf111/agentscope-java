@@ -195,10 +195,7 @@ public class A2aBotClientService {
                         .metadata(metadata)
                         .build();
 
-        Duration wait =
-                timeout == null || timeout.isNegative() || timeout.isZero()
-                        ? Duration.ofSeconds(420)
-                        : timeout;
+        Duration wait = DelegationTimeoutProperties.resolveOrDefault(timeout);
         Msg result = remote.call(input).block(wait);
         if (result == null) {
             throw new DataplaneBotTurnBridge.BotTurnFailureException("A2A 未返回有效结果");
@@ -253,10 +250,13 @@ public class A2aBotClientService {
                 || msg.contains("503");
     }
 
-    private static boolean looksLikeTurnFailureText(String text) {
+    static boolean looksLikeTurnFailureText(String text) {
         if (text == null || text.isBlank()) return false;
-        return text.startsWith("子 Bot 执行失败：")
-                || text.startsWith("子 Bot 执行超时（")
-                || text.contains("Timeout on blocking read for");
+        return text.contains("Handle Agent execute error")
+                || text.contains("子 Bot 执行失败")
+                || text.contains("子 Bot 执行超时")
+                || text.contains("Timeout on blocking read for")
+                || text.contains("A2A delegation requires")
+                || text.contains("A2A 任务执行失败");
     }
 }
