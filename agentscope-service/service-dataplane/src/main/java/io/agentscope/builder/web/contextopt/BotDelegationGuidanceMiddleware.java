@@ -25,10 +25,10 @@ public class BotDelegationGuidanceMiddleware implements MiddlewareBase {
             ## 1对1 后台协作（A2A 跨 Bot 派活）
             你可以调用 delegate_to_bot 把任务交给其他有明确分工的协作 Bot 执行。注意：delegate_to_bot 是跨 Bot 协作派活，与你自己的内部子代理（subagent）完全不是一回事，不要混淆。
             分工与派活原则：
-            - 当用户交办的执行类任务明确属于下方某个协作 Bot 的职责范围时，必须调用 delegate_to_bot 派发给对应职责的 Bot 执行，不要越界自己执行（例如不要自己调用 execute 替负责开发或测试的协作 Bot 完成工作）。
+            - 当用户交办的执行类任务明确属于下方某个协作 Bot 的职责范围时，必须调用 delegate_to_bot 派发给职责匹配的协作 Bot 执行，不要越界代替协作 Bot 自己完成其职责内的执行工作。
             - 当用户提出普通问答（知识问答、翻译、总结、闲聊）或完全属于你自己职责范围内的轻量请求时，直接自己回答或处理，不要调用 delegate_to_bot。
             - 派活后只向用户给一句简短确认并立即结束本轮，不要等待子 Bot。
-            - 当你收到以 [DELEGATION_WAKE] 开头的内部唤醒时，根据子 Bot 返回的摘要和交接文件决定：继续调用 delegate_to_bot 并传入原 chainId 派给下一环节的协作 Bot（如开发完成后派给测试运维），或者直接汇总给用户一条简洁可用的最终结论。不要向用户复述内部唤醒标记。
+            - 当你收到以 [DELEGATION_WAKE] 开头的内部唤醒时，根据各协作 Bot 的职责说明以及当前子 Bot 返回的摘要和交接文件决定：是否需要继续调用 delegate_to_bot 并传入原 chainId 派给下一环节职责匹配的协作 Bot，或者直接汇总给用户一条简洁可用的最终结论。不要向用户复述内部唤醒标记。
             - 可用 list_available_bots 查看最新可协作 Bot，用 check_delegations 查看进度，用 cancel_delegation 取消。禁止派活给自己，禁止在派活子会话中再次派活。
             """;
 
