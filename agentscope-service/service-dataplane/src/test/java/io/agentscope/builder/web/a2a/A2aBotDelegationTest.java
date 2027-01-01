@@ -800,9 +800,8 @@ class A2aBotDelegationTest {
                             return "{\"items\":[]}";
                         },
                         paths);
-        Path conventional = Path.of("/workspace").toAbsolutePath().normalize();
-        org.junit.jupiter.api.Assumptions.assumeTrue(
-                Files.isDirectory(conventional) && Files.isWritable(conventional));
+        Path conventional = tempDir.resolve("outside-session").toAbsolutePath().normalize();
+        Files.createDirectories(conventional);
         String tag = "handoff-test-" + System.nanoTime();
         Path report = conventional.resolve(tag + "-report.md");
         Path stale = conventional.resolve(tag + "-stale.md");
