@@ -63,6 +63,7 @@ public class A2aBotServerController {
 
     private final BotCardLookup botCardLookup;
     private final DataplaneBotAgentRunner.TurnExecutor turnExecutor;
+    private final DataplaneBotTurnBridge turnBridge;
     private final String advertisedBaseUrl;
     private final int serverPort;
     private final Duration turnTimeout;
@@ -82,7 +83,8 @@ public class A2aBotServerController {
                 turnBridge::runTurnAndAwaitReply,
                 advertisedBaseUrl,
                 serverPort,
-                timeoutProperties.stepTimeout());
+                timeoutProperties.stepTimeout(),
+                turnBridge);
     }
 
     A2aBotServerController(
@@ -90,7 +92,7 @@ public class A2aBotServerController {
             DataplaneBotAgentRunner.TurnExecutor turnExecutor,
             int serverPort,
             Duration turnTimeout) {
-        this(botCardLookup, turnExecutor, "", serverPort, turnTimeout);
+        this(botCardLookup, turnExecutor, "", serverPort, turnTimeout, null);
     }
 
     A2aBotServerController(
@@ -99,8 +101,19 @@ public class A2aBotServerController {
             String advertisedBaseUrl,
             int serverPort,
             Duration turnTimeout) {
+        this(botCardLookup, turnExecutor, advertisedBaseUrl, serverPort, turnTimeout, null);
+    }
+
+    A2aBotServerController(
+            BotCardLookup botCardLookup,
+            DataplaneBotAgentRunner.TurnExecutor turnExecutor,
+            String advertisedBaseUrl,
+            int serverPort,
+            Duration turnTimeout,
+            DataplaneBotTurnBridge turnBridge) {
         this.botCardLookup = botCardLookup;
         this.turnExecutor = turnExecutor;
+        this.turnBridge = turnBridge;
         this.advertisedBaseUrl =
                 advertisedBaseUrl == null ? "" : advertisedBaseUrl.trim().replaceAll("/+$", "");
         this.serverPort = serverPort;
@@ -171,7 +184,23 @@ public class A2aBotServerController {
                                     meta.botId(),
                                     meta.name(),
                                     meta.description(),
-                                    turnExecutor,
+                                    (ownerId, sessionId, callerUserId, prompt, timeout) -> {
+                                        if (turnBridge != null) {
+                                            turnBridge.bindBotId(meta.botId());
+                                        }
+                                        try {
+                                            return turnExecutor.execute(
+                                                    ownerId,
+                                                    sessionId,
+                                                    callerUserId,
+                                                    prompt,
+                                                    timeout);
+                                        } finally {
+                                            if (turnBridge != null) {
+                                                turnBridge.clearBotId();
+                                            }
+                                        }
+                                    },
                                     turnTimeout);
                     ConfigurableAgentCard card =
                             new ConfigurableAgentCard.Builder()

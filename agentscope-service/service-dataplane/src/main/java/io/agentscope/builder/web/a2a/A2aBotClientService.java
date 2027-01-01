@@ -64,6 +64,12 @@ public class A2aBotClientService {
     private final Map<String, String> botBaseUrls;
     private final String internalToken;
     private final AgentCardResolver externalAgentCardResolver;
+    private DelegationTimeoutProperties timeoutProperties;
+
+    @Autowired(required = false)
+    public void setTimeoutProperties(DelegationTimeoutProperties timeoutProperties) {
+        this.timeoutProperties = timeoutProperties;
+    }
 
     @Autowired
     public A2aBotClientService(
@@ -291,6 +297,10 @@ public class A2aBotClientService {
                         .build();
 
         Duration wait = DelegationTimeoutProperties.resolveOrDefault(timeout);
+        if (timeoutProperties != null
+                && timeoutProperties.maxAbsoluteTimeout().compareTo(wait) > 0) {
+            wait = timeoutProperties.maxAbsoluteTimeout();
+        }
         Msg result = remote.call(input).block(wait);
         if (result == null) {
             throw new DataplaneBotTurnBridge.BotTurnFailureException("A2A 未返回有效结果");

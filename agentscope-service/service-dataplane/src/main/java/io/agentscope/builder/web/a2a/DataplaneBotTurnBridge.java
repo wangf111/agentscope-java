@@ -33,10 +33,32 @@ public class DataplaneBotTurnBridge {
 
     private final DataSessionService sessionService;
     private final SessionEventLog eventLog;
+    private DelegationTimeoutProperties timeoutProperties = new DelegationTimeoutProperties();
 
     public DataplaneBotTurnBridge(DataSessionService sessionService, SessionEventLog eventLog) {
         this.sessionService = sessionService;
         this.eventLog = eventLog;
+    }
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setTimeoutProperties(DelegationTimeoutProperties timeoutProperties) {
+        if (timeoutProperties != null) {
+            this.timeoutProperties = timeoutProperties;
+        }
+    }
+
+    private final ThreadLocal<String> currentBotId = new ThreadLocal<>();
+
+    public void bindBotId(String botId) {
+        if (botId == null || botId.isBlank()) {
+            currentBotId.remove();
+        } else {
+            currentBotId.set(botId.trim());
+        }
+    }
+
+    public void clearBotId() {
+        currentBotId.remove();
     }
 
     public long latestSeq(String sessionId) {
@@ -87,9 +109,17 @@ public class DataplaneBotTurnBridge {
      * BotTurnTimeoutException} if no terminal event arrives before deadline.
      */
     public String awaitExistingTurnCompletion(String sessionId, long afterSeq, Duration timeout) {
-        Duration wait = DelegationTimeoutProperties.resolveOrDefault(timeout);
-        long hardDeadlineNanos = System.nanoTime() + wait.toNanos();
-        long pollSleepMs = Math.min(250L, Math.max(10L, wait.toMillis() / 10L));
+        DelegationTimeoutProperties.Limits limits = timeoutProperties.limitsFor(currentBotId.get());
+        Duration absolute = DelegationTimeoutProperties.resolveOrDefault(timeout);
+        if (currentBotId.get() != null && timeoutProperties.limitsFor(currentBotId.get()) != null) {
+            absolute = limits.absolute();
+        }
+        Duration inactivity = limits.inactivity();
+        long startNanos = System.nanoTime();
+        long hardDeadlineNanos = startNanos + absolute.toNanos();
+        long lastProgressNanos = startNanos;
+        long lastSeq = afterSeq;
+        long pollSleepMs = Math.min(250L, Math.max(10L, inactivity.toMillis() / 10L));
 
         while (true) {
             List<SessionEventDto> events = eventLog.list(sessionId, null);
@@ -98,6 +128,10 @@ public class DataplaneBotTurnBridge {
             boolean terminal = false;
 
             for (SessionEventDto ev : events) {
+                if (ev.seq() > lastSeq) {
+                    lastSeq = ev.seq();
+                    lastProgressNanos = System.nanoTime();
+                }
                 if (ev.seq() <= afterSeq) continue;
                 String t = ev.type();
                 if (SessionEventTypes.AGENT_MESSAGE.equals(t)) {
@@ -122,9 +156,20 @@ public class DataplaneBotTurnBridge {
             if (terminal) {
                 return reply.toString().trim();
             }
-            if (System.nanoTime() >= hardDeadlineNanos) {
+            long now = System.nanoTime();
+            if (now >= hardDeadlineNanos) {
                 throw new BotTurnTimeoutException(
-                        "子 Bot 执行超时（超过 " + wait.toSeconds() + "s 未达到完成状态），sessionId=" + sessionId);
+                        "子 Bot 执行超时（超过绝对上限 "
+                                + absolute.toSeconds()
+                                + "s 未达到完成状态），sessionId="
+                                + sessionId);
+            }
+            if (now - lastProgressNanos >= inactivity.toNanos()) {
+                throw new BotTurnTimeoutException(
+                        "子 Bot 执行超时（超过 "
+                                + inactivity.toSeconds()
+                                + "s 无新事件，判定为卡住），sessionId="
+                                + sessionId);
             }
             try {
                 Thread.sleep(pollSleepMs);
