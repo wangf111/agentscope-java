@@ -1,20 +1,65 @@
 package io.agentscope.builder.web.contextopt;
 
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import io.agentscope.builder.control.ControlPlaneClient;
 import io.agentscope.core.agent.Agent;
 import io.agentscope.core.agent.RuntimeContext;
 import io.agentscope.core.middleware.MiddlewareBase;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.function.Supplier;
 import reactor.core.publisher.Mono;
 
-/** Stable system-prompt guidance for 1:1 asynchronous delegation. */
+/**
+ * Generic system-prompt guidance for Bot-to-Bot A2A delegation. Injects visible collaborating Bots
+ * and their duties into every Bot without coordinator keyword heuristics.
+ */
 public class BotDelegationGuidanceMiddleware implements MiddlewareBase {
+
+    private static final ObjectMapper MAPPER = new ObjectMapper();
+    private static final String SECTION_HEADER = "## 1对1 后台协作";
 
     public static final String GUIDANCE =
             """
-            ## 1对1 后台协作
-            仅当用户任务确实需要其他 Bot 协同时，才调用 delegate_to_bot。派活后只给用户一句简短确认，并立即结束本轮，不要等待子 Bot。
-            当你收到以 [DELEGATION_WAKE] 开头的内部唤醒时，根据子 Bot 结果自行决定：继续调用 delegate_to_bot 并传入原 chainId 做复验或修复接力，或者直接给用户一条简洁可用的最终结论。不要向用户复述内部唤醒标记。
-            可用 list_available_bots 查看可协作 Bot，用 check_delegations 查看进度，用 cancel_delegation 取消。禁止派活给自己，禁止在派活子会话中再次派活。
+            ## 1对1 后台协作（A2A 跨 Bot 派活）
+            你可以调用 delegate_to_bot 把任务交给其他有明确分工的协作 Bot 执行。注意：delegate_to_bot 是跨 Bot 协作派活，与你自己的内部子代理（subagent）完全不是一回事，不要混淆。
+            分工与派活原则：
+            - 当用户交办的执行类任务明确属于下方某个协作 Bot 的职责范围时，必须调用 delegate_to_bot 派发给对应职责的 Bot 执行，不要越界自己执行（例如不要自己调用 execute 替负责开发或测试的协作 Bot 完成工作）。
+            - 当用户提出普通问答（知识问答、翻译、总结、闲聊）或完全属于你自己职责范围内的轻量请求时，直接自己回答或处理，不要调用 delegate_to_bot。
+            - 派活后只向用户给一句简短确认并立即结束本轮，不要等待子 Bot。
+            - 当你收到以 [DELEGATION_WAKE] 开头的内部唤醒时，根据子 Bot 返回的摘要和交接文件决定：继续调用 delegate_to_bot 并传入原 chainId 派给下一环节的协作 Bot（如开发完成后派给测试运维），或者直接汇总给用户一条简洁可用的最终结论。不要向用户复述内部唤醒标记。
+            - 可用 list_available_bots 查看最新可协作 Bot，用 check_delegations 查看进度，用 cancel_delegation 取消。禁止派活给自己，禁止在派活子会话中再次派活。
             """;
+
+    public static final String NESTED_GUIDANCE =
+            """
+            ## 1对1 后台协作（当前为被派活子会话）
+            当前会话是其他 Bot 通过 A2A 派发给你的子任务，请专注完成你的职责并产出清晰结果与文件；禁止在本子会话中再次调用 delegate_to_bot。
+            """;
+
+    private final Supplier<String> availableBotsSupplier;
+
+    public BotDelegationGuidanceMiddleware() {
+        this(() -> null);
+    }
+
+    public BotDelegationGuidanceMiddleware(
+            ControlPlaneClient controlPlaneClient, String sessionId) {
+        this(
+                () -> {
+                    if (controlPlaneClient == null || sessionId == null || sessionId.isBlank()) {
+                        return null;
+                    }
+                    return controlPlaneClient.callDelegationApi(
+                            "GET", "/api/internal/sessions/" + sessionId + "/available-bots", null);
+                });
+    }
+
+    BotDelegationGuidanceMiddleware(Supplier<String> availableBotsSupplier) {
+        this.availableBotsSupplier =
+                availableBotsSupplier == null ? () -> null : availableBotsSupplier;
+    }
 
     @Override
     public int order() {
@@ -24,12 +69,53 @@ public class BotDelegationGuidanceMiddleware implements MiddlewareBase {
     @Override
     public Mono<String> onSystemPrompt(Agent agent, RuntimeContext ctx, String currentPrompt) {
         String base = currentPrompt == null ? "" : currentPrompt;
-        if (base.contains("## 1对1 后台协作")) {
+        if (base.contains(SECTION_HEADER)) {
             return Mono.just(base);
         }
+        String block = buildGuidanceBlock();
         if (base.isBlank()) {
-            return Mono.just(GUIDANCE.trim());
+            return Mono.just(block);
         }
-        return Mono.just(base + "\n\n" + GUIDANCE.trim());
+        return Mono.just(base + "\n\n" + block);
+    }
+
+    private String buildGuidanceBlock() {
+        String raw = null;
+        try {
+            raw = availableBotsSupplier.get();
+        } catch (Exception ignored) {
+            // Fall back to static guidance when control plane is temporarily unreachable.
+        }
+        if (raw == null || raw.isBlank()) {
+            return GUIDANCE.trim();
+        }
+        try {
+            JsonNode root = MAPPER.readTree(raw);
+            if (root.path("nested").asBoolean(false)) {
+                return NESTED_GUIDANCE.trim();
+            }
+            JsonNode bots = root.path("bots");
+            if (!bots.isArray() || bots.isEmpty()) {
+                return GUIDANCE.trim();
+            }
+            List<String> lines = new ArrayList<>();
+            lines.add(GUIDANCE.trim());
+            lines.add("");
+            lines.add("当前可协作的 Bot 及其职责（按职责分工派活）：");
+            int count = 0;
+            for (JsonNode b : bots) {
+                if (count >= 24) break;
+                String id = b.path("botId").asText("").trim();
+                String name = b.path("name").asText("").trim();
+                String desc = b.path("description").asText("").trim();
+                if (id.isEmpty() && name.isEmpty()) continue;
+                String duty = desc.isEmpty() ? "（未填写职责简介）" : desc;
+                lines.add("- " + name + "（botId=" + id + "）：" + duty);
+                count++;
+            }
+            return String.join("\n", lines);
+        } catch (Exception ignored) {
+            return GUIDANCE.trim();
+        }
     }
 }

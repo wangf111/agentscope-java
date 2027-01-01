@@ -592,7 +592,8 @@ public class HarnessAgentBuildService {
         }
         if (controlPlaneClient != null) {
             b.middleware(
-                    new io.agentscope.builder.web.contextopt.BotDelegationGuidanceMiddleware());
+                    new io.agentscope.builder.web.contextopt.BotDelegationGuidanceMiddleware(
+                            controlPlaneClient, session.id()));
             b.middleware(
                     new io.agentscope.builder.web.contextopt.UserHotMemoryMiddleware(
                             controlPlaneClient,

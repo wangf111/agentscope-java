@@ -16,6 +16,7 @@
 package io.agentscope.builder.web.toolbus;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import io.agentscope.builder.control.ControlPlaneClient;
 import io.agentscope.builder.control.SessionResolveResult;
 import io.agentscope.builder.web.catalog.RuntimeConnectorSupport;
 import io.agentscope.builder.web.catalog.spec.AgentSpecCodec;
@@ -83,6 +84,9 @@ public class ToolConfirmationMiddleware implements MiddlewareBase {
     private final DataSessionService sessionService;
     private final RuntimeConnectorSupport runtimeConnectorSupport;
     private final ToolApprovalClient toolApprovalClient;
+    private final ControlPlaneClient controlPlaneClient;
+    private final java.util.concurrent.ConcurrentHashMap<String, Boolean> delegatedSessionCache =
+            new java.util.concurrent.ConcurrentHashMap<>();
 
     public ToolConfirmationMiddleware(
             ToolConfirmationCoordinator coordinator, @Lazy DataSessionService sessionService) {
@@ -96,16 +100,26 @@ public class ToolConfirmationMiddleware implements MiddlewareBase {
         this(coordinator, sessionService, runtimeConnectorSupport, null);
     }
 
+    public ToolConfirmationMiddleware(
+            ToolConfirmationCoordinator coordinator,
+            @Lazy DataSessionService sessionService,
+            RuntimeConnectorSupport runtimeConnectorSupport,
+            ToolApprovalClient toolApprovalClient) {
+        this(coordinator, sessionService, runtimeConnectorSupport, toolApprovalClient, null);
+    }
+
     @Autowired
     public ToolConfirmationMiddleware(
             ToolConfirmationCoordinator coordinator,
             @Lazy DataSessionService sessionService,
             @Autowired(required = false) RuntimeConnectorSupport runtimeConnectorSupport,
-            @Autowired(required = false) ToolApprovalClient toolApprovalClient) {
+            @Autowired(required = false) ToolApprovalClient toolApprovalClient,
+            @Autowired(required = false) ControlPlaneClient controlPlaneClient) {
         this.coordinator = coordinator;
         this.sessionService = sessionService;
         this.runtimeConnectorSupport = runtimeConnectorSupport;
         this.toolApprovalClient = toolApprovalClient;
+        this.controlPlaneClient = controlPlaneClient;
     }
 
     @Override
@@ -189,6 +203,27 @@ public class ToolConfirmationMiddleware implements MiddlewareBase {
                             || (mainBotMeta != null
                                     && toolApprovalClient == null
                                     && mainBotMeta.hardBoundary());
+            if (requiresApproval && isBackgroundDelegatedSession(sessionId)) {
+                String bgDenyReason =
+                        evaluateBackgroundApproval(
+                                sessionId,
+                                toolUse.getName(),
+                                policy,
+                                mainBotMeta != null && mainBotMeta.hardBoundary(),
+                                isDynamicQuestion);
+                if (bgDenyReason == null) {
+                    allowed.add(toolUse);
+                } else {
+                    shortCircuited.add(
+                            new ShortCircuitedCall(toolUse, bgDenyReason, ToolResultState.DENIED));
+                    log.info(
+                            "Background delegation tool denied: session={}, tool={}, reason={}",
+                            sessionId,
+                            toolUse.getName(),
+                            bgDenyReason);
+                }
+                continue;
+            }
             if (requiresApproval) {
                 Map<String, Object> toolInput =
                         mainBotMeta != null
@@ -394,6 +429,71 @@ public class ToolConfirmationMiddleware implements MiddlewareBase {
                         toolName.substring(0, separator) + "__*", POLICY_ALWAYS_ASK);
             }
             return defaultPolicy;
+        }
+    }
+
+    private boolean isBackgroundDelegatedSession(String sessionId) {
+        if (controlPlaneClient == null || sessionId == null || sessionId.isBlank()) {
+            return false;
+        }
+        Boolean cached = delegatedSessionCache.get(sessionId);
+        if (cached != null) {
+            return cached;
+        }
+        try {
+            String raw =
+                    controlPlaneClient.callDelegationApi(
+                            "GET",
+                            "/api/internal/plaza/sessions/" + sessionId + "/delegation-context",
+                            null);
+            boolean isDeleg = JSON_MAPPER.readTree(raw).path("isDelegated").asBoolean(false);
+            if (delegatedSessionCache.size() > 1024) {
+                delegatedSessionCache.clear();
+            }
+            delegatedSessionCache.put(sessionId, isDeleg);
+            return isDeleg;
+        } catch (Exception ex) {
+            return false;
+        }
+    }
+
+    /**
+     * Returns null if allowed by originating user's approval settings in background delegation, or
+     * a non-null denial reason if it requires interactive approval or hits a hard boundary.
+     */
+    private String evaluateBackgroundApproval(
+            String sessionId,
+            String toolName,
+            String policy,
+            boolean hardBoundary,
+            boolean isDynamicPrompt) {
+        if (isDynamicPrompt) {
+            return "后台派活会话无法向用户弹窗提问，已拒绝执行该工具。";
+        }
+        if (hardBoundary) {
+            return "后台派活会话不允许绕过安全红线工具：" + toolName;
+        }
+        if (controlPlaneClient == null) {
+            return "后台派活会话无法核验发起用户审批设置，按安全默认策略拒绝执行：" + toolName;
+        }
+        try {
+            Map<String, Object> body = new LinkedHashMap<>();
+            body.put("sessionId", sessionId);
+            body.put("toolName", toolName);
+            body.put("policy", policy == null ? "" : policy);
+            body.put("hardBoundary", hardBoundary);
+            body.put("isDynamicPrompt", isDynamicPrompt);
+            String raw =
+                    controlPlaneClient.callDelegationApi(
+                            "POST", "/api/internal/plaza/tool-approval/evaluate-background", body);
+            com.fasterxml.jackson.databind.JsonNode node = JSON_MAPPER.readTree(raw);
+            if ("allow".equalsIgnoreCase(node.path("decision").asText(""))) {
+                return null;
+            }
+            String reason = node.path("reason").asText("");
+            return reason.isBlank() ? "后台派活会话需「先询问」确认，已自动拒绝执行：" + toolName : reason;
+        } catch (Exception ex) {
+            return "后台派活会话审批核验失败，按安全默认策略拒绝执行：" + toolName;
         }
     }
 
