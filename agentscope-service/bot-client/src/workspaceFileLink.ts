@@ -1,4 +1,4 @@
-const FILE_EXT = "xlsx|xls|csv|pdf|zip|docx|md|txt|json";
+const FILE_EXT = "xlsx|xls|csv|pdf|zip|docx|md|txt|json|py|js|ts|go|java|sh|yaml|yml|html|css";
 const FILENAME_RE = new RegExp(`^[\\w\\u4e00-\\u9fff._-]+\\.(?:${FILE_EXT})$`, "i");
 const FIND_RE = new RegExp(`\`([^\`]+\\.(?:${FILE_EXT}))\`|([\\w\\u4e00-\\u9fff._-]+\\.(?:${FILE_EXT}))`, "gi");
 

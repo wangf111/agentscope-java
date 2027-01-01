@@ -174,9 +174,7 @@ export function DelegationPanel({ agentId }: { agentId: string }) {
                       <div className="process-task">委派任务：{step.taskText}</div>
                     ) : null}
                     {step.outputSummary ? (
-                      <div className="process-content">
-                        <InlineMarkdown text={step.outputSummary} />
-                      </div>
+                      <div className="process-content"><InlineMarkdown text={step.outputSummary} /></div>
                     ) : null}
                     {step.errorMessage ? (
                       <div className="deleg-error-note">失败原因：{step.errorMessage}</div>
