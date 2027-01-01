@@ -32,8 +32,8 @@ public class DelegationArtifactHandoffService {
     private static final Logger log =
             LoggerFactory.getLogger(DelegationArtifactHandoffService.class);
     private static final ObjectMapper MAPPER = new ObjectMapper();
-    private static final long MAX_FILE_BYTES = 512 * 1024;
-    private static final int MAX_FILES_PER_STEP = 20;
+    private static final long MAX_FILE_BYTES = 2 * 1024 * 1024;
+    private static final int MAX_FILES_PER_STEP = 30;
     private static final Set<String> SKIP_DIRS =
             Set.of(
                     "memory",
@@ -43,7 +43,17 @@ public class DelegationArtifactHandoffService {
                     ".git",
                     "__pycache__",
                     "node_modules",
-                    "python-portable");
+                    ".venv",
+                    "venv",
+                    "python-portable",
+                    "target",
+                    "dist",
+                    "build",
+                    ".pytest_cache",
+                    ".mypy_cache",
+                    ".tox");
+    private static final Set<String> SKIP_FILES =
+            Set.of("MEMORY.md", "memory.md", ".DS_Store", "Thumbs.db");
 
     @FunctionalInterface
     interface ControlPlaneApi {
@@ -77,7 +87,7 @@ public class DelegationArtifactHandoffService {
     static Map<String, String> snapshotDirectory(Path root) {
         Map<String, String> snap = new LinkedHashMap<>();
         if (root == null || !Files.isDirectory(root)) return snap;
-        try (Stream<Path> walk = Files.walk(root, 4)) {
+        try (Stream<Path> walk = Files.walk(root, 6)) {
             walk.filter(Files::isRegularFile)
                     .forEach(
                             file -> {
@@ -163,7 +173,7 @@ public class DelegationArtifactHandoffService {
         if (!Files.isDirectory(root)) return uploaded;
 
         List<Map<String, Object>> items = new ArrayList<>();
-        try (Stream<Path> walk = Files.walk(root, 4)) {
+        try (Stream<Path> walk = Files.walk(root, 6)) {
             walk.filter(Files::isRegularFile)
                     .forEach(
                             file -> {
@@ -217,9 +227,13 @@ public class DelegationArtifactHandoffService {
 
     static boolean shouldSkip(Path relative) {
         if (relative == null) return true;
-        for (int i = 0; i < relative.getNameCount(); i++) {
+        int count = relative.getNameCount();
+        for (int i = 0; i < count; i++) {
             String part = relative.getName(i).toString();
             if (part.startsWith(".") || SKIP_DIRS.contains(part)) {
+                return true;
+            }
+            if (i == count - 1 && SKIP_FILES.contains(part)) {
                 return true;
             }
         }
