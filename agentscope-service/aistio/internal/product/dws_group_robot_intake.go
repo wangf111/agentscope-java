@@ -33,6 +33,7 @@ type dwsGroupChatMessage struct {
 	MessageID      string `json:"messageId"`
 	Sender         string `json:"sender"`
 	SenderID       string `json:"senderId"`
+	MentionUserID  string `json:"mentionUserId,omitempty"`
 	Text           string `json:"text"`
 	MessageType    string `json:"messageType"`
 }
@@ -44,6 +45,7 @@ type dwsGroupRobotPayload struct {
 	SenderNick           string `json:"senderNick"`
 	SenderOpenDingTalkID string `json:"senderOpenDingTalkId"`
 	SenderStaffID        string `json:"senderStaffId"`
+	MentionUserID        string `json:"mentionUserId,omitempty"`
 	Text                 string `json:"text"`
 	BotDisplayName       string `json:"botDisplayName"`
 	BotOpenDingTalkID    string `json:"botOpenDingTalkId"`
@@ -101,8 +103,12 @@ func acceptDWSGroupRobotMessage(cfg dwsGroupRobotIntakeConfig, msg dwsGroupChatM
 		return dwsGroupRobotPayload{}, false
 	}
 	staffID := senderOpenID
+	mentionUserID := strings.TrimSpace(msg.MentionUserID)
 	if cfg.OwnerOpenID != "" && senderOpenID == cfg.OwnerOpenID && cfg.OwnerStaffID != "" {
 		staffID = cfg.OwnerStaffID
+		if mentionUserID == "" {
+			mentionUserID = cfg.OwnerStaffID
+		}
 	}
 	return dwsGroupRobotPayload{
 		ChannelID:            cfg.ChannelID,
@@ -111,6 +117,7 @@ func acceptDWSGroupRobotMessage(cfg dwsGroupRobotIntakeConfig, msg dwsGroupChatM
 		SenderNick:           senderNick,
 		SenderOpenDingTalkID: senderOpenID,
 		SenderStaffID:        staffID,
+		MentionUserID:        mentionUserID,
 		Text:                 text,
 		BotDisplayName:       cfg.BotDisplayName,
 		BotOpenDingTalkID:    cfg.BotOpenDingTalk,
@@ -209,6 +216,79 @@ func postDWSGroupRobotPayload(ctx context.Context, cfg dwsGroupRobotIntakeConfig
 	return nil
 }
 
+
+type cachedMentionUserID struct {
+	userID    string
+	expiresAt time.Time
+}
+
+type dwsMentionUserCache struct {
+	entries map[string]cachedMentionUserID
+	now     func() time.Time
+}
+
+func newDWSMentionUserCache() *dwsMentionUserCache {
+	return &dwsMentionUserCache{
+		entries: make(map[string]cachedMentionUserID),
+		now:     time.Now,
+	}
+}
+
+func (c *dwsMentionUserCache) resolve(
+	ctx context.Context,
+	runner any,
+	dirs dwsavatar.UserDirs,
+	profile string,
+	cfg dwsGroupRobotIntakeConfig,
+	senderOpenID string,
+) string {
+	openID := strings.TrimSpace(senderOpenID)
+	if openID == "" {
+		return ""
+	}
+	if cfg.OwnerOpenID != "" && openID == cfg.OwnerOpenID && cfg.OwnerStaffID != "" {
+		return cfg.OwnerStaffID
+	}
+	now := c.now()
+	if hit, ok := c.entries[openID]; ok && now.Before(hit.expiresAt) {
+		return hit.userID
+	}
+	resolver, ok := runner.(dwsavatar.OpenDingTalkIDResolver)
+	if !ok || resolver == nil {
+		log.Printf("dws group intake mention lookup fallback: reason=resolver_unavailable")
+		return ""
+	}
+	userID, err := resolver.ResolveUserIDByOpenDingTalkID(ctx, dirs, profile, openID)
+	if err != nil {
+		log.Printf("dws group intake mention lookup fallback: reason=dws_lookup_failed")
+		c.put(openID, "", 5*time.Minute)
+		return ""
+	}
+	trimmed := strings.TrimSpace(userID)
+	if trimmed == "" {
+		log.Printf("dws group intake mention lookup fallback: reason=dws_user_not_found")
+		c.put(openID, "", 5*time.Minute)
+		return ""
+	}
+	c.put(openID, trimmed, 30*time.Minute)
+	return trimmed
+}
+
+func (c *dwsMentionUserCache) put(openID, userID string, ttl time.Duration) {
+	now := c.now()
+	if len(c.entries) >= 1024 {
+		for k, v := range c.entries {
+			if !now.Before(v.expiresAt) {
+				delete(c.entries, k)
+			}
+		}
+		if len(c.entries) >= 1024 {
+			clear(c.entries)
+		}
+	}
+	c.entries[openID] = cachedMentionUserID{userID: userID, expiresAt: now.Add(ttl)}
+}
+
 func (s *Server) startDWSGroupRobotIntake(ownerID, profile string, dirs dwsavatar.UserDirs, acct DWSAccountDTO) {
 	if s == nil {
 		return
@@ -233,6 +313,7 @@ func (s *Server) startDWSGroupRobotIntake(ownerID, profile string, dirs dwsavata
 	s.dwsGroupIntakeMu.Unlock()
 
 	runner := dwsavatar.NewExecDWSRunner("")
+	mentionCache := newDWSMentionUserCache()
 	targetByConversation := map[string]autoAnswerTarget{}
 	poller := newDWSGroupRobotPoller(cfg, func() ([]dwsGroupChatMessage, error) {
 		_, credsEnc, _, _, _ := s.loadDWSAccount(ctx, ownerID)
@@ -261,6 +342,14 @@ func (s *Server) startDWSGroupRobotIntake(ownerID, profile string, dirs dwsavata
 			for i := range msgs {
 				if strings.TrimSpace(msgs[i].ConversationID) == "" {
 					msgs[i].ConversationID = target.ConversationID
+				}
+				msgCfg := cfg
+				msgCfg.ChannelID = target.ChannelID
+				msgCfg.ConversationID = target.ConversationID
+				msgCfg.BotDisplayName = target.BotDisplayName
+				msgCfg.BotOpenDingTalk = target.BotOpenDingTalk
+				if _, ok := acceptDWSGroupRobotMessage(msgCfg, msgs[i]); ok && strings.TrimSpace(msgs[i].MentionUserID) == "" {
+					msgs[i].MentionUserID = mentionCache.resolve(ctx, runner, liveDirs, profile, msgCfg, msgs[i].SenderID)
 				}
 			}
 			all = append(all, msgs...)

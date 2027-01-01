@@ -237,3 +237,47 @@ exit 1
 		t.Fatalf("object parse failed: %+v", objParsed)
 	}
 }
+
+func TestExecDWSRunner_ResolveUserIDByOpenDingTalkID(t *testing.T) {
+	argsLog := filepath.Join(t.TempDir(), "resolve-args.log")
+	bin := writeFakeDWSBinary(t, `
+printf '%s
+' "$*" >> "`+argsLog+`"
+if [[ "$1" == "contact" && "$2" == "user" && "$3" == "get-by-open-dingtalk-id" ]]; then
+  for ((i=1; i<=$#; i++)); do
+    if [[ "${!i}" == "--id" ]]; then
+      next=$((i+1))
+      id="${!next}"
+      if [[ "$id" == "fake-open-hit" ]]; then
+        echo '{"ok":true,"data":{"result":{"userId":"fake-staff-resolved"}}}'
+        exit 0
+      fi
+      if [[ "$id" == "fake-open-miss" ]]; then
+        echo '{"ok":true,"data":{}}'
+        exit 0
+      fi
+      echo "not found" >&2
+      exit 1
+    fi
+  done
+fi
+exit 1
+`)
+	runner := NewExecDWSRunner(bin)
+	var resolver OpenDingTalkIDResolver = runner
+	dirs, err := EnsureUserDirs(t.TempDir(), "u-resolve-test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	uid, err := resolver.ResolveUserIDByOpenDingTalkID(context.Background(), dirs, "corp:u1", "fake-open-hit")
+	if err != nil || uid != "fake-staff-resolved" {
+		t.Fatalf("expected fake-staff-resolved, got uid=%q err=%v", uid, err)
+	}
+	emptyUID, err := resolver.ResolveUserIDByOpenDingTalkID(context.Background(), dirs, "", "fake-open-miss")
+	if err != nil || emptyUID != "" {
+		t.Fatalf("expected empty uid on miss, got uid=%q err=%v", emptyUID, err)
+	}
+	if _, err := resolver.ResolveUserIDByOpenDingTalkID(context.Background(), dirs, "", "fake-open-err"); err == nil {
+		t.Fatal("expected error when CLI exits non-zero")
+	}
+}

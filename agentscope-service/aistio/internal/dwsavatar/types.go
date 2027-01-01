@@ -231,3 +231,9 @@ type DWSRunner interface {
 	SendMessage(ctx context.Context, dirs UserDirs, req SendMessageRequest) (SendMessageResult, error)
 	QuerySendStatus(ctx context.Context, dirs UserDirs, openTaskID string) (SendMessageResult, error)
 }
+
+// OpenDingTalkIDResolver is an optional read-only extension implemented by ExecDWSRunner
+// to resolve a group member's openDingTalkId to an enterprise userId (staffId) for real @ mentions.
+type OpenDingTalkIDResolver interface {
+	ResolveUserIDByOpenDingTalkID(ctx context.Context, dirs UserDirs, profile, openDingTalkID string) (string, error)
+}

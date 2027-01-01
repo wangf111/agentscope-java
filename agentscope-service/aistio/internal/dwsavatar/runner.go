@@ -626,3 +626,59 @@ func (r *ExecDWSRunner) QuerySendStatus(ctx context.Context, dirs UserDirs, open
 	}
 	return extractSendMessageResult(raw, trimmedTaskID), nil
 }
+
+// ResolveUserIDByOpenDingTalkID runs `dws contact user get-by-open-dingtalk-id --id <openId> -f json`.
+func (r *ExecDWSRunner) ResolveUserIDByOpenDingTalkID(ctx context.Context, dirs UserDirs, profile, openDingTalkID string) (string, error) {
+	openID := strings.TrimSpace(openDingTalkID)
+	if openID == "" {
+		return "", nil
+	}
+	bin, err := r.resolveBinary()
+	if err != nil {
+		return "", err
+	}
+	cctx, cancel := context.WithTimeout(ctx, 15*time.Second)
+	defer cancel()
+	args := []string{"contact", "user", "get-by-open-dingtalk-id", "--id", openID, "-f", "json"}
+	if p := strings.TrimSpace(profile); p != "" {
+		args = append(args, "--profile", p)
+	}
+	cmd := exec.CommandContext(cctx, bin, args...)
+	cmd.Env = r.isolatedEnv(dirs)
+	var stdoutBuf, stderrBuf bytes.Buffer
+	cmd.Stdout = &stdoutBuf
+	cmd.Stderr = &stderrBuf
+	if err := cmd.Run(); err != nil {
+		return "", fmt.Errorf("dws resolve user id failed: %w", err)
+	}
+	return extractResolvedUserID(strings.TrimSpace(stdoutBuf.String())), nil
+}
+
+func extractResolvedUserID(raw string) string {
+	if raw == "" {
+		return ""
+	}
+	var obj map[string]any
+	if err := json.Unmarshal([]byte(raw), &obj); err != nil {
+		return ""
+	}
+	candidates := []map[string]any{obj}
+	for _, key := range []string{"data", "result", "user"} {
+		if sub, ok := obj[key].(map[string]any); ok {
+			candidates = append(candidates, sub)
+			for _, nestedKey := range []string{"result", "user", "data"} {
+				if deep, ok := sub[nestedKey].(map[string]any); ok {
+					candidates = append(candidates, deep)
+				}
+			}
+		}
+	}
+	for _, m := range candidates {
+		for _, k := range []string{"userId", "user_id", "userid", "staffId", "staff_id"} {
+			if v, ok := m[k].(string); ok && strings.TrimSpace(v) != "" {
+				return strings.TrimSpace(v)
+			}
+		}
+	}
+	return ""
+}

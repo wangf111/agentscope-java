@@ -3,7 +3,11 @@
 package product
 
 import (
+	"context"
+	"errors"
 	"testing"
+
+	"github.com/spring-ai-alibaba/aistio/internal/dwsavatar"
 )
 
 func TestAcceptDWSGroupRobotMessage_AllowsOwnerUnmentionedAndDropsRobotOrMention(t *testing.T) {
@@ -112,5 +116,84 @@ func TestDWSGroupRobotPoller_SeedsExistingThenForwardsNew(t *testing.T) {
 	}
 	if len(posted) != 1 || posted[0].MessageID != "msg-new" {
 		t.Fatalf("expected only the new message, got %+v", posted)
+	}
+}
+
+type stubOpenIDResolver struct {
+	results map[string]string
+	errFor  map[string]error
+	calls   int
+}
+
+func (s *stubOpenIDResolver) ResolveUserIDByOpenDingTalkID(_ context.Context, _ dwsavatar.UserDirs, _, openID string) (string, error) {
+	s.calls++
+	if err := s.errFor[openID]; err != nil {
+		return "", err
+	}
+	return s.results[openID], nil
+}
+
+func TestDWSGroupRobotIntake_MentionUserID_OwnerLookupHitAndFailure(t *testing.T) {
+	cfg := dwsGroupRobotIntakeConfig{
+		ChannelID:       "ch_fake_1",
+		ConversationID:  "fake-cid-1",
+		BotDisplayName:  "测试机器人",
+		BotOpenDingTalk: "fake-bot-open",
+		OwnerOpenID:     "fake-owner-open",
+		OwnerStaffID:    "fake-owner-staff",
+	}
+	cache := newDWSMentionUserCache()
+	resolver := &stubOpenIDResolver{
+		results: map[string]string{"fake-member-a-open": "fake-member-a-staff"},
+		errFor:  map[string]error{"fake-member-b-open": errors.New("cli failed")},
+	}
+
+	// 1. Owner uses existing OwnerStaffID mapping without calling resolver
+	ownerMention := cache.resolve(context.Background(), resolver, dwsavatar.UserDirs{}, "", cfg, "fake-owner-open")
+	ownerPayload, ok := acceptDWSGroupRobotMessage(cfg, dwsGroupChatMessage{
+		ConversationID: cfg.ConversationID,
+		MessageID:      "fake-msg-owner",
+		Sender:         "所有者",
+		SenderID:       "fake-owner-open",
+		MentionUserID:  ownerMention,
+		Text:           "所有者提问",
+	})
+	if !ok || ownerPayload.MentionUserID != "fake-owner-staff" || ownerPayload.SenderStaffID != "fake-owner-staff" {
+		t.Fatalf("unexpected owner payload: %+v", ownerPayload)
+	}
+	if resolver.calls != 0 {
+		t.Fatalf("owner should not trigger resolver, calls=%d", resolver.calls)
+	}
+
+	// 2. Other member lookup succeeds and is cached; SenderStaffID keeps existing semantics
+	memberAMention1 := cache.resolve(context.Background(), resolver, dwsavatar.UserDirs{}, "", cfg, "fake-member-a-open")
+	memberAMention2 := cache.resolve(context.Background(), resolver, dwsavatar.UserDirs{}, "", cfg, "fake-member-a-open")
+	if memberAMention1 != "fake-member-a-staff" || memberAMention2 != "fake-member-a-staff" || resolver.calls != 1 {
+		t.Fatalf("expected cached member-a staff id with 1 call, got %q/%q calls=%d", memberAMention1, memberAMention2, resolver.calls)
+	}
+	memberAPayload, ok := acceptDWSGroupRobotMessage(cfg, dwsGroupChatMessage{
+		ConversationID: cfg.ConversationID,
+		MessageID:      "fake-msg-a",
+		Sender:         "成员A",
+		SenderID:       "fake-member-a-open",
+		MentionUserID:  memberAMention1,
+		Text:           "成员A提问",
+	})
+	if !ok || memberAPayload.MentionUserID != "fake-member-a-staff" || memberAPayload.SenderStaffID != "fake-member-a-open" {
+		t.Fatalf("unexpected member A payload: %+v", memberAPayload)
+	}
+
+	// 3. Other member lookup failure leaves MentionUserID empty and NEVER falls back to openDingTalkId
+	memberBMention := cache.resolve(context.Background(), resolver, dwsavatar.UserDirs{}, "", cfg, "fake-member-b-open")
+	memberBPayload, ok := acceptDWSGroupRobotMessage(cfg, dwsGroupChatMessage{
+		ConversationID: cfg.ConversationID,
+		MessageID:      "fake-msg-b",
+		Sender:         "成员B",
+		SenderID:       "fake-member-b-open",
+		MentionUserID:  memberBMention,
+		Text:           "成员B提问",
+	})
+	if !ok || memberBPayload.MentionUserID != "" || memberBPayload.SenderStaffID != "fake-member-b-open" {
+		t.Fatalf("expected empty MentionUserID on lookup failure, got %+v", memberBPayload)
 	}
 }
