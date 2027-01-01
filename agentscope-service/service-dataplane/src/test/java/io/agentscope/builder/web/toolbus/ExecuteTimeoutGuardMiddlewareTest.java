@@ -18,32 +18,46 @@ package io.agentscope.builder.web.toolbus;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
 
+import io.agentscope.core.agent.Agent;
 import io.agentscope.core.message.ToolUseBlock;
 import io.agentscope.core.middleware.ActingInput;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 import reactor.core.publisher.Flux;
 
 class ExecuteTimeoutGuardMiddlewareTest {
 
     @Test
+    void defaultsCoverGeneralDevelopmentWorkloads() {
+        ExecuteTimeoutGuardMiddleware mw = new ExecuteTimeoutGuardMiddleware();
+        assertEquals(600, mw.globalBounds().defaultSeconds());
+        assertEquals(3600, mw.globalBounds().maxSeconds());
+        assertTrue(mw.toolchainBinDirs().isEmpty());
+    }
+
+    @Test
     void capsExcessiveTimeoutAndWrapsPosixExecuteCommand() {
-        ExecuteTimeoutGuardMiddleware mw = new ExecuteTimeoutGuardMiddleware(true, 30, 60, true);
+        ExecuteTimeoutGuardMiddleware mw = new ExecuteTimeoutGuardMiddleware(true, 600, 1800, true);
         ToolUseBlock execCall =
                 ToolUseBlock.builder()
                         .id("call-1")
                         .name("execute")
-                        .input(Map.of("command", "python3 -c 'print(1)'", "timeout", 600))
+                        .input(Map.of("command", "mvn -q test -Dmsg='hi'", "timeout", 7200))
                         .build();
         ToolUseBlock readCall =
                 ToolUseBlock.builder()
                         .id("call-2")
                         .name("read_file")
-                        .input(Map.of("path", "a.py"))
+                        .input(Map.of("path", "pom.xml"))
                         .build();
 
         AtomicReference<ActingInput> captured = new AtomicReference<>();
@@ -61,59 +75,123 @@ class ExecuteTimeoutGuardMiddlewareTest {
         assertEquals(2, out.toolCalls().size());
         ToolUseBlock guarded = out.toolCalls().get(0);
         String wrappedCmd = String.valueOf(guarded.getInput().get("command"));
-        assertTrue(wrappedCmd.startsWith("timeout -k 5 60s sh -c '"), wrappedCmd);
-        assertTrue(wrappedCmd.contains("'\\''print(1)'\\''"), wrappedCmd);
-        assertEquals(70, guarded.getInput().get("timeout"));
+        assertTrue(wrappedCmd.startsWith("timeout -k 5 1800s sh -c '"), wrappedCmd);
+        assertTrue(wrappedCmd.contains("'\\''hi'\\''"), wrappedCmd);
+        assertEquals(1810, guarded.getInput().get("timeout"));
         assertSame(readCall, out.toolCalls().get(1));
     }
 
     @Test
-    void appliesDefaultTimeoutWhenOmitted() {
-        ExecuteTimeoutGuardMiddleware mw = new ExecuteTimeoutGuardMiddleware(true, 25, 60, true);
-        ToolUseBlock execCall =
+    void appliesPerBotTimeoutOverrideWhileKeepingGlobalFallback() {
+        Map<String, ExecuteTimeoutGuardMiddleware.TimeoutBounds> overrides =
+                ExecuteTimeoutGuardMiddleware.parseBotTimeouts(
+                        "bot-heavy=1200:3600,bot-quick=45:120", 1800);
+        ExecuteTimeoutGuardMiddleware mw =
+                new ExecuteTimeoutGuardMiddleware(true, 600, 1800, true, List.of(), overrides);
+
+        Agent quickBot = mock(Agent.class);
+        when(quickBot.getAgentId()).thenReturn("bot-quick");
+        when(quickBot.getName()).thenReturn("QuickRunner");
+
+        Agent heavyBot = mock(Agent.class);
+        when(heavyBot.getAgentId()).thenReturn("bot-heavy");
+        when(heavyBot.getName()).thenReturn("HeavyBuilder");
+
+        ToolUseBlock defaultCall =
                 ToolUseBlock.builder()
-                        .id("call-2")
+                        .id("call-default")
                         .name("execute")
                         .input(Map.of("command", "echo ok"))
                         .build();
+        ToolUseBlock bigCall =
+                ToolUseBlock.builder()
+                        .id("call-big")
+                        .name("execute")
+                        .input(Map.of("command", "echo big", "timeout", 5000))
+                        .build();
 
-        ToolUseBlock guarded = mw.guardExecuteCall(execCall);
-        assertEquals("timeout -k 5 25s sh -c 'echo ok'", guarded.getInput().get("command"));
-        assertEquals(35, guarded.getInput().get("timeout"));
+        AtomicReference<ActingInput> quickOut = new AtomicReference<>();
+        mw.onActing(
+                        quickBot,
+                        null,
+                        new ActingInput(List.of(defaultCall, bigCall)),
+                        in -> {
+                            quickOut.set(in);
+                            return Flux.empty();
+                        })
+                .blockLast();
+        assertEquals(
+                "timeout -k 5 45s sh -c 'echo ok'",
+                quickOut.get().toolCalls().get(0).getInput().get("command"));
+        assertEquals(
+                "timeout -k 5 120s sh -c 'echo big'",
+                quickOut.get().toolCalls().get(1).getInput().get("command"));
+
+        AtomicReference<ActingInput> heavyOut = new AtomicReference<>();
+        mw.onActing(
+                        heavyBot,
+                        null,
+                        new ActingInput(List.of(defaultCall, bigCall)),
+                        in -> {
+                            heavyOut.set(in);
+                            return Flux.empty();
+                        })
+                .blockLast();
+        assertEquals(
+                "timeout -k 5 1200s sh -c 'echo ok'",
+                heavyOut.get().toolCalls().get(0).getInput().get("command"));
+        assertEquals(
+                "timeout -k 5 3600s sh -c 'echo big'",
+                heavyOut.get().toolCalls().get(1).getInput().get("command"));
     }
 
     @Test
-    void prependsPreProvisionedPortablePythonBinToPath() {
+    void prependsMultipleToolchainDirsInOrderAndKeepsLegacyPythonKey(@TempDir Path tmp)
+            throws Exception {
+        Path pyBin = Files.createDirectories(tmp.resolve("py/bin"));
+        Path nodeBin = Files.createDirectories(tmp.resolve("node/bin"));
+        Path jdkBin = Files.createDirectories(tmp.resolve("jdk/bin"));
+        Path missingBin = tmp.resolve("missing/bin");
+
+        List<String> resolved =
+                ExecuteTimeoutGuardMiddleware.resolveToolchainBinDirs(
+                        nodeBin + ":" + missingBin + "," + jdkBin, pyBin.toString());
+        assertEquals(
+                List.of(
+                        nodeBin.toAbsolutePath().normalize().toString(),
+                        jdkBin.toAbsolutePath().normalize().toString(),
+                        pyBin.toAbsolutePath().normalize().toString()),
+                resolved);
+
         ExecuteTimeoutGuardMiddleware mw =
-                new ExecuteTimeoutGuardMiddleware(true, 30, 60, true, "/opt/agentscope-python/bin");
+                new ExecuteTimeoutGuardMiddleware(true, 600, 3600, true, resolved, Map.of());
         ToolUseBlock execCall =
                 ToolUseBlock.builder()
-                        .id("call-py")
+                        .id("call-tc")
                         .name("execute")
-                        .input(Map.of("command", "python3 --version"))
+                        .input(Map.of("command", "node -v && java -version"))
                         .build();
 
         ToolUseBlock guarded = mw.guardExecuteCall(execCall);
         String wrapped = String.valueOf(guarded.getInput().get("command"));
+        String expectedPath = String.join(":", resolved);
         assertTrue(
-                wrapped.contains(
-                        "export PATH='\\''/opt/agentscope-python/bin'\\'':\"$PATH\"; python3"
-                                + " --version"),
-                "Must prepend portable Python bin dir to PATH, got: " + wrapped);
+                wrapped.contains("export PATH='\\''" + expectedPath + "'\\'':\"$PATH\";"),
+                "Must prepend multi-language toolchain dirs in order, got: " + wrapped);
     }
 
     @Test
-    void wrappedRunawayPythonProcessExitsWith124WithoutHanging() throws Exception {
+    void wrappedRunawayProcessTreeExitsWith124WithoutHanging() throws Exception {
         String os = System.getProperty("os.name", "").toLowerCase();
         if (os.contains("win")) {
             return;
         }
         String wrapped =
-                ExecuteTimeoutGuardMiddleware.wrapPosixCommand("python3 -c 'while True: pass'", 2);
+                ExecuteTimeoutGuardMiddleware.wrapPosixCommand(
+                        "sh -c 'while true; do sleep 1; done'", 2);
         Process p = new ProcessBuilder("sh", "-c", wrapped).redirectErrorStream(true).start();
         boolean finished = p.waitFor(10, TimeUnit.SECONDS);
-        assertTrue(
-                finished, "Wrapped runaway python process must terminate cleanly without hanging");
+        assertTrue(finished, "Wrapped runaway process tree must terminate cleanly without hanging");
         assertEquals(124, p.exitValue(), "GNU timeout must exit with code 124");
     }
 }
