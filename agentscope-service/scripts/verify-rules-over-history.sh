@@ -21,7 +21,7 @@ echo "OK: upstream diff is empty."
 
 echo "=== 2. Dataplane Java unit tests (observability, tail reminder, tool exclusion, compaction) ==="
 "$MVN" -f "$REPO_ROOT/pom.xml" -Dmaven.repo.local="$M2_REPO" -pl agentscope-service/service-dataplane \
-  -Dtest=ModelRequestStructureOtelMiddlewareTest,BotRulesTailReminderMiddlewareTest,ForkSandboxScriptFirstMiddlewareTest,ForkSandboxToolsGuidanceMiddlewareTest,ContextCompactionPropertiesTest,SessionCompactionServiceTest,BotDelegationGuidanceMiddlewareTest,BotDelegationToolsTest \
+  -Dtest=ModelRequestStructureOtelMiddlewareTest,BotRulesTailReminderMiddlewareTest,ForkSandboxScriptFirstMiddlewareTest,ForkSandboxToolsGuidanceMiddlewareTest,TextOnlyCompactionModelTest,ContextCompactionPropertiesTest,SessionCompactionServiceTest,BotDelegationGuidanceMiddlewareTest,BotDelegationToolsTest \
   test
 
 echo "=== 3. Aistio Go unit tests (if AISTIO_TEST_POSTGRES_DSN is set) ==="

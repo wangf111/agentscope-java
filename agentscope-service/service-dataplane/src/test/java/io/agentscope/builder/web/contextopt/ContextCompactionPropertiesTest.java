@@ -38,7 +38,7 @@ class ContextCompactionPropertiesTest {
     }
 
     @Test
-    void resolvesWindowInThreeTierPriorityAndComputesRatioTrigger() {
+    void resolvesWindowInThreeTierPriorityAndComputesRatioTriggerAndSummaryCap() {
         ContextCompactionProperties props =
                 new ContextCompactionProperties(
                         40,
@@ -58,30 +58,31 @@ class ContextCompactionPropertiesTest {
                         1200,
                         12000,
                         1200,
-                        1400);
+                        1400,
+                        0.05);
 
-        // Tier 1: model API returns positive window -> wins over config
         Model apiModel = mock(Model.class);
         when(apiModel.getModelName()).thenReturn("kimi-k2.5");
         when(apiModel.getContextWindowSize()).thenReturn(32000);
         CompactionConfig cfg1 = props.toCompactionConfig(apiModel);
         assertEquals(25600, cfg1.getTriggerTokens());
+        assertEquals(3200, props.resolveSummaryMaxChars(apiModel));
         assertEquals(40, cfg1.getTriggerMessages());
         assertEquals(ContextCompactionProperties.FACT_ONLY_SUMMARY_PROMPT, cfg1.getSummaryPrompt());
 
-        // Tier 2: model API returns 0 -> config file map (exact & prefix)
         Model cfgModel = mock(Model.class);
         when(cfgModel.getModelName()).thenReturn("deepseek-v4-flash");
         when(cfgModel.getContextWindowSize()).thenReturn(0);
         CompactionConfig cfg2 = props.toCompactionConfig(cfgModel);
         assertEquals(102400, cfg2.getTriggerTokens());
+        assertEquals(12800, props.resolveSummaryMaxChars(cfgModel));
 
-        // Tier 3: unknown model with 0 -> default 64000 -> 51200
         Model unknownModel = mock(Model.class);
         when(unknownModel.getModelName()).thenReturn("custom-unknown-model");
         when(unknownModel.getContextWindowSize()).thenReturn(0);
         CompactionConfig cfg3 = props.toCompactionConfig(unknownModel);
         assertEquals(51200, cfg3.getTriggerTokens());
+        assertEquals(6400, props.resolveSummaryMaxChars(unknownModel));
         assertTrue(cfg3.getSummaryPrompt().contains("Historical actions are NOT rules"));
         assertTrue(cfg3.getSummaryPrompt().contains("{messages}"));
         assertTrue(cfg3.getSummaryPrompt().contains("<summary>"));

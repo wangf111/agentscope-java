@@ -35,6 +35,9 @@ import org.springframework.stereotype.Component;
 public class ContextCompactionProperties {
 
     private static final Logger log = LoggerFactory.getLogger(ContextCompactionProperties.class);
+    private static final double DEFAULT_SUMMARY_MAX_RATIO = 0.05;
+    private static final double SUMMARY_CHARS_PER_TOKEN = 2.0;
+    private static volatile ContextCompactionProperties activeInstance;
 
     public static final String FACT_ONLY_SUMMARY_PROMPT =
             """
@@ -82,7 +85,49 @@ public class ContextCompactionProperties {
     private final int evictionMaxResultChars;
     private final int evictionPreviewChars;
     private final int hotMemoryMaxChars;
+    private final double summaryMaxRatio;
     private final Set<String> loggedFallbackModels = ConcurrentHashMap.newKeySet();
+
+    public ContextCompactionProperties(
+            int triggerMessages,
+            int triggerTokens,
+            double triggerRatio,
+            int defaultContextWindow,
+            String modelContextWindowsSpec,
+            int keepMessages,
+            int keepTokens,
+            boolean truncateArgsEnabled,
+            int truncateArgsTriggerMessages,
+            int truncateArgsKeepMessages,
+            int truncateArgsMaxLength,
+            boolean pruneToolResultsEnabled,
+            int pruneProtectTokens,
+            int pruneMinimumTokens,
+            int pruneMaxOutputChars,
+            int evictionMaxResultChars,
+            int evictionPreviewChars,
+            int hotMemoryMaxChars) {
+        this(
+                triggerMessages,
+                triggerTokens,
+                triggerRatio,
+                defaultContextWindow,
+                modelContextWindowsSpec,
+                keepMessages,
+                keepTokens,
+                truncateArgsEnabled,
+                truncateArgsTriggerMessages,
+                truncateArgsKeepMessages,
+                truncateArgsMaxLength,
+                pruneToolResultsEnabled,
+                pruneProtectTokens,
+                pruneMinimumTokens,
+                pruneMaxOutputChars,
+                evictionMaxResultChars,
+                evictionPreviewChars,
+                hotMemoryMaxChars,
+                DEFAULT_SUMMARY_MAX_RATIO);
+    }
 
     @Autowired
     public ContextCompactionProperties(
@@ -139,7 +184,10 @@ public class ContextCompactionProperties {
                     int evictionPreviewChars,
             @Value(
                             "${builder.context-compaction.hot-memory-max-chars:${BUILDER_CONTEXT_COMPACTION_HOT_MEMORY_MAX_CHARS:1400}}")
-                    int hotMemoryMaxChars) {
+                    int hotMemoryMaxChars,
+            @Value(
+                            "${builder.context-compaction.summary-max-ratio:${BUILDER_CONTEXT_COMPACTION_SUMMARY_MAX_RATIO:0.05}}")
+                    double summaryMaxRatio) {
         this.triggerMessages = Math.max(0, triggerMessages);
         this.triggerTokens = Math.max(0, triggerTokens);
         this.triggerRatio =
@@ -157,15 +205,22 @@ public class ContextCompactionProperties {
         this.pruneToolResultsEnabled = pruneToolResultsEnabled;
         this.pruneProtectTokens = Math.max(200, pruneProtectTokens);
         this.pruneMinimumTokens = Math.max(100, pruneMinimumTokens);
-        this.pruneMaxOutputChars = Math.max(200, pruneMaxOutputChars);
+        this.pruneMaxOutputChars = Math.max(100, pruneMaxOutputChars);
         this.evictionMaxResultChars = Math.max(500, evictionMaxResultChars);
         this.evictionPreviewChars = Math.max(100, evictionPreviewChars);
-        this.hotMemoryMaxChars = Math.max(1200, Math.min(1500, hotMemoryMaxChars));
+        this.hotMemoryMaxChars = Math.max(200, hotMemoryMaxChars);
+        this.summaryMaxRatio =
+                (Double.isFinite(summaryMaxRatio)
+                                && summaryMaxRatio > 0.0
+                                && summaryMaxRatio <= 1.0)
+                        ? summaryMaxRatio
+                        : DEFAULT_SUMMARY_MAX_RATIO;
+        activeInstance = this;
         log.info(
                 "ContextCompactionProperties active: triggerMessages={}, triggerTokens={},"
                         + " triggerRatio={}, defaultContextWindow={}, configuredModelWindows={},"
                         + " keepMessages={}, keepTokens={}, evictionMaxResultChars={},"
-                        + " evictionPreviewChars={}, hotMemoryMaxChars={}",
+                        + " evictionPreviewChars={}, hotMemoryMaxChars={}, summaryMaxRatio={}",
                 this.triggerMessages,
                 this.triggerTokens,
                 this.triggerRatio,
@@ -175,13 +230,36 @@ public class ContextCompactionProperties {
                 this.keepTokens,
                 this.evictionMaxResultChars,
                 this.evictionPreviewChars,
-                this.hotMemoryMaxChars);
+                this.hotMemoryMaxChars,
+                this.summaryMaxRatio);
     }
 
     public static ContextCompactionProperties defaults() {
         return new ContextCompactionProperties(
-                40, 0, 0.8, 64000, "", 12, -1, true, 20, 10, 1500, true, 12000, 4000, 1200, 12000,
-                1200, 1400);
+                40,
+                0,
+                0.8,
+                64000,
+                "",
+                12,
+                -1,
+                true,
+                20,
+                10,
+                1500,
+                true,
+                12000,
+                4000,
+                1200,
+                12000,
+                1200,
+                1400,
+                DEFAULT_SUMMARY_MAX_RATIO);
+    }
+
+    static ContextCompactionProperties activeOrDefault() {
+        ContextCompactionProperties inst = activeInstance;
+        return inst != null ? inst : defaults();
     }
 
     static Map<String, Integer> parseModelWindows(String spec) {
@@ -257,6 +335,19 @@ public class ContextCompactionProperties {
         return (int) Math.max(1000, Math.round(window * triggerRatio));
     }
 
+    /**
+     * Resolves the soft character limit for structured compaction summaries from the three-tier
+     * context window size and {@code summaryMaxRatio} (default 5%).
+     */
+    public int resolveSummaryMaxChars(Model model) {
+        int window = resolveContextWindow(model);
+        return (int) Math.max(400, Math.round(window * summaryMaxRatio * SUMMARY_CHARS_PER_TOKEN));
+    }
+
+    public double getSummaryMaxRatio() {
+        return summaryMaxRatio;
+    }
+
     public int getHotMemoryMaxChars() {
         return hotMemoryMaxChars;
     }
@@ -270,8 +361,11 @@ public class ContextCompactionProperties {
     }
 
     public CompactionConfig toCompactionConfig(Model compactionModel) {
+        int summaryMaxChars = resolveSummaryMaxChars(compactionModel);
         Model wrapped =
-                compactionModel != null ? TextOnlyCompactionModel.wrap(compactionModel) : null;
+                compactionModel != null
+                        ? TextOnlyCompactionModel.wrap(compactionModel, summaryMaxChars)
+                        : null;
         int effectiveTriggerTokens = resolveTriggerTokens(wrapped);
         CompactionConfig.Builder b =
                 CompactionConfig.builder()
