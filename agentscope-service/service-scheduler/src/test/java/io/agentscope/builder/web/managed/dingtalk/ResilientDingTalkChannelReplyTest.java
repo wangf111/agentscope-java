@@ -98,7 +98,7 @@ class ResilientDingTalkChannelReplyTest {
                                             "senderStaffId",
                                             "staff-bob",
                                             "senderNick",
-                                            "万广丰"))
+                                            "测试用户A"))
                             .build();
             InboundMessage inbound =
                     InboundMessage.builder("dt-1", Peer.group("cid-group-99"), List.of(inboundMsg))
@@ -115,12 +115,91 @@ class ResilientDingTalkChannelReplyTest {
             assertEquals("/v1.0/robot/groupMessages/send", calls.get(1).path());
             JsonNode send = MAPPER.readTree(calls.get(1).body());
             JsonNode param = MAPPER.readTree(send.path("msgParam").asText());
-            assertEquals("<font color=\"#0089ff\">@万广丰 </font>这是答案", param.path("text").asText());
-            assertEquals("staff-bob", param.path("at").path("atUserIds").get(0).asText());
+            assertEquals("这是答案", param.path("text").asText());
+            assertTrue(!param.path("text").asText().contains("<font"));
             assertEquals("/v1.0/robot/emotion/recall", calls.get(2).path());
             JsonNode recall = MAPPER.readTree(calls.get(2).body());
             assertEquals("msg-origin-1", recall.path("openMsgId").asText());
             assertTrue(recall.path("openConversationId").asText().contains("cid-group-99"));
+        } finally {
+            server.stop(0);
+        }
+    }
+
+    @Test
+    void groupInboundPayloadWithSessionWebhookSendsRealAtAndCleansStore() throws Exception {
+        HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        List<Recorded> calls = new CopyOnWriteArrayList<>();
+        java.util.concurrent.CountDownLatch done = new java.util.concurrent.CountDownLatch(3);
+        server.createContext(
+                "/",
+                exchange -> {
+                    String path = exchange.getRequestURI().getPath();
+                    if ("/v1.0/oauth2/accessToken".equals(path)) {
+                        writeJson(
+                                exchange, 200, "{\"accessToken\":\"fake-tok\",\"expireIn\":7200}");
+                        return;
+                    }
+                    calls.add(
+                            new Recorded(
+                                    path,
+                                    new String(
+                                            exchange.getRequestBody().readAllBytes(),
+                                            StandardCharsets.UTF_8)));
+                    writeJson(exchange, 200, "{\"errcode\":0,\"errmsg\":\"ok\",\"success\":true}");
+                    done.countDown();
+                });
+        server.start();
+        try {
+            String apiBase = "http://127.0.0.1:" + server.getAddress().getPort();
+            ResilientDingTalkChannel channel =
+                    ResilientDingTalkChannel.fromProperties(
+                            "dt-1",
+                            ChannelConfig.of("dt-1", "agent-1"),
+                            Map.of(
+                                    "appKey",
+                                    "fake-ak",
+                                    "appSecret",
+                                    "fake-as",
+                                    "robotCode",
+                                    "fake-robot",
+                                    "apiBase",
+                                    apiBase,
+                                    "streamRegisterUrl",
+                                    apiBase + "/v1.0/gateway/connections/open"),
+                            DingTalkStreamKeepaliveOptions.defaults());
+            channel.init(new FixedReplyGateway("这是纯文本答案"));
+            String payloadJson =
+                    "{"
+                            + "\"msgtype\":\"text\","
+                            + "\"text\":{\"content\":\"你好\"},"
+                            + "\"msgId\":\"fake-msg-wh-1\","
+                            + "\"conversationType\":\"2\","
+                            + "\"conversationId\":\"fake-cid-99\","
+                            + "\"senderStaffId\":\"fake-staff-1\","
+                            + "\"senderId\":\"fake-open-1\","
+                            + "\"senderNick\":\"测试用户A\","
+                            + "\"isInAtList\":true,"
+                            + "\"sessionWebhook\":\""
+                            + apiBase
+                            + "/robot/sendBySession?session=fake-sess-1\","
+                            + "\"sessionWebhookExpiredTime\":"
+                            + (System.currentTimeMillis() + 60_000L)
+                            + "}";
+            channel.onInboundPayload(MAPPER.readTree(payloadJson));
+
+            assertTrue(done.await(5, java.util.concurrent.TimeUnit.SECONDS));
+            assertEquals(3, calls.size());
+            assertEquals("/v1.0/robot/emotion/reply", calls.get(0).path());
+            assertEquals("/robot/sendBySession", calls.get(1).path());
+            JsonNode wh = MAPPER.readTree(calls.get(1).body());
+            assertEquals("text", wh.path("msgtype").asText());
+            assertEquals("@fake-staff-1 这是纯文本答案", wh.path("text").path("content").asText());
+            assertEquals("fake-staff-1", wh.path("at").path("atUserIds").get(0).asText());
+            assertEquals(false, wh.path("at").path("isAtAll").asBoolean());
+            assertTrue(!calls.get(1).body().contains("<font"));
+            assertEquals("/v1.0/robot/emotion/recall", calls.get(2).path());
+            assertEquals(0, channel.replyContextStore().size());
         } finally {
             server.stop(0);
         }

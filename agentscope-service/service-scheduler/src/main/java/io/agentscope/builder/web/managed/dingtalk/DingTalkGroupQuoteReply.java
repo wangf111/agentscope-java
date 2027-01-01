@@ -34,10 +34,9 @@ import org.springframework.web.reactive.function.client.WebClient;
 import reactor.core.publisher.Mono;
 
 /**
- * Sends a DingTalk group reply as a Markdown quote of the original user message. Quote fields follow
- * the robot group-send contract used by DingTalk Workspace: {@code referenceOpenMessageId} plus
- * {@code srcMsgSendOpenDingTalkId}. Direct chats and missing quote ids fall back to the ordinary
- * outbound client. A failed quote send also falls back so the answer is still delivered.
+ * Sends DingTalk group replies preferring real @ mentions via {@code sessionWebhook}, and falling
+ * back cleanly to {@code POST /v1.0/robot/groupMessages/send} (without fake {@code <font>} @
+ * markup or quote blocks) when {@code sessionWebhook} or {@code senderStaffId} is unavailable.
  */
 public final class DingTalkGroupQuoteReply {
 
@@ -47,12 +46,26 @@ public final class DingTalkGroupQuoteReply {
     private final WebClient client;
     private final DingTalkAccessTokenProvider tokenProvider;
     private final String robotCode;
+    private final DingTalkWebhookReplyClient webhookClient;
+    private final DingTalkReplyContextStore replyContextStore;
 
     public DingTalkGroupQuoteReply(
             String apiBase, DingTalkAccessTokenProvider tokenProvider, String robotCode) {
+        this(apiBase, tokenProvider, robotCode, new DingTalkWebhookReplyClient(), null);
+    }
+
+    public DingTalkGroupQuoteReply(
+            String apiBase,
+            DingTalkAccessTokenProvider tokenProvider,
+            String robotCode,
+            DingTalkWebhookReplyClient webhookClient,
+            DingTalkReplyContextStore replyContextStore) {
         this.client = WebClient.builder().baseUrl(apiBase).build();
         this.tokenProvider = tokenProvider;
         this.robotCode = robotCode;
+        this.webhookClient =
+                webhookClient == null ? new DingTalkWebhookReplyClient() : webhookClient;
+        this.replyContextStore = replyContextStore;
     }
 
     public record QuoteTarget(String openMessageId, String senderOpenDingTalkId) {}
@@ -87,61 +100,82 @@ public final class DingTalkGroupQuoteReply {
         if (reply == null) {
             return Mono.empty();
         }
-        Msg mentioned = DingTalkGroupAskerMention.decorate(inbound, reply);
-        Optional<QuoteTarget> target = quoteTarget(inbound);
-        if (target.isEmpty() || fallback == null) {
-            return sendGroupOrFallback(address, inbound, mentioned, fallback, null);
-        }
-        return sendGroupMarkdown(address, inbound, mentioned, target.get())
-                .onErrorResume(
-                        err -> {
-                            log.warn(
-                                    "DingTalk group quote reply failed, falling back to ordinary"
-                                            + " send: {}",
-                                    err.getClass().getSimpleName());
-                            return sendGroupOrFallback(address, inbound, mentioned, fallback, null);
-                        });
-    }
-
-    private Mono<Void> sendGroupOrFallback(
-            OutboundAddress address,
-            InboundMessage inbound,
-            Msg reply,
-            DingTalkOutboundClient fallback,
-            QuoteTarget target) {
-        if (DingTalkGroupAskerMention.atUserIds(inbound).isEmpty()
-                || groupConversationId(address).isBlank()) {
+        if (inbound == null || inbound.peer() == null || inbound.peer().kind() != PeerKind.GROUP) {
             return fallback == null ? Mono.empty() : fallback.send(address, List.of(reply));
         }
-        return sendGroupMarkdown(address, inbound, reply, target)
-                .onErrorResume(
-                        err ->
-                                fallback == null
-                                        ? Mono.error(err)
-                                        : fallback.send(address, List.of(reply)));
-    }
-
-    private Mono<Void> sendGroupMarkdown(
-            OutboundAddress address, InboundMessage inbound, Msg reply, QuoteTarget target) {
         String text = reply.getTextContent();
         if (text == null || text.isBlank()) {
             return Mono.empty();
         }
+        String channelId = inbound.channelId();
+        String messageId = inboundMetadata(inbound, "channelMessageId");
+        String conversationId = groupConversationId(address);
+        if (replyContextStore != null) {
+            DingTalkReplyContextStore.TakeResult taken =
+                    replyContextStore.take(channelId, messageId, conversationId);
+            String staffId = DingTalkGroupAskerMention.realMentionStaffId(inbound);
+            if (staffId.isBlank() && taken.context() != null) {
+                staffId = taken.context().senderStaffId();
+            }
+            if (staffId.isBlank()) {
+                log.warn("DingTalk group real-@ fallback: reason=missing_staff_id");
+                return sendFallbackMarkdown(address, reply, fallback);
+            }
+            if (taken.status() == DingTalkReplyContextStore.Status.VALID) {
+                String displayName = DingTalkGroupAskerMention.displayName(inbound, staffId);
+                return webhookClient
+                        .sendGroupReply(
+                                taken.context().sessionWebhook(), staffId, displayName, text)
+                        .onErrorResume(
+                                err -> {
+                                    log.warn(
+                                            "DingTalk group real-@ fallback:"
+                                                    + " reason=webhook_send_failed");
+                                    return sendFallbackMarkdown(address, reply, fallback);
+                                });
+            }
+            String reason =
+                    switch (taken.status()) {
+                        case EXPIRED -> "webhook_expired";
+                        case CONVERSATION_MISMATCH -> "webhook_conversation_mismatch";
+                        default -> "webhook_missing";
+                    };
+            log.warn("DingTalk group real-@ fallback: reason={}", reason);
+            return sendFallbackMarkdown(address, reply, fallback);
+        }
+        log.warn("DingTalk group real-@ fallback: reason=webhook_missing");
+        return sendFallbackMarkdown(address, reply, fallback);
+    }
+
+    public Mono<Void> sendFallbackMarkdown(
+            OutboundAddress address, Msg reply, DingTalkOutboundClient fallback) {
+        if (reply == null) {
+            return Mono.empty();
+        }
         String conversationId = groupConversationId(address);
         if (conversationId.isBlank()) {
-            return Mono.error(
-                    new IllegalArgumentException("DingTalk group conversation id missing"));
+            return fallback == null ? Mono.empty() : fallback.send(address, List.of(reply));
+        }
+        return sendGroupMarkdown(conversationId, reply)
+                .onErrorResume(
+                        err -> {
+                            log.warn(
+                                    "DingTalk group markdown fallback failed, trying outbound"
+                                            + " client: reason=group_markdown_failed");
+                            return fallback == null
+                                    ? Mono.error(err)
+                                    : fallback.send(address, List.of(reply));
+                        });
+    }
+
+    private Mono<Void> sendGroupMarkdown(String conversationId, Msg reply) {
+        String text = reply.getTextContent();
+        if (text == null || text.isBlank()) {
+            return Mono.empty();
         }
         Map<String, Object> param = new LinkedHashMap<>();
         param.put("title", "Agent");
         param.put("text", text);
-        List<String> atUserIds = DingTalkGroupAskerMention.atUserIds(inbound);
-        if (!atUserIds.isEmpty()) {
-            Map<String, Object> at = new LinkedHashMap<>();
-            at.put("atUserIds", atUserIds);
-            at.put("isAtAll", false);
-            param.put("at", at);
-        }
         String msgParam;
         try {
             msgParam = MAPPER.writeValueAsString(param);
@@ -153,10 +187,6 @@ public final class DingTalkGroupQuoteReply {
         body.put("msgKey", "sampleMarkdown");
         body.put("msgParam", msgParam);
         body.put("openConversationId", conversationId);
-        if (target != null) {
-            body.put("referenceOpenMessageId", target.openMessageId());
-            body.put("srcMsgSendOpenDingTalkId", target.senderOpenDingTalkId());
-        }
         return Mono.defer(tokenProvider::token)
                 .flatMap(
                         token ->
@@ -199,6 +229,22 @@ public final class DingTalkGroupQuoteReply {
             return "";
         }
         return rest.substring(sep2 + 1);
+    }
+
+    private static String inboundMetadata(InboundMessage inbound, String key) {
+        if (inbound == null || inbound.messages() == null) {
+            return "";
+        }
+        for (Msg msg : inbound.messages()) {
+            if (msg == null || msg.getMetadata() == null) {
+                continue;
+            }
+            String v = metadata(msg, key);
+            if (!v.isBlank()) {
+                return v;
+            }
+        }
+        return "";
     }
 
     private static String metadata(Msg msg, String key) {
