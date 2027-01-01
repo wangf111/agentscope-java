@@ -2910,7 +2910,7 @@ function Detail({
                     }}
                     title={item.path}
                   >
-                    {item.kind === "outbox" ? "产物" : "输入"} · {item.name || item.path}
+                    {item.kind === "outbox" ? "产物" : "输入"} · {item.path || item.name}
                   </button>
                   <button
                     type="button"

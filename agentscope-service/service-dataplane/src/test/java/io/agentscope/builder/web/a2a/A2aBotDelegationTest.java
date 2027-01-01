@@ -778,4 +778,91 @@ class A2aBotDelegationTest {
                 Files.exists(coordRoot.resolve(originSessionId).resolve("text_stats.py")),
                 "Coordinator sync must not create duplicate session-subdir copy");
     }
+
+    @Test
+    void collectsMultiStepSubdirectoryDeliverablesWrittenOutsideSessionWorkspace(
+            @TempDir Path tempDir) throws Exception {
+        SharedWorkspacePaths paths = new SharedWorkspacePaths(tempDir);
+        List<Map<String, Object>> stored = new ArrayList<>();
+        DelegationArtifactHandoffService handoff =
+                new DelegationArtifactHandoffService(
+                        (method, path, body) -> {
+                            try {
+                                if ("POST".equals(method) && path.endsWith("/artifacts")) {
+                                    @SuppressWarnings("unchecked")
+                                    Map<String, Object> m = (Map<String, Object>) body;
+                                    @SuppressWarnings("unchecked")
+                                    List<Map<String, Object>> items =
+                                            (List<Map<String, Object>>) m.get("items");
+                                    stored.addAll(items);
+                                    return "{\"items\":[]}";
+                                }
+                                if ("GET".equals(method) && path.contains("/delegation-chains/")) {
+                                    return MAPPER.writeValueAsString(Map.of("items", stored));
+                                }
+                            } catch (Exception e) {
+                                throw new RuntimeException(e);
+                            }
+                            return "{}";
+                        },
+                        paths);
+
+        // Pre-existing file in the shared workspace root must not be collected.
+        Path sharedDir = Files.createDirectories(tempDir.resolve("shared_project"));
+        Files.writeString(sharedDir.resolve("old.txt"), "old\n");
+        // Another session's private file must never leak.
+        Path otherSession = paths.resolveSessionDataPath("user-1", "sess-other");
+        Files.createDirectories(otherSession);
+
+        // Step 1 (dev): writes into the shared workspace root with subdirectories, plus a file in
+        // its own session workspace whose basename collides with a shared-root file.
+        Path devRoot = paths.resolveSessionDataPath("user-1", "sess-dev");
+        Files.createDirectories(devRoot);
+        Map<String, String> before1 = handoff.snapshotWorkspace("user-1", "sess-dev");
+        Path proj = Files.createDirectories(tempDir.resolve("proj"));
+        Files.createDirectories(proj.resolve("tests"));
+        Files.writeString(proj.resolve("text_stats.py"), "dev-code\n");
+        Files.writeString(proj.resolve("tests").resolve("test_text_stats.py"), "dev-test\n");
+        Files.writeString(proj.resolve("sample.txt"), "sample\n");
+        Files.createDirectories(proj.resolve("__pycache__"));
+        Files.writeString(proj.resolve("__pycache__").resolve("x.pyc"), "cache");
+        Files.writeString(devRoot.resolve("text_stats.py"), "session-copy\n");
+        Files.writeString(otherSession.resolve("leak.txt"), "other-session\n");
+        List<String> up1 =
+                handoff.collectAndUploadArtifacts("dlg_1", "dls_1", "user-1", "sess-dev", before1);
+
+        // Step 2 (reviewer): relative write inside its session workspace subdir + report.
+        Path qaRoot = paths.resolveSessionDataPath("user-1", "sess-qa");
+        Files.createDirectories(qaRoot.resolve("proj"));
+        Map<String, String> before2 = handoff.snapshotWorkspace("user-1", "sess-qa");
+        Files.writeString(qaRoot.resolve("proj").resolve("verify.py"), "verify\n");
+        Files.writeString(qaRoot.resolve("verify_report.md"), "# report\n");
+        List<String> up2 =
+                handoff.collectAndUploadArtifacts("dlg_1", "dls_2", "user-1", "sess-qa", before2);
+
+        assertTrue(up1.contains("text_stats.py"), up1.toString());
+        assertTrue(up1.contains("deliverables/proj/text_stats.py"), up1.toString());
+        assertTrue(up1.contains("deliverables/proj/tests/test_text_stats.py"), up1.toString());
+        assertTrue(up1.contains("deliverables/proj/sample.txt"), up1.toString());
+        assertFalse(up1.contains("deliverables/shared_project/old.txt"), up1.toString());
+        assertTrue(up1.stream().noneMatch(p -> p.contains("__pycache__")), up1.toString());
+        assertTrue(up1.stream().noneMatch(p -> p.contains("leak.txt")), up1.toString());
+        assertTrue(up2.contains("proj/verify.py"), up2.toString());
+        assertTrue(up2.contains("verify_report.md"), up2.toString());
+
+        // Coordinator wake sync keeps every step's files with relative paths.
+        List<String> synced =
+                handoff.materializeChainArtifacts("chain_1", "user-1", "sess-coord", false);
+        Path coord = paths.resolveSessionDataPath("user-1", "sess-coord");
+        assertEquals("session-copy\n", Files.readString(coord.resolve("text_stats.py")));
+        assertEquals(
+                "dev-code\n", Files.readString(coord.resolve("deliverables/proj/text_stats.py")));
+        assertEquals(
+                "dev-test\n",
+                Files.readString(coord.resolve("deliverables/proj/tests/test_text_stats.py")));
+        assertEquals("sample\n", Files.readString(coord.resolve("deliverables/proj/sample.txt")));
+        assertEquals("verify\n", Files.readString(coord.resolve("proj/verify.py")));
+        assertEquals("# report\n", Files.readString(coord.resolve("verify_report.md")));
+        assertTrue(synced.size() >= 6, synced.toString());
+    }
 }

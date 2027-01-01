@@ -15,7 +15,6 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
-import java.util.stream.Stream;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -80,33 +79,80 @@ public class DelegationArtifactHandoffService {
     /** Captures (relPath -> lastModifiedMillis + ":" + size) before a Bot step executes. */
     public Map<String, String> snapshotWorkspace(String ownerId, String sessionId) {
         Path root = workspacePaths.resolveSessionDataPath(ownerId, sessionId);
-        return snapshotDirectory(root);
+        Map<String, String> snap = new LinkedHashMap<>(snapshotDirectory(root));
+        for (ExtraRoot extra : extraRoots()) {
+            for (Map.Entry<String, String> e : snapshotDirectory(extra.root()).entrySet()) {
+                snap.put(extra.prefix() + e.getKey(), e.getValue());
+            }
+        }
+        return snap;
     }
+
+    /**
+     * Locations outside the per-session directory where Bots commonly write deliverables: the shared
+     * workspace root (the default working directory of local {@code execute}) and the conventional
+     * {@code /workspace} directory named by the sandbox guidance. Neither is scanned under {@code
+     * sessions/}, which holds every session's private directory.
+     */
+    record ExtraRoot(String prefix, Path root) {}
+
+    List<ExtraRoot> extraRoots() {
+        List<ExtraRoot> roots = new ArrayList<>();
+        Path shared = workspacePaths.workspaceRoot().toAbsolutePath().normalize();
+        roots.add(new ExtraRoot("@shared/", shared));
+        Path conventional = Path.of("/workspace").toAbsolutePath().normalize();
+        if (!conventional.equals(shared) && Files.isDirectory(conventional)) {
+            roots.add(new ExtraRoot("@workspace/", conventional));
+        }
+        return roots;
+    }
+
+    static final String EXTRA_DELIVERABLE_DIR = "deliverables";
 
     static Map<String, String> snapshotDirectory(Path root) {
         Map<String, String> snap = new LinkedHashMap<>();
         if (root == null || !Files.isDirectory(root)) return snap;
-        try (Stream<Path> walk = Files.walk(root, 6)) {
-            walk.filter(Files::isRegularFile)
-                    .forEach(
-                            file -> {
-                                Path rel = root.relativize(file);
-                                if (shouldSkip(rel)) return;
-                                try {
-                                    String key = rel.toString().replace('\\', '/');
-                                    String sig =
-                                            Files.getLastModifiedTime(file).toMillis()
-                                                    + ":"
-                                                    + Files.size(file);
-                                    snap.put(key, sig);
-                                } catch (IOException ignored) {
-                                    // Skip unreadable file
-                                }
-                            });
-        } catch (IOException ignored) {
-            // Best-effort snapshot
-        }
+        walkFiles(
+                root,
+                file -> {
+                    Path rel = root.relativize(file);
+                    if (shouldSkip(rel)) return;
+                    try {
+                        String key = rel.toString().replace('\\', '/');
+                        String sig =
+                                Files.getLastModifiedTime(file).toMillis() + ":" + Files.size(file);
+                        snap.put(key, sig);
+                    } catch (IOException ignored) {
+                        // Skip unreadable file
+                    }
+                });
         return snap;
+    }
+
+    /** Walks regular files up to depth 6, skipping unreadable entries instead of aborting. */
+    static void walkFiles(Path root, java.util.function.Consumer<Path> visitor) {
+        try {
+            Files.walkFileTree(
+                    root,
+                    java.util.EnumSet.noneOf(java.nio.file.FileVisitOption.class),
+                    6,
+                    new java.nio.file.SimpleFileVisitor<Path>() {
+                        @Override
+                        public java.nio.file.FileVisitResult visitFile(
+                                Path file, java.nio.file.attribute.BasicFileAttributes attrs) {
+                            if (attrs.isRegularFile()) visitor.accept(file);
+                            return java.nio.file.FileVisitResult.CONTINUE;
+                        }
+
+                        @Override
+                        public java.nio.file.FileVisitResult visitFileFailed(
+                                Path file, IOException exc) {
+                            return java.nio.file.FileVisitResult.CONTINUE;
+                        }
+                    });
+        } catch (IOException ignored) {
+            // Best-effort scan
+        }
     }
 
     /**
@@ -177,56 +223,136 @@ public class DelegationArtifactHandoffService {
         if (!Files.isDirectory(root)) return uploaded;
 
         List<Map<String, Object>> items = new ArrayList<>();
-        try (Stream<Path> walk = Files.walk(root, 6)) {
-            walk.filter(Files::isRegularFile)
-                    .forEach(
-                            file -> {
-                                if (items.size() >= MAX_FILES_PER_STEP) return;
-                                Path rel = root.relativize(file);
-                                if (shouldSkip(rel)) return;
-                                try {
-                                    long size = Files.size(file);
-                                    if (size <= 0 || size > MAX_FILE_BYTES) return;
-                                    String relStr = rel.toString().replace('\\', '/');
-                                    String cleanRel = relStr;
-                                    if (scopeSessionId != null
-                                            && !scopeSessionId.isBlank()
-                                            && cleanRel.startsWith(scopeSessionId + "/")) {
-                                        cleanRel = cleanRel.substring(scopeSessionId.length() + 1);
-                                    }
-                                    String sig =
-                                            Files.getLastModifiedTime(file).toMillis() + ":" + size;
-                                    if (beforeSnapshot != null
-                                            && sig.equals(beforeSnapshot.get(relStr))) {
-                                        return;
-                                    }
-                                    byte[] bytes = Files.readAllBytes(file);
-                                    String sha = sha256Hex(bytes);
-                                    String b64 = Base64.getEncoder().encodeToString(bytes);
-                                    Map<String, Object> item = new LinkedHashMap<>();
-                                    item.put("filename", file.getFileName().toString());
-                                    item.put("relPath", cleanRel);
-                                    item.put(
-                                            "contentType",
-                                            guessContentType(file.getFileName().toString()));
-                                    item.put("contentBase64", b64);
-                                    item.put("sha256", sha);
-                                    items.add(item);
-                                    uploaded.add(cleanRel);
-                                } catch (IOException ignored) {
-                                    // Skip unreadable file
-                                }
-                            });
-        } catch (IOException ex) {
-            log.warn("Failed to scan workspace for artifacts: {}", ex.getMessage());
-            return uploaded;
+        {
+            java.util.function.Consumer<Path> sessionVisitor =
+                    file -> {
+                        if (items.size() >= MAX_FILES_PER_STEP) return;
+                        Path rel = root.relativize(file);
+                        if (shouldSkip(rel)) return;
+                        try {
+                            long size = Files.size(file);
+                            if (size <= 0 || size > MAX_FILE_BYTES) return;
+                            String relStr = rel.toString().replace('\\', '/');
+                            String cleanRel = relStr;
+                            if (scopeSessionId != null
+                                    && !scopeSessionId.isBlank()
+                                    && cleanRel.startsWith(scopeSessionId + "/")) {
+                                cleanRel = cleanRel.substring(scopeSessionId.length() + 1);
+                            }
+                            String sig = Files.getLastModifiedTime(file).toMillis() + ":" + size;
+                            if (beforeSnapshot != null && sig.equals(beforeSnapshot.get(relStr))) {
+                                return;
+                            }
+                            byte[] bytes = Files.readAllBytes(file);
+                            String sha = sha256Hex(bytes);
+                            String b64 = Base64.getEncoder().encodeToString(bytes);
+                            Map<String, Object> item = new LinkedHashMap<>();
+                            item.put("filename", file.getFileName().toString());
+                            item.put("relPath", cleanRel);
+                            item.put(
+                                    "contentType", guessContentType(file.getFileName().toString()));
+                            item.put("contentBase64", b64);
+                            item.put("sha256", sha);
+                            items.add(item);
+                            uploaded.add(cleanRel);
+                        } catch (IOException ignored) {
+                            // Skip unreadable file
+                        }
+                    };
+            walkFiles(root, sessionVisitor);
         }
+        collectExtraRootArtifacts(root, beforeSnapshot, items, uploaded);
         if (items.isEmpty()) return uploaded;
         Map<String, Object> body = new LinkedHashMap<>();
         body.put("stepId", stepId);
         body.put("items", items);
         api.call("POST", "/api/internal/plaza/delegations/" + delegationId + "/artifacts", body);
         return uploaded;
+    }
+
+    /**
+     * Collects files created or modified during this step under the extra roots (shared workspace
+     * root and {@code /workspace}). Each file keeps its path relative to that root, placed under
+     * {@code deliverables/} so subdirectory structure is preserved and basenames never collide with
+     * session-workspace files. Files already present with identical content anywhere in the session
+     * workspace are not duplicated.
+     */
+    private void collectExtraRootArtifacts(
+            Path sessionRoot,
+            Map<String, String> beforeSnapshot,
+            List<Map<String, Object>> items,
+            List<String> uploaded) {
+        Set<String> seenHashes = new java.util.HashSet<>();
+        Set<String> seenRel = new java.util.HashSet<>();
+        for (Map<String, Object> it : items) {
+            seenHashes.add(String.valueOf(it.get("sha256")));
+            seenRel.add(String.valueOf(it.get("relPath")));
+        }
+        if (Files.isDirectory(sessionRoot)) {
+            {
+                java.util.function.Consumer<Path> hashVisitor =
+                        f -> {
+                            try {
+                                if (Files.size(f) <= MAX_FILE_BYTES) {
+                                    seenHashes.add(sha256Hex(Files.readAllBytes(f)));
+                                }
+                            } catch (IOException ignored) {
+                                // ignore unreadable file
+                            }
+                        };
+                walkFiles(sessionRoot, hashVisitor);
+            }
+        }
+        Path shared = workspacePaths.workspaceRoot().toAbsolutePath().normalize();
+        for (ExtraRoot extra : extraRoots()) {
+            Path extraRoot = extra.root();
+            if (!Files.isDirectory(extraRoot)) continue;
+            {
+                java.util.function.Consumer<Path> extraVisitor =
+                        file -> {
+                            if (items.size() >= MAX_FILES_PER_STEP) return;
+                            Path rel = extraRoot.relativize(file);
+                            String top = rel.getName(0).toString();
+                            if ("sessions".equals(top)) return;
+                            if (extraRoot.equals(shared) == false
+                                    && file.toAbsolutePath().normalize().startsWith(shared)) {
+                                return;
+                            }
+                            if (shouldSkip(rel)) return;
+                            try {
+                                long size = Files.size(file);
+                                if (size <= 0 || size > MAX_FILE_BYTES) return;
+                                String relStr = rel.toString().replace('\\', '/');
+                                String sig =
+                                        Files.getLastModifiedTime(file).toMillis() + ":" + size;
+                                if (beforeSnapshot != null
+                                        && sig.equals(
+                                                beforeSnapshot.get(extra.prefix() + relStr))) {
+                                    return;
+                                }
+                                byte[] bytes = Files.readAllBytes(file);
+                                String sha = sha256Hex(bytes);
+                                if (!seenHashes.add(sha)) return;
+                                String outRel = EXTRA_DELIVERABLE_DIR + "/" + relStr;
+                                if (!seenRel.add(outRel)) return;
+                                Map<String, Object> item = new LinkedHashMap<>();
+                                item.put("filename", file.getFileName().toString());
+                                item.put("relPath", outRel);
+                                item.put(
+                                        "contentType",
+                                        guessContentType(file.getFileName().toString()));
+                                item.put(
+                                        "contentBase64", Base64.getEncoder().encodeToString(bytes));
+                                item.put("sha256", sha);
+                                items.add(item);
+                                uploaded.add(outRel);
+                            } catch (IOException ignored) {
+                                // skip unreadable file
+                            }
+                        };
+                walkFiles(extraRoot, extraVisitor);
+            }
+        }
     }
 
     static boolean shouldSkip(Path relative) {

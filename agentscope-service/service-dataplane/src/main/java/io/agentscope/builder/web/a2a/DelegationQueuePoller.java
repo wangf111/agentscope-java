@@ -464,10 +464,14 @@ public class DelegationQueuePoller {
     }
 
     private static String buildStepPrompt(String taskText, List<String> deliveredFiles) {
+        String deliverableHint =
+                "\n\n[交付文件要求] 请把本任务产出的交付文件写在当前会话工作区（文件工具的相对路径即位于该工作区），"
+                        + "保留子目录结构；任务结束前确认交付文件位于当前会话工作区。";
         if (deliveredFiles == null || deliveredFiles.isEmpty()) {
-            return taskText;
+            return taskText + deliverableHint;
         }
         return taskText
+                + deliverableHint
                 + "\n\n[前序协作 Bot 已交付到当前工作区的文件] "
                 + String.join(", ", deliveredFiles)
                 + "\n请直接读取并基于这些真实文件开展工作。";
