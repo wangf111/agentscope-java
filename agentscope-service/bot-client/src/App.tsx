@@ -16,7 +16,7 @@ import {
 import { ChannelCenterView } from "./ChannelCenterView";
 import { UserMemoryCenterView } from "./UserMemoryCenterView";
 import { stripInjectedMemoryContext } from "./memory-text";
-import { buildFileHint, visibleUserMessage } from "./attachmentHint";
+import { buildFileHint, isInternalWakeMessage, visibleUserMessage } from "./attachmentHint";
 import { isCompressCommand, formatCompressFeedback, type CompressFeedback } from "./compressCommand";
 import { VisualSchedulePicker } from "./VisualSchedulePicker";
 import { buildCronFromVisual, defaultVisualSchedule, describeScheduleHuman, formatBeijingDateTime, type VisualScheduleConfig } from "./scheduleCron";
@@ -1527,6 +1527,15 @@ function BotChat({
         return messages.map((msg, index) => {
           if (msg.credentialBoundary) return null;
           const mine = msg.role === "user" || msg.name === "user";
+          const rawUserText = mine ? textOf(msg.content) : "";
+          const visibleUser = mine ? visibleUserMessage(rawUserText) : null;
+          if (
+            mine &&
+            (isInternalWakeMessage(rawUserText) ||
+              (!visibleUser?.text.trim() && !(visibleUser?.files.length || 0)))
+          ) {
+            return null;
+          }
           const suppressBubble = !mine && suppressedBubbles.has(index);
           const confirmations = mine ? [] : confirmationBlocks(msg.content);
           const mcpTools = mine ? [] : toolBlocks(msg.content);
@@ -1536,17 +1545,10 @@ function BotChat({
               {!mine ? <Avatar name={detail?.name || "B"} url={detail?.profile?.avatar_url} /> : null}
               {mine ? (
                 <div className="bubble me">
-                  {(() => {
-                    const visible = visibleUserMessage(textOf(msg.content));
-                    return (
-                      <>
-                        {visible.text ? <InlineMarkdown text={visible.text} /> : null}
-                        {visible.files.length ? (
-                          <div className="bubble-files">附件：{visible.files.join("、")}</div>
-                        ) : null}
-                      </>
-                    );
-                  })()}
+                  {visibleUser?.text ? <InlineMarkdown text={visibleUser.text} /> : null}
+                  {visibleUser?.files.length ? (
+                    <div className="bubble-files">附件：{visibleUser.files.join("、")}</div>
+                  ) : null}
                 </div>
               ) : (
                 <div className="bot-stack">
@@ -2879,35 +2881,57 @@ function Detail({
             <h3>工作区产物</h3>
             {(detail?.artifacts || []).length ? (
               (detail?.artifacts || []).map((item: any) => (
-                <button
-                  key={item.path}
-                  className="soft-btn"
-                  onClick={async () => {
-                    if (view.kind !== "bot") return;
-                    const headers = new Headers();
-                    const token = getToken();
-                    if (token) headers.set("Authorization", `Bearer ${token}`);
-                    const response = await fetch(api.artifactUrl(view.agentId, item.path), { headers });
-                    const blob = await response.blob();
-                    const lower = String(item.path || item.name || "").toLowerCase();
-                    if (/\.(xlsx|xls|pdf|zip|docx)$/.test(lower)) {
+                <div className="artifact-item-row" key={item.path}>
+                  <button
+                    type="button"
+                    className="soft-btn artifact-item-main"
+                    onClick={async () => {
+                      if (view.kind !== "bot") return;
+                      const headers = new Headers();
+                      const token = getToken();
+                      if (token) headers.set("Authorization", `Bearer ${token}`);
+                      const response = await fetch(api.artifactUrl(view.agentId, item.path), { headers });
+                      const blob = await response.blob();
+                      const lower = String(item.path || item.name || "").toLowerCase();
+                      if (/\.(xlsx|xls|pdf|zip|docx)$/.test(lower)) {
+                        const href = URL.createObjectURL(blob);
+                        const link = document.createElement("a");
+                        link.href = href;
+                        link.download = item.name || item.path;
+                        link.click();
+                        URL.revokeObjectURL(href);
+                        setArtifactName(item.path);
+                        setArtifactPreview("已开始下载 " + (item.name || item.path));
+                        return;
+                      }
+                      const text = await blob.text();
+                      setArtifactName(item.path);
+                      setArtifactPreview(text);
+                    }}
+                  >
+                    {item.kind === "outbox" ? "产物" : "输入"} · {item.path}
+                  </button>
+                  <button
+                    type="button"
+                    className="artifact-download-btn"
+                    onClick={async () => {
+                      if (view.kind !== "bot") return;
+                      const headers = new Headers();
+                      const token = getToken();
+                      if (token) headers.set("Authorization", `Bearer ${token}`);
+                      const response = await fetch(api.artifactUrl(view.agentId, item.path), { headers });
+                      const blob = await response.blob();
                       const href = URL.createObjectURL(blob);
                       const link = document.createElement("a");
                       link.href = href;
                       link.download = item.name || item.path;
                       link.click();
                       URL.revokeObjectURL(href);
-                      setArtifactName(item.path);
-                      setArtifactPreview("已开始下载 " + (item.name || item.path));
-                      return;
-                    }
-                    const text = await blob.text();
-                    setArtifactName(item.path);
-                    setArtifactPreview(text);
-                  }}
-                >
-                  {item.kind === "outbox" ? "产物" : "输入"} · {item.path}
-                </button>
+                    }}
+                  >
+                    下载
+                  </button>
+                </div>
               ))
             ) : (
               <div className="muted">还没有工作区文件。上传材料后，Bot 会把交付结果写到 outbox/。</div>

@@ -34,3 +34,13 @@ export function visibleUserPreview(text: unknown): string {
   if (visible.files.length) return `附件：${visible.files.join("、")}`;
   return visible.text;
 }
+
+
+const INTERNAL_WAKE_RE =
+  /^(?:\[系统回传[·\s]*后台协作完成\]|\[DELEGATION_WAKE\]|\[后台协作完成\])/;
+
+export function isInternalWakeMessage(text: unknown): boolean {
+  const raw = stripInjectedMemoryContext(text).trim();
+  if (!raw) return false;
+  return INTERNAL_WAKE_RE.test(raw);
+}
