@@ -12,6 +12,8 @@ import io.a2a.spec.AgentCard;
 import io.a2a.util.Utils;
 import io.agentscope.builder.control.ControlPlaneClient;
 import io.agentscope.builder.web.auth.InternalTokenAuthFilter;
+import io.agentscope.builder.web.managed.DataSessionService;
+import io.agentscope.builder.web.managed.service.SessionEventLog;
 import io.agentscope.builder.web.workspace.SharedWorkspacePaths;
 import java.io.OutputStream;
 import java.net.InetSocketAddress;
@@ -165,7 +167,8 @@ class A2aBotDelegationTest {
                             "sess-deleg-1",
                             "user-1",
                             "请编写 text_stats.py",
-                            Duration.ofSeconds(30));
+                            Duration.ofSeconds(30),
+                            0L);
             assertTrue(res.usedA2a());
             assertTrue(res.replyText().contains("text_stats.py"));
             assertEquals("sess-deleg-1", receivedSession.get());
@@ -316,7 +319,9 @@ class A2aBotDelegationTest {
                         Duration.ofSeconds(30));
 
         JsonNode payloadBad = MAPPER.readTree("{\"delegation_id\":\"dlg_bad\"}");
-        pollerBad.handleWake(payloadBad);
+        assertThrows(
+                DelegationQueuePoller.NonRetryableDelegationException.class,
+                () -> pollerBad.handleWake(payloadBad));
         assertTrue(wakes.isEmpty());
         assertTrue(
                 apiCalls.stream()
@@ -338,6 +343,8 @@ class A2aBotDelegationTest {
                         (m, p, b) -> {
                             apiCalls.add(m + " " + p + " " + String.valueOf(b));
                             if ("GET".equals(m)) return validJson;
+                            if ("POST".equals(m) && p.endsWith("/authorize-wake"))
+                                return "{\"authorized\":true,\"sessionOwnerId\":\"namespace:default:default\",\"userId\":\"usr-real\"}";
                             return "{}";
                         },
                         null,
@@ -353,12 +360,185 @@ class A2aBotDelegationTest {
                         Duration.ofSeconds(30));
 
         pollerOk.handleWake(MAPPER.readTree("{\"delegation_id\":\"dlg_ok\"}"));
-        assertEquals(List.of("usr-real:sess_orig:usr-real"), wakes);
+        assertEquals(List.of("namespace:default:default:sess_orig:usr-real"), wakes);
         assertTrue(
                 apiCalls.stream()
                         .anyMatch(
                                 c ->
                                         c.startsWith("PATCH /api/internal/plaza/delegations/dlg_ok")
                                                 && c.contains("completed")));
+    }
+
+    @Test
+    void turnBridgeTimeoutThrowsAndStepRecordedAsFailedNotCompleted() throws Exception {
+        SessionEventLog mockLog = org.mockito.Mockito.mock(SessionEventLog.class);
+        DataSessionService mockSession = org.mockito.Mockito.mock(DataSessionService.class);
+        org.mockito.Mockito.when(mockLog.list("sess-timeout", null)).thenReturn(List.of());
+        DataplaneBotTurnBridge bridge = new DataplaneBotTurnBridge(mockSession, mockLog);
+
+        // Must throw BotTurnTimeoutException (never wrap timeout into reply text).
+        assertThrows(
+                DataplaneBotTurnBridge.BotTurnTimeoutException.class,
+                () ->
+                        bridge.awaitExistingTurnCompletion(
+                                "sess-timeout", 0L, Duration.ofMillis(80)));
+
+        // When poller executes a step whose A2A invocation times out, step MUST be patched failed
+        // (never completed) and maybe-wake MUST be called so coordinator gets the failure reason.
+        AtomicReference<String> patchedStatus = new AtomicReference<>("");
+        AtomicReference<String> patchedError = new AtomicReference<>("");
+        AtomicReference<Boolean> wakeTriggered = new AtomicReference<>(false);
+        DelegationQueuePoller.ControlPlaneApi fakeApi =
+                (method, path, body) -> {
+                    if ("GET".equals(method) && path.endsWith("/delegations/dlg-to")) {
+                        return "{\"delegation\":{\"id\":\"dlg-to\",\"chainId\":\"dlg-to\",\"userId\":\"admin\",\"originSessionId\":\"sess-coord\",\"status\":\"running\",\"steps\":[{\"id\":\"step-to\",\"targetBotId\":\"bot-dev\",\"status\":\"queued\",\"taskText\":\"write"
+                                   + " code\"}]}}";
+                    }
+                    if ("POST".equals(method) && path.endsWith("/ensure-session")) {
+                        return "{\"sessionId\":\"sess-dev-to\",\"ownerId\":\"namespace:default:default\"}";
+                    }
+                    if ("PATCH".equals(method) && path.endsWith("/delegation-steps/step-to")) {
+                        if (body instanceof Map<?, ?> m
+                                && Boolean.TRUE.equals(m.get("markEnded"))) {
+                            patchedStatus.set(String.valueOf(m.get("status")));
+                            patchedError.set(String.valueOf(m.get("errorMessage")));
+                        }
+                        return "{}";
+                    }
+                    if ("POST".equals(method) && path.endsWith("/maybe-wake")) {
+                        wakeTriggered.set(true);
+                        return "{}";
+                    }
+                    return "{}";
+                };
+        A2aBotClientService failingClient =
+                new A2aBotClientService(bridge, "http://127.0.0.1:1", "") {
+                    @Override
+                    public InvocationResult invokeTargetBot(
+                            String targetBotId,
+                            String ownerId,
+                            String scopeSessionId,
+                            String originatingUserId,
+                            String taskPrompt,
+                            Duration timeout) {
+                        throw new DataplaneBotTurnBridge.BotTurnTimeoutException(
+                                "子 Bot 执行超时（180s）");
+                    }
+                };
+        DelegationQueuePoller poller =
+                new DelegationQueuePoller(
+                        fakeApi,
+                        failingClient,
+                        null,
+                        (o, s, u, m) -> {},
+                        false,
+                        1000,
+                        60000,
+                        Duration.ofSeconds(1));
+        poller.handleStep(
+                MAPPER.readTree("{\"delegation_id\":\"dlg-to\",\"step_id\":\"step-to\"}"));
+        assertEquals("failed", patchedStatus.get());
+        assertTrue(patchedError.get().contains("超时"));
+        assertTrue(wakeTriggered.get());
+    }
+
+    @Test
+    void postDeliveryA2aErrorNeverReExecutesFallbackTurn() {
+        java.util.concurrent.atomic.AtomicInteger runTurnCalls =
+                new java.util.concurrent.atomic.AtomicInteger(0);
+        DataplaneBotTurnBridge fakeBridge =
+                new DataplaneBotTurnBridge(null, null) {
+                    @Override
+                    public long latestSeq(String sessionId) {
+                        return 5L;
+                    }
+
+                    @Override
+                    public String runTurnAndAwaitReply(
+                            String ownerId,
+                            String sessionId,
+                            String originatingUserId,
+                            String prompt,
+                            Duration timeout) {
+                        runTurnCalls.incrementAndGet();
+                        return "SHOULD_NOT_RUN";
+                    }
+                };
+
+        // Simulate post-delivery read timeout / parse error (NOT PreDeliveryUnavailableException,
+        // NOT ConnectException).
+        A2aBotClientService client =
+                new A2aBotClientService(fakeBridge, "http://127.0.0.1:18082", "tok") {
+                    @Override
+                    InvocationResult invokeViaA2a(
+                            String targetBotId,
+                            String ownerId,
+                            String scopeSessionId,
+                            String originatingUserId,
+                            String taskPrompt,
+                            Duration timeout,
+                            long beforeSeq) {
+                        throw new RuntimeException("Read timed out after message/send");
+                    }
+                };
+
+        assertThrows(
+                DataplaneBotTurnBridge.BotTurnFailureException.class,
+                () ->
+                        client.invokeTargetBot(
+                                "bot-dev",
+                                "namespace:default:default",
+                                "sess-dev-1",
+                                "admin",
+                                "write code",
+                                Duration.ofSeconds(5)));
+        assertEquals(0, runTurnCalls.get(), "post-delivery error must NEVER re-run fallback turn");
+    }
+
+    @Test
+    void unauthorizedWakeDeadLettersImmediatelyWithoutRetryStorm() throws Exception {
+        AtomicReference<Boolean> deadLettered = new AtomicReference<>(false);
+        AtomicReference<Boolean> retried = new AtomicReference<>(false);
+        AtomicReference<String> delegStatus = new AtomicReference<>("");
+        DelegationQueuePoller.ControlPlaneApi fakeApi =
+                (method, path, body) -> {
+                    if ("GET".equals(method) && path.endsWith("/delegations/dlg-403")) {
+                        return "{\"delegation\":{\"id\":\"dlg-403\",\"chainId\":\"dlg-403\",\"userId\":\"bob\",\"originSessionId\":\"sess-alice\",\"status\":\"waking\",\"wakeState\":\"pending\",\"steps\":[]}}";
+                    }
+                    if ("POST".equals(method) && path.endsWith("/authorize-wake")) {
+                        return "{\"authorized\":false,\"error\":\"发起用户无权访问原会话，拒绝唤醒\"}";
+                    }
+                    if ("PATCH".equals(method) && path.endsWith("/delegations/dlg-403")) {
+                        if (body instanceof Map<?, ?> m) {
+                            delegStatus.set(String.valueOf(m.get("status")));
+                        }
+                        return "{}";
+                    }
+                    if ("POST".equals(method) && path.endsWith("/dead-letter")) {
+                        deadLettered.set(true);
+                        return "{}";
+                    }
+                    if ("POST".equals(method) && path.endsWith("/retry")) {
+                        retried.set(true);
+                        return "{}";
+                    }
+                    return "{}";
+                };
+        DelegationQueuePoller poller =
+                new DelegationQueuePoller(
+                        fakeApi,
+                        null,
+                        null,
+                        (o, s, u, m) -> {},
+                        false,
+                        1000,
+                        60000,
+                        Duration.ofSeconds(5));
+        poller.processQueueItem(
+                MAPPER.readTree(
+                        "{\"id\":\"q-403\",\"kind\":\"delegation_wake\",\"payload\":{\"delegation_id\":\"dlg-403\"}}"));
+        assertTrue(deadLettered.get(), "403 unauthorized wake must dead-letter immediately");
+        assertFalse(retried.get(), "403 unauthorized wake must NOT retry");
+        assertEquals("failed", delegStatus.get());
     }
 }

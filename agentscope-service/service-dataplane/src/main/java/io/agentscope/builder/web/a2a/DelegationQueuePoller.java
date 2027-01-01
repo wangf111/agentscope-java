@@ -25,8 +25,8 @@ import org.springframework.stereotype.Component;
  * {@code delegation_wake} items from control plane's atomic {@code POST
  * /api/internal/plaza/queue/claim} API (safe across multiple dataplane instances via advisory lock
  * + lease), invokes target Bots via {@link A2aBotClientService}, hands off workspace artifacts via
- * {@link DelegationArtifactHandoffService}, and wakes the originating session strictly as the
- * recorded originating user.
+ * {@link DelegationArtifactHandoffService}, and wakes the originating session strictly after
+ * verifying originating-user access via control plane's {@code authorize-wake} API.
  */
 @Component
 public class DelegationQueuePoller {
@@ -67,7 +67,7 @@ public class DelegationQueuePoller {
             DataplaneBotTurnBridge turnBridge,
             @Value("${builder.delegation.poller.enabled:true}") boolean enabled,
             @Value("${builder.delegation.poller.interval-ms:1000}") long pollIntervalMs,
-            @Value("${builder.delegation.step-timeout-ms:180000}") long stepTimeoutMs) {
+            @Value("${builder.delegation.step-timeout-ms:420000}") long stepTimeoutMs) {
         this(
                 controlPlaneClient == null ? null : controlPlaneClient::callDelegationApi,
                 a2aClient,
@@ -75,7 +75,7 @@ public class DelegationQueuePoller {
                 turnBridge::triggerTurnAsync,
                 enabled && controlPlaneClient != null,
                 Math.max(200L, pollIntervalMs),
-                Math.max(60_000L, stepTimeoutMs + 30_000L),
+                Math.max(60_000L, stepTimeoutMs + 60_000L),
                 Duration.ofMillis(Math.max(10_000L, stepTimeoutMs)));
     }
 
@@ -145,7 +145,6 @@ public class DelegationQueuePoller {
             if (item == null || item.isNull()) return false;
             String kind = item.path("kind").asText("");
             if (!"delegation_step".equals(kind) && !"delegation_wake".equals(kind)) {
-                // Release non-delegation items back to pending immediately.
                 String qid = item.path("id").asText("");
                 if (!qid.isBlank()) {
                     api.call(
@@ -180,24 +179,46 @@ public class DelegationQueuePoller {
             if (!qid.isBlank()) {
                 api.call("POST", "/api/internal/plaza/queue/" + qid + "/complete", Map.of());
             }
+        } catch (NonRetryableDelegationException fatal) {
+            log.warn(
+                    "Delegation queue item {} ({}) dead-lettered (non-retryable): {}",
+                    qid,
+                    kind,
+                    fatal.getMessage());
+            if (!qid.isBlank()) {
+                api.call(
+                        "POST",
+                        "/api/internal/plaza/queue/" + qid + "/dead-letter",
+                        Map.of("error", fatal.getMessage() == null ? "fatal" : fatal.getMessage()));
+            }
         } catch (RetryableBusyException busy) {
             if (!qid.isBlank()) {
                 api.call(
                         "POST",
                         "/api/internal/plaza/queue/" + qid + "/retry",
-                        Map.of("delay_ms", 3000, "error", busy.getMessage()));
+                        Map.of("delay_ms", 3000, "busy", true, "error", busy.getMessage()));
             }
         } catch (Exception ex) {
-            log.warn("Delegation queue item {} ({}) failed: {}", qid, kind, ex.getMessage());
+            String errMsg =
+                    ex.getMessage() == null ? ex.getClass().getSimpleName() : ex.getMessage();
+            log.warn("Delegation queue item {} ({}) failed: {}", qid, kind, errMsg);
             if (!qid.isBlank()) {
-                api.call(
-                        "POST",
-                        "/api/internal/plaza/queue/" + qid + "/retry",
-                        Map.of(
-                                "delay_ms",
-                                5000,
-                                "error",
-                                ex.getMessage() == null ? "error" : ex.getMessage()));
+                String retryRaw =
+                        api.call(
+                                "POST",
+                                "/api/internal/plaza/queue/" + qid + "/retry",
+                                Map.of("delay_ms", 5000, "error", errMsg));
+                JsonNode retryNode = parseJson(retryRaw);
+                if ("dead_letter".equals(retryNode.path("status").asText(""))) {
+                    String delegId = payload.path("delegation_id").asText("").trim();
+                    String stepId = payload.path("step_id").asText("").trim();
+                    if (!delegId.isBlank()) {
+                        failDelegation(
+                                delegId,
+                                "delegation_step".equals(kind) ? stepId : "",
+                                "队列重试次数已达上限，任务已终止：" + errMsg);
+                    }
+                }
             }
         }
     }
@@ -239,8 +260,6 @@ public class DelegationQueuePoller {
         String targetBotId = step.path("targetBotId").asText("").trim();
         String taskText = step.path("taskText").asText("").trim();
 
-        // Ensure scoped runtime session for target Bot (also verifies target-Bot visibility for
-        // originatingUserId).
         String sessRaw =
                 api.call(
                         "POST",
@@ -263,7 +282,6 @@ public class DelegationQueuePoller {
                 stepId,
                 Map.of("status", "running", "scopeSessionId", scopeSessionId, "markStarted", true));
 
-        // Item C: Materialize prior chain artifacts into this Bot's scope workspace before turn.
         List<String> delivered =
                 artifactHandoff != null
                         ? artifactHandoff.materializeChainArtifacts(
@@ -274,21 +292,13 @@ public class DelegationQueuePoller {
                         ? artifactHandoff.snapshotWorkspace(sessionOwnerId, scopeSessionId)
                         : Map.of();
 
-        String effectivePrompt = taskText;
-        if (!delivered.isEmpty()) {
-            StringBuilder sb = new StringBuilder(taskText);
-            sb.append("\n\n[交接文件] 上一环节协作 Bot 交付的以下文件已写入你的当前工作区，可直接读取或运行：\n");
-            for (String p : delivered) {
-                sb.append("- ").append(p).append("\n");
-            }
-            effectivePrompt = sb.toString();
-        }
-
-        long started = System.currentTimeMillis();
+        String effectivePrompt = buildStepPrompt(taskText, delivered);
+        long startMs = System.currentTimeMillis();
         String reply = "";
+        String failed = "";
         String a2aTaskId = "";
         String a2aContextId = "";
-        String failed = "";
+
         try {
             A2aBotClientService.InvocationResult res =
                     a2aClient.invokeTargetBot(
@@ -302,27 +312,23 @@ public class DelegationQueuePoller {
             a2aTaskId = res.a2aTaskId() == null ? "" : res.a2aTaskId();
             a2aContextId = res.a2aContextId() == null ? "" : res.a2aContextId();
         } catch (Exception ex) {
-            failed =
-                    ex.getMessage() == null || ex.getMessage().isBlank()
-                            ? "子 Bot 执行失败"
-                            : ex.getMessage();
+            failed = ex.getMessage() == null ? ex.getClass().getSimpleName() : ex.getMessage();
         }
-        long durationMs = System.currentTimeMillis() - started;
 
-        // Item C: Collect newly created/modified deliverables and upload to
-        // cp.bot_delegation_artifacts.
-        List<String> uploaded =
+        long durationMs = Math.max(1L, System.currentTimeMillis() - startMs);
+        List<String> produced =
                 artifactHandoff != null
                         ? artifactHandoff.collectAndUploadArtifacts(
                                 delegationId, stepId, sessionOwnerId, scopeSessionId, beforeSnap)
                         : List.of();
 
-        String summary = summarize(reply, 1200);
-        if (!uploaded.isEmpty()) {
-            summary =
-                    (summary.isBlank() ? "" : summary + "\n")
-                            + "[已交付文件] "
-                            + String.join(", ", uploaded);
+        String summary = reply;
+        if (!produced.isEmpty()) {
+            String note = "\n[已交付文件] " + String.join(", ", produced);
+            summary = summary.isBlank() ? note.trim() : summary + note;
+        }
+        if (summary.length() > 3500) {
+            summary = summary.substring(0, 3500) + "...";
         }
 
         Map<String, Object> patch = new LinkedHashMap<>();
@@ -364,19 +370,43 @@ public class DelegationQueuePoller {
         String originatingUserId = deleg.path("userId").asText("").trim();
         String originSessionId = deleg.path("originSessionId").asText("").trim();
         if (originatingUserId.isBlank() || originSessionId.isBlank()) {
-            failDelegation(delegationId, "", "派活记录缺少发起用户或原会话信息，无法唤醒原会话");
-            return;
+            String err = "派活记录缺少发起用户或原会话信息，无法唤醒原会话";
+            failDelegation(delegationId, "", err);
+            throw new NonRetryableDelegationException(err);
+        }
+
+        // Verify originating user actually has access to originSessionId (supports both direct
+        // user-owned sessions and namespace-owned plaza sessions without loosening security).
+        String authRaw =
+                api.call(
+                        "POST",
+                        "/api/internal/plaza/delegations/" + delegationId + "/authorize-wake",
+                        Map.of());
+        JsonNode authNode = parseJson(authRaw);
+        boolean authorized = authNode.path("authorized").asBoolean(false);
+        String verifiedSessionOwner = authNode.path("sessionOwnerId").asText("").trim();
+        if (!authorized || verifiedSessionOwner.isBlank()) {
+            String err = authNode.path("error").asText("发起用户无权访问原会话，拒绝唤醒");
+            failDelegation(delegationId, "", err);
+            throw new NonRetryableDelegationException(err);
         }
 
         String wakeMessage = buildWakeMessage(deleg);
         try {
-            wakeSender.sendWake(originatingUserId, originSessionId, originatingUserId, wakeMessage);
+            wakeSender.sendWake(
+                    verifiedSessionOwner, originSessionId, originatingUserId, wakeMessage);
         } catch (Exception ex) {
             String msg = String.valueOf(ex.getMessage());
             if (msg.contains("409")
                     || msg.toLowerCase().contains("busy")
                     || msg.toLowerCase().contains("conflict")) {
                 throw new RetryableBusyException("origin session is busy: " + originSessionId);
+            }
+            if (msg.contains("403")
+                    || msg.contains("404")
+                    || msg.contains("Session access denied")) {
+                failDelegation(delegationId, "", "唤醒原会话被拒绝：" + msg);
+                throw new NonRetryableDelegationException(msg);
             }
             throw ex;
         }
@@ -416,12 +446,42 @@ public class DelegationQueuePoller {
                         .append(st.path("durationMs").asLong(0))
                         .append("ms\n");
                 String out = st.path("outputSummary").asText("").trim();
-                if (!out.isEmpty()) sb.append(out).append("\n");
                 String err = st.path("errorMessage").asText("").trim();
-                if (!err.isEmpty()) sb.append("错误：").append(err).append("\n");
+                if (!out.isBlank()) sb.append("  输出摘要: ").append(out).append("\n");
+                if (!err.isBlank()) sb.append("  错误: ").append(err).append("\n");
             }
         }
         return sb.toString().trim();
+    }
+
+    private static String buildStepPrompt(String taskText, List<String> deliveredFiles) {
+        if (deliveredFiles == null || deliveredFiles.isEmpty()) {
+            return taskText;
+        }
+        return taskText
+                + "\n\n[前序协作 Bot 已交付到当前工作区的文件] "
+                + String.join(", ", deliveredFiles)
+                + "\n请直接读取并基于这些真实文件开展工作。";
+    }
+
+    private JsonNode loadDelegation(String delegationId) {
+        String raw = api.call("GET", "/api/internal/plaza/delegations/" + delegationId, null);
+        JsonNode root = parseJson(raw);
+        JsonNode d = root.get("delegation");
+        return d == null || d.isNull() ? null : d;
+    }
+
+    private static JsonNode findStep(JsonNode deleg, String stepId) {
+        JsonNode steps = deleg.get("steps");
+        if (steps == null || !steps.isArray()) return null;
+        for (JsonNode st : steps) {
+            if (stepId.equals(st.path("id").asText(""))) return st;
+        }
+        return null;
+    }
+
+    private void patchStep(String stepId, Map<String, Object> body) {
+        api.call("PATCH", "/api/internal/plaza/delegation-steps/" + stepId, body);
     }
 
     private void failDelegation(String delegationId, String stepId, String reason) {
@@ -435,32 +495,12 @@ public class DelegationQueuePoller {
                 Map.of(
                         "status",
                         "failed",
+                        "wakeState",
+                        "failed",
                         "errorMessage",
                         reason,
-                        "wakeState",
-                        "skipped",
                         "completed",
                         true));
-    }
-
-    private JsonNode loadDelegation(String delegationId) {
-        String raw = api.call("GET", "/api/internal/plaza/delegations/" + delegationId, null);
-        JsonNode root = parseJson(raw);
-        JsonNode d = root.get("delegation");
-        return d == null || d.isNull() ? null : d;
-    }
-
-    private static JsonNode findStep(JsonNode deleg, String stepId) {
-        JsonNode steps = deleg.path("steps");
-        if (!steps.isArray()) return null;
-        for (JsonNode st : steps) {
-            if (stepId.equals(st.path("id").asText(""))) return st;
-        }
-        return null;
-    }
-
-    private void patchStep(String stepId, Map<String, Object> body) {
-        api.call("PATCH", "/api/internal/plaza/delegation-steps/" + stepId, body);
     }
 
     private static JsonNode parseJson(String raw) {
@@ -472,14 +512,14 @@ public class DelegationQueuePoller {
         }
     }
 
-    private static String summarize(String text, int max) {
-        String v = text == null ? "" : text.trim();
-        if (v.length() <= max) return v;
-        return v.substring(0, max - 1) + "…";
-    }
-
     static final class RetryableBusyException extends RuntimeException {
         RetryableBusyException(String message) {
+            super(message);
+        }
+    }
+
+    static final class NonRetryableDelegationException extends RuntimeException {
+        NonRetryableDelegationException(String message) {
             super(message);
         }
     }

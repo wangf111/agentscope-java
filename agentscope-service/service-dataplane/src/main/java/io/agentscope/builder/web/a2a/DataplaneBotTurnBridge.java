@@ -13,11 +13,23 @@ import org.springframework.stereotype.Component;
 
 /**
  * Bridges a Bot turn directly onto dataplane's {@link DataSessionService} and {@link
- * SessionEventLog}. Used both by the A2A server's {@link DataplaneBotAgentRunner} and as the
- * adapter-free fallback when A2A transport is unavailable.
+ * SessionEventLog}. Tracks real session turn completion ({@code session.status_idle} / {@code
+ * session.status_terminated} / {@code session.error}) rather than blindly swallowing read timeouts.
  */
 @Component
 public class DataplaneBotTurnBridge {
+
+    public static class BotTurnFailureException extends RuntimeException {
+        public BotTurnFailureException(String message) {
+            super(message);
+        }
+    }
+
+    public static class BotTurnTimeoutException extends BotTurnFailureException {
+        public BotTurnTimeoutException(String message) {
+            super(message);
+        }
+    }
 
     private final DataSessionService sessionService;
     private final SessionEventLog eventLog;
@@ -27,14 +39,21 @@ public class DataplaneBotTurnBridge {
         this.eventLog = eventLog;
     }
 
+    public long latestSeq(String sessionId) {
+        if (sessionId == null || sessionId.isBlank() || eventLog == null) {
+            return 0L;
+        }
+        List<SessionEventDto> existing = eventLog.list(sessionId, null);
+        return existing.isEmpty() ? 0L : existing.get(existing.size() - 1).seq();
+    }
+
     public String runTurnAndAwaitReply(
             String ownerId,
             String sessionId,
             String originatingUserId,
             String prompt,
             Duration timeout) {
-        List<SessionEventDto> existing = eventLog.list(sessionId, null);
-        long afterSeq = existing.isEmpty() ? 0L : existing.get(existing.size() - 1).seq();
+        long afterSeq = latestSeq(sessionId);
 
         Map<String, Object> payload = new LinkedHashMap<>();
         payload.put(
@@ -58,41 +77,65 @@ public class DataplaneBotTurnBridge {
         }
 
         long effectiveAfter = admitted.get() != null ? admitted.get().seq() : afterSeq;
+        return awaitExistingTurnCompletion(sessionId, effectiveAfter, timeout);
+    }
+
+    /**
+     * Observes an already-submitted turn on {@code sessionId} (without triggering a new turn) until
+     * it emits a terminal event ({@code session.status_idle}, {@code session.status_terminated}, or
+     * {@code session.error}). Throws {@link BotTurnFailureException} on session error and {@link
+     * BotTurnTimeoutException} if no terminal event arrives before deadline.
+     */
+    public String awaitExistingTurnCompletion(String sessionId, long afterSeq, Duration timeout) {
         Duration wait =
                 timeout == null || timeout.isNegative() || timeout.isZero()
-                        ? Duration.ofSeconds(180)
+                        ? Duration.ofSeconds(420)
                         : timeout;
+        long hardDeadlineNanos = System.nanoTime() + wait.toNanos();
+        long pollSleepMs = Math.min(250L, Math.max(10L, wait.toMillis() / 10L));
 
-        StringBuilder reply = new StringBuilder();
-        AtomicReference<String> errorRef = new AtomicReference<>();
+        while (true) {
+            List<SessionEventDto> events = eventLog.list(sessionId, null);
+            StringBuilder reply = new StringBuilder();
+            String errorMsg = null;
+            boolean terminal = false;
 
-        eventLog.subscribe(sessionId, effectiveAfter)
-                .takeUntil(
-                        ev -> {
-                            String t = ev.type();
-                            return SessionEventTypes.SESSION_STATUS_IDLE.equals(t)
-                                    || SessionEventTypes.SESSION_STATUS_TERMINATED.equals(t)
-                                    || SessionEventTypes.SESSION_ERROR.equals(t);
-                        })
-                .doOnNext(
-                        ev -> {
-                            if (SessionEventTypes.AGENT_MESSAGE.equals(ev.type())) {
-                                String text = extractText(ev.payload());
-                                if (!text.isBlank()) {
-                                    if (!reply.isEmpty()) reply.append("\n");
-                                    reply.append(text);
-                                }
-                            } else if (SessionEventTypes.SESSION_ERROR.equals(ev.type())) {
-                                String msg = extractText(ev.payload());
-                                errorRef.set(msg.isBlank() ? "session error" : msg);
-                            }
-                        })
-                .blockLast(wait);
+            for (SessionEventDto ev : events) {
+                if (ev.seq() <= afterSeq) continue;
+                String t = ev.type();
+                if (SessionEventTypes.AGENT_MESSAGE.equals(t)) {
+                    String text = extractText(ev.payload());
+                    if (!text.isBlank()) {
+                        if (!reply.isEmpty()) reply.append("\n");
+                        reply.append(text);
+                    }
+                } else if (SessionEventTypes.SESSION_ERROR.equals(t)) {
+                    String msg = extractText(ev.payload());
+                    errorMsg = msg.isBlank() ? "session error" : msg;
+                    terminal = true;
+                } else if (SessionEventTypes.SESSION_STATUS_IDLE.equals(t)
+                        || SessionEventTypes.SESSION_STATUS_TERMINATED.equals(t)) {
+                    terminal = true;
+                }
+            }
 
-        if (errorRef.get() != null && reply.isEmpty()) {
-            throw new IllegalStateException("子 Bot 执行失败：" + errorRef.get());
+            if (errorMsg != null) {
+                throw new BotTurnFailureException("子 Bot 执行失败：" + errorMsg);
+            }
+            if (terminal) {
+                return reply.toString().trim();
+            }
+            if (System.nanoTime() >= hardDeadlineNanos) {
+                throw new BotTurnTimeoutException(
+                        "子 Bot 执行超时（超过 " + wait.toSeconds() + "s 未达到完成状态），sessionId=" + sessionId);
+            }
+            try {
+                Thread.sleep(pollSleepMs);
+            } catch (InterruptedException ie) {
+                Thread.currentThread().interrupt();
+                throw new BotTurnFailureException("子 Bot 等待被中断：" + sessionId);
+            }
         }
-        return reply.toString().trim();
     }
 
     public void triggerTurnAsync(
@@ -135,6 +178,8 @@ public class DataplaneBotTurnBridge {
             }
             return sb.toString();
         }
+        Object text = payload.get("text");
+        if (text != null) return String.valueOf(text);
         Object msg = payload.get("message");
         if (msg != null) return String.valueOf(msg);
         Object err = payload.get("error");
