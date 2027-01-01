@@ -281,9 +281,16 @@ public class HarnessAgentBuildService {
                     connectorsRuntime.personalInjected(),
                     connectorNames);
         }
-        boolean nestedDelegation =
-                io.agentscope.builder.web.contextopt.BotDelegationGuidanceMiddleware
-                        .isNestedDelegationSession(controlPlaneClient, session.id());
+        PersonalMemoryRouteSupport.NestedProbe nestedProbe =
+                PersonalMemoryRouteSupport.resolveNestedDelegation(
+                        (method, path) -> {
+                            if (controlPlaneClient == null) {
+                                return null;
+                            }
+                            return controlPlaneClient.callDelegationApi(method, path, null);
+                        },
+                        session.id());
+        boolean nestedDelegation = nestedProbe.skipMount();
         String personalMemoryToken =
                 PersonalMemoryRouteSupport.cacheToken(callerUserId, session, nestedDelegation);
         String prefix =
@@ -475,9 +482,15 @@ public class HarnessAgentBuildService {
             ControlPlaneClient.AgentConnectorsRuntimeResult connectorsRuntime,
             String cacheKey) {
         String callerUserId = RuntimeConnectorSupport.resolveCallerUserId(preResolved, null);
-        boolean nestedDelegation =
-                io.agentscope.builder.web.contextopt.BotDelegationGuidanceMiddleware
-                        .isNestedDelegationSession(controlPlaneClient, session.id());
+        PersonalMemoryRouteSupport.NestedProbe nestedProbe =
+                PersonalMemoryRouteSupport.resolveNestedDelegation(
+                        (method, path) -> {
+                            if (controlPlaneClient == null) {
+                                return null;
+                            }
+                            return controlPlaneClient.callDelegationApi(method, path, null);
+                        },
+                        session.id());
         return build(
                 session,
                 spec,
@@ -485,7 +498,7 @@ public class HarnessAgentBuildService {
                 connectorsRuntime,
                 cacheKey,
                 callerUserId,
-                nestedDelegation);
+                nestedProbe.skipMount());
     }
 
     protected HarnessAgent build(
@@ -976,8 +989,21 @@ public class HarnessAgentBuildService {
 
         String callerUserId =
                 RuntimeConnectorSupport.resolveCallerUserId(resolved, turnCallerUserId);
+        PersonalMemoryRouteSupport.NestedProbe nestedProbe =
+                nestedDelegation
+                        ? new PersonalMemoryRouteSupport.NestedProbe(
+                                true, PersonalMemoryRouteSupport.SKIP_NESTED)
+                        : PersonalMemoryRouteSupport.resolveNestedDelegation(
+                                (method, path) -> {
+                                    if (controlPlaneClient == null) {
+                                        return null;
+                                    }
+                                    return controlPlaneClient.callDelegationApi(method, path, null);
+                                },
+                                sessionId);
         String skip =
-                PersonalMemoryRouteSupport.skipReason(callerUserId, session, nestedDelegation);
+                PersonalMemoryRouteSupport.skipReason(
+                        callerUserId, session, nestedProbe, environment);
         boolean mountPersonal = skip == null;
 
         var filesystems =

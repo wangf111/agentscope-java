@@ -162,6 +162,61 @@ class PersonalMemoryRouteSupportTest {
                 .isNotEqualTo(paths.resolveUserBotMemoryPath("bot-b", "user-1"));
     }
 
+    @Test
+    void resolveNestedDelegation_failClosedOnBlankOrError() {
+        assertThat(PersonalMemoryRouteSupport.resolveNestedDelegation(null, "s1").skipMount())
+                .isTrue();
+        assertThat(
+                        PersonalMemoryRouteSupport.resolveNestedDelegation((m, path) -> null, "s1")
+                                .skipMount())
+                .isTrue();
+        assertThat(
+                        PersonalMemoryRouteSupport.resolveNestedDelegation((m, path) -> "", "s1")
+                                .skipMount())
+                .isTrue();
+        assertThat(
+                        PersonalMemoryRouteSupport.resolveNestedDelegation(
+                                        (m, path) -> {
+                                            throw new RuntimeException("boom");
+                                        },
+                                        "s1")
+                                .skipMount())
+                .isTrue();
+        assertThat(
+                        PersonalMemoryRouteSupport.resolveNestedDelegation(
+                                        (m, path) -> "{\"nested\":true}", "s1")
+                                .reason())
+                .isEqualTo(PersonalMemoryRouteSupport.SKIP_NESTED);
+        assertThat(
+                        PersonalMemoryRouteSupport.resolveNestedDelegation(
+                                        (m, path) -> "{\"nested\":false}", "s1")
+                                .skipMount())
+                .isFalse();
+    }
+
+    @Test
+    void selfHostedEnvironment_skipsPersonalMemory() {
+        EnvironmentDto selfHosted =
+                new EnvironmentDto(
+                        "e1",
+                        "self",
+                        EnvironmentTypes.TYPE_SELF_HOSTED,
+                        Map.of(),
+                        "o",
+                        null,
+                        0L,
+                        0L,
+                        null);
+        ManagedSessionDto personal = session("s1", "owner", "bot-a", null);
+        assertThat(
+                        PersonalMemoryRouteSupport.skipReason(
+                                "user-1",
+                                personal,
+                                new PersonalMemoryRouteSupport.NestedProbe(false, null),
+                                selfHosted))
+                .isEqualTo(PersonalMemoryRouteSupport.SKIP_SELF_HOSTED);
+    }
+
     private static ManagedSessionDto session(
             String id, String ownerId, String agentId, String externalKey) {
         return new ManagedSessionDto(

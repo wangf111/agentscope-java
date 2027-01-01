@@ -47,6 +47,8 @@ public final class PersonalMemoryRouteSupport {
     public static final String SKIP_NO_CALLER = "no_caller_user";
     public static final String SKIP_GROUP = "group_or_dingtalk_group";
     public static final String SKIP_NESTED = "subsession_or_a2a_delegation";
+    public static final String SKIP_NESTED_UNKNOWN = "subsession_or_a2a_delegation";
+    public static final String SKIP_SELF_HOSTED = "self_hosted_environment";
     public static final String MOUNTED = "mounted";
 
     private PersonalMemoryRouteSupport() {}
@@ -63,6 +65,49 @@ public final class PersonalMemoryRouteSupport {
         String trimmed = ext.trim();
         return (trimmed.startsWith("channel:") && trimmed.contains(":group:"))
                 || trimmed.contains("|group|");
+    }
+
+    /** Nested-delegation probe outcome for personal-memory mounting. */
+    public record NestedProbe(boolean skipMount, String reason) {}
+
+    /**
+     * Fail-closed nested probe for personal memory. {@code isNestedDelegationSession} returns
+     * false when the control-plane call fails, which would incorrectly mount personal memory on
+     * a child session. Unknown / blank / exception → skip mounting.
+     */
+    public static NestedProbe resolveNestedDelegation(
+            java.util.function.BiFunction<String, String, String> availableBotsGet,
+            String sessionId) {
+        if (sessionId == null || sessionId.isBlank()) {
+            return new NestedProbe(true, SKIP_NESTED_UNKNOWN);
+        }
+        if (availableBotsGet == null) {
+            return new NestedProbe(true, SKIP_NESTED_UNKNOWN);
+        }
+        try {
+            String raw =
+                    availableBotsGet.apply(
+                            "GET", "/api/internal/sessions/" + sessionId + "/available-bots");
+            if (raw == null || raw.isBlank()) {
+                return new NestedProbe(true, SKIP_NESTED_UNKNOWN);
+            }
+            com.fasterxml.jackson.databind.JsonNode node =
+                    new com.fasterxml.jackson.databind.ObjectMapper().readTree(raw);
+            if (node.path("nested").asBoolean(false)) {
+                return new NestedProbe(true, SKIP_NESTED);
+            }
+            // Explicit nested=false (or absent treated as false only when JSON parsed)
+            return new NestedProbe(false, null);
+        } catch (Exception ex) {
+            return new NestedProbe(true, SKIP_NESTED_UNKNOWN);
+        }
+    }
+
+    public static boolean isSelfHostedEnvironment(EnvironmentDto environment) {
+        if (environment == null || environment.type() == null) {
+            return false;
+        }
+        return EnvironmentTypes.TYPE_SELF_HOSTED.equalsIgnoreCase(environment.type().trim());
     }
 
     /**
@@ -82,11 +127,28 @@ public final class PersonalMemoryRouteSupport {
      */
     public static String skipReason(
             String callerUserId, ManagedSessionDto session, boolean nestedDelegation) {
-        if (nestedDelegation) {
-            return SKIP_NESTED;
+        return skipReason(
+                callerUserId,
+                session,
+                nestedDelegation
+                        ? new NestedProbe(true, SKIP_NESTED)
+                        : new NestedProbe(false, null),
+                null);
+    }
+
+    public static String skipReason(
+            String callerUserId,
+            ManagedSessionDto session,
+            NestedProbe nested,
+            EnvironmentDto environment) {
+        if (nested != null && nested.skipMount()) {
+            return nested.reason() != null ? nested.reason() : SKIP_NESTED;
         }
         if (isGroupSession(session)) {
             return SKIP_GROUP;
+        }
+        if (isSelfHostedEnvironment(environment)) {
+            return SKIP_SELF_HOSTED;
         }
         if (callerUserId == null || callerUserId.isBlank()) {
             return SKIP_NO_CALLER;
