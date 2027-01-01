@@ -259,6 +259,7 @@ start control "$PID_DIR/control.pid" \
     env AISTIO_ENABLE_KUBERNETES=false \
         AISTIO_PRODUCT_DSN="$AISTIO_DSN" \
         AISTIO_HTTP_BIND=":${CONTROL_PORT}" \
+        BUILDER_CONTROL_URL="http://localhost:${CONTROL_PORT}" \
         BUILDER_JWT_SECRET="$BUILDER_JWT_SECRET" \
         BUILDER_INTERNAL_TOKEN="$BUILDER_INTERNAL_TOKEN" \
         BUILDER_DATA_URL="http://localhost:${DATA_PORT}" \

@@ -8,8 +8,8 @@ import (
 	"io"
 	"net/http"
 	"net/url"
-	"strings"
 	"os"
+	"strings"
 
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
@@ -20,8 +20,22 @@ const (
 	plazaNamespace = "default"
 )
 
-func (s *Server) plazaControlURL() string {
-	return strings.TrimRight(envOr("BUILDER_CONTROL_URL", "http://127.0.0.1:8081"), "/")
+// RequireBuilderControlURL returns the explicitly configured control-plane URL.
+// Missing, blank, or non-http(s) values are rejected. There is no default address.
+func RequireBuilderControlURL() (string, error) {
+	raw := strings.TrimSpace(os.Getenv("BUILDER_CONTROL_URL"))
+	if raw == "" {
+		return "", fmt.Errorf("BUILDER_CONTROL_URL must be set explicitly to an http(s) URL")
+	}
+	parsed, err := url.Parse(raw)
+	if err != nil || parsed.Host == "" || (parsed.Scheme != "http" && parsed.Scheme != "https") {
+		return "", fmt.Errorf("BUILDER_CONTROL_URL must be a valid http(s) URL")
+	}
+	return strings.TrimRight(raw, "/"), nil
+}
+
+func (s *Server) plazaControlURL() (string, error) {
+	return RequireBuilderControlURL()
 }
 
 func (s *Server) plazaV1(c *gin.Context, method, path string, body any) (int, map[string]any, error) {
@@ -33,7 +47,11 @@ func (s *Server) plazaV1(c *gin.Context, method, path string, body any) (int, ma
 		}
 		reader = bytes.NewReader(raw)
 	}
-	req, err := http.NewRequestWithContext(c.Request.Context(), method, s.plazaControlURL()+path, reader)
+	controlURL, err := s.plazaControlURL()
+	if err != nil {
+		return 0, nil, err
+	}
+	req, err := http.NewRequestWithContext(c.Request.Context(), method, controlURL+path, reader)
 	if err != nil {
 		return 0, nil, err
 	}
@@ -103,7 +121,12 @@ func (s *Server) plazaPublicRegister(c *gin.Context) {
 		return
 	}
 	createBody, _ := json.Marshal(gin.H{"username": req.Username, "password": req.Password, "roles": []string{"user"}})
-	httpReq, _ := http.NewRequestWithContext(c.Request.Context(), http.MethodPost, s.plazaControlURL()+"/api/admin/users", bytes.NewReader(createBody))
+	controlURL, err := s.plazaControlURL()
+	if err != nil {
+		plazaFail(c, 500, "注册失败")
+		return
+	}
+	httpReq, _ := http.NewRequestWithContext(c.Request.Context(), http.MethodPost, controlURL+"/api/admin/users", bytes.NewReader(createBody))
 	httpReq.Header.Set("Authorization", "Bearer "+adminToken)
 	httpReq.Header.Set("Content-Type", "application/json")
 	resp, err := http.DefaultClient.Do(httpReq)
@@ -134,7 +157,11 @@ func (s *Server) plazaLoginToken(ctx context.Context, username, password string)
 
 func (s *Server) plazaLoginFull(ctx context.Context, username, password string) (string, string, string, []string, error) {
 	body, _ := json.Marshal(gin.H{"username": username, "password": password})
-	req, _ := http.NewRequestWithContext(ctx, http.MethodPost, s.plazaControlURL()+"/api/auth/login", bytes.NewReader(body))
+	controlURL, err := s.plazaControlURL()
+	if err != nil {
+		return "", "", "", nil, err
+	}
+	req, _ := http.NewRequestWithContext(ctx, http.MethodPost, controlURL+"/api/auth/login", bytes.NewReader(body))
 	req.Header.Set("Content-Type", "application/json")
 	resp, err := http.DefaultClient.Do(req)
 	if err != nil {

@@ -165,6 +165,7 @@ public class SessionCompactionService {
                                             .minimumTokens(200)
                                             .maxOutputChars(600)
                                             .build())
+                            .summaryPrompt(ContextCompactionProperties.FACT_ONLY_SUMMARY_PROMPT)
                             .model(compactionModel)
                             .build();
 

@@ -469,6 +469,15 @@ func main() {
 		os.Exit(0)
 	}
 
+	// Plaza routes call the control plane over HTTP. Require an explicit URL
+	// before opening any database, and never fall back to a default address.
+	if enableProduct && strings.TrimSpace(productDSN) != "" {
+		if _, err := product.RequireBuilderControlURL(); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+	}
+
 	// Structured logging: default to production JSON; use console mode for
 	// local development via --log-format=console or AGENTSCOPE_DEV_LOG=true.
 	opts := zap.Options{

@@ -638,6 +638,14 @@ public class HarnessAgentBuildService {
                     new io.agentscope.builder.web.contextopt.CompactionEventObserverMiddleware(
                             agentStateStore, managedEventLog, session.ownerId(), session.id()));
         }
+        b.middleware(
+                new io.agentscope.builder.web.contextopt.BotRulesTailReminderMiddleware(
+                        controlPlaneClient, session.id(), sandboxToolTokenService != null, false));
+        var otelObserver =
+                new io.agentscope.builder.web.contextopt.ModelRequestStructureOtelMiddleware(
+                        session.id(), agentId);
+        b.middleware(otelObserver.preObserver());
+        b.middleware(otelObserver);
         Model compactionModel = resolveCompactionModel(modelName, model);
         b.compaction(compactionProperties.toCompactionConfig(compactionModel));
         b.toolResultEviction(compactionProperties.toToolResultEvictionConfig());
@@ -659,10 +667,13 @@ public class HarnessAgentBuildService {
                         .registerTool(
                                 new io.agentscope.builder.web.contextopt.UserMemorySearchTool(
                                         controlPlaneClient, session.id(), agentId));
-                agent.getToolkit()
-                        .registerTool(
-                                new io.agentscope.builder.web.contextopt.BotDelegationTools(
-                                        controlPlaneClient, session.id()));
+                if (!io.agentscope.builder.web.contextopt.BotDelegationGuidanceMiddleware
+                        .isNestedDelegationSession(controlPlaneClient, session.id())) {
+                    agent.getToolkit()
+                            .registerTool(
+                                    new io.agentscope.builder.web.contextopt.BotDelegationTools(
+                                            controlPlaneClient, session.id()));
+                }
             }
             if (botManagementEnabled()) {
                 agent.getToolkit()
