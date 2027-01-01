@@ -79,8 +79,15 @@ public class EnvironmentSpecFactory {
 
     /** Applies filesystem configuration from an environment resource onto a builder. */
     public void applyEnvironment(HarnessAgent.Builder builder, EnvironmentDto environment) {
+        applyEnvironment(builder, environment, null);
+    }
+
+    public void applyEnvironment(
+            HarnessAgent.Builder builder,
+            EnvironmentDto environment,
+            java.nio.file.Path sessionWorkspace) {
         if (environment == null) {
-            applyLocal(builder, IsolationScope.SESSION);
+            applyLocal(builder, IsolationScope.SESSION, sessionWorkspace);
             return;
         }
         IsolationScope scope = isolationFromConfig(environment.config());
@@ -89,8 +96,8 @@ public class EnvironmentSpecFactory {
             case EnvironmentTypes.TYPE_SANDBOX -> applySandbox(builder, scope, environment);
             case EnvironmentTypes.TYPE_REMOTE -> applyRemote(builder, scope);
             case EnvironmentTypes.TYPE_SELF_HOSTED ->
-                    applySelfHosted(builder, scope, environment.config());
-            case "local" -> applyLocal(builder, scope);
+                    applySelfHosted(builder, scope, environment.config(), sessionWorkspace);
+            case "local" -> applyLocal(builder, scope, sessionWorkspace);
             default -> throw new IllegalArgumentException("Unsupported environment type: " + type);
         }
     }
@@ -101,6 +108,14 @@ public class EnvironmentSpecFactory {
      */
     public void applyAgentSandboxFields(
             HarnessAgent.Builder builder, String sandboxMode, String sandboxScope) {
+        applyAgentSandboxFields(builder, sandboxMode, sandboxScope, null);
+    }
+
+    public void applyAgentSandboxFields(
+            HarnessAgent.Builder builder,
+            String sandboxMode,
+            String sandboxScope,
+            java.nio.file.Path sessionWorkspace) {
         IsolationScope scope = parseScope(sandboxScope, IsolationScope.SESSION);
         String mode = sandboxMode == null ? "local" : sandboxMode.toLowerCase();
         switch (mode) {
@@ -111,9 +126,9 @@ public class EnvironmentSpecFactory {
                 builder.disableShellTool();
                 builder.registerExternalSchemas(
                         io.agentscope.builder.web.managed.selfhosted.SelfHostedToolSchemas.all());
-                applyLocal(builder, scope);
+                applyLocal(builder, scope, sessionWorkspace);
             }
-            default -> applyLocal(builder, scope);
+            default -> applyLocal(builder, scope, sessionWorkspace);
         }
     }
 
@@ -234,8 +249,17 @@ public class EnvironmentSpecFactory {
         return spec;
     }
 
-    private void applyLocal(HarnessAgent.Builder builder, IsolationScope scope) {
-        builder.filesystem(new LocalFilesystemSpec().isolationScope(scope));
+    private void applyLocal(
+            HarnessAgent.Builder builder,
+            IsolationScope scope,
+            java.nio.file.Path sessionWorkspace) {
+        LocalFilesystemSpec spec = new LocalFilesystemSpec().isolationScope(scope);
+        if (sessionWorkspace != null) {
+            // Local shell cwd defaults to the process directory (shared workspace root).
+            // Point the project/shell cwd at this session workspace instead.
+            spec.project(sessionWorkspace);
+        }
+        builder.filesystem(spec);
     }
 
     private void applyRemote(HarnessAgent.Builder builder, IsolationScope scope) {
@@ -259,12 +283,15 @@ public class EnvironmentSpecFactory {
      * external tools that suspend for an out-of-process Environment Worker (Claude-style).
      */
     private void applySelfHosted(
-            HarnessAgent.Builder builder, IsolationScope scope, Map<String, Object> config) {
+            HarnessAgent.Builder builder,
+            IsolationScope scope,
+            Map<String, Object> config,
+            java.nio.file.Path sessionWorkspace) {
         builder.disableFilesystemTools();
         builder.disableShellTool();
         builder.registerExternalSchemas(
                 io.agentscope.builder.web.managed.selfhosted.SelfHostedToolSchemas.all());
-        applyLocal(builder, scope);
+        applyLocal(builder, scope, sessionWorkspace);
     }
 
     private void applySandbox(

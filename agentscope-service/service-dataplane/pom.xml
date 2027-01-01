@@ -49,6 +49,18 @@
             <artifactId>agentscope-extensions-aistio</artifactId>
         </dependency>
 
+        <!-- Upstream AgentScope A2A protocol modules (dependency only, never modified). -->
+        <dependency>
+            <groupId>io.agentscope</groupId>
+            <artifactId>agentscope-extensions-a2a-server</artifactId>
+            <version>${project.version}</version>
+        </dependency>
+        <dependency>
+            <groupId>io.agentscope</groupId>
+            <artifactId>agentscope-extensions-a2a-client</artifactId>
+            <version>${project.version}</version>
+        </dependency>
+
         <!-- Managed Environment type=sandbox → E2B cloud -->
         <dependency>
             <groupId>io.agentscope</groupId>

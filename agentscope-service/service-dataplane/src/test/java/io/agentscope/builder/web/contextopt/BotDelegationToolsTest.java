@@ -75,4 +75,33 @@ class BotDelegationToolsTest {
         assertEquals(once, twice);
         assertTrue(Mono.just(once).block().contains("[DELEGATION_WAKE]"));
     }
+
+    @Test
+    void guidanceInjectsVisibleBotsAndReplacesRestrictiveWording() {
+        String botsJson =
+                """
+                {"nested":false,"bots":[
+                  {"botId":"b-dev","name":"Demo-开发","description":"负责编写 Python 代码"},
+                  {"botId":"b-qa","name":"Demo-测试运维","description":"负责运行测试并核验"}
+                ]}
+                """;
+        BotDelegationGuidanceMiddleware mw = new BotDelegationGuidanceMiddleware(() -> botsJson);
+        String out = mw.onSystemPrompt(null, null, "base prompt").block();
+        assertTrue(out.contains("Demo-开发"));
+        assertTrue(out.contains("负责编写 Python 代码"));
+        assertTrue(out.contains("Demo-测试运维"));
+        assertTrue(out.contains("内部子代理"));
+        assertTrue(out.contains("必须调用 delegate_to_bot"));
+        assertTrue(out.contains("普通问答"));
+        assertTrue(!out.contains("仅当用户任务确实需要其他 Bot 协同时"));
+    }
+
+    @Test
+    void guidanceMarksNestedSubsessionAsNonDelegating() {
+        BotDelegationGuidanceMiddleware mw =
+                new BotDelegationGuidanceMiddleware(() -> "{\"nested\":true,\"bots\":[]}");
+        String out = mw.onSystemPrompt(null, null, "base").block();
+        assertTrue(out.contains("被派活子会话"));
+        assertTrue(out.contains("禁止在本子会话中再次调用 delegate_to_bot"));
+    }
 }

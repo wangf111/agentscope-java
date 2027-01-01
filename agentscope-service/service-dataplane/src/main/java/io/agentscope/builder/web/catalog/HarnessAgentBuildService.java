@@ -136,6 +136,26 @@ public class HarnessAgentBuildService {
     private final java.util.Set<String> degradedInstances =
             java.util.concurrent.ConcurrentHashMap.newKeySet();
     private io.agentscope.builder.web.managed.service.SessionEventLog managedEventLog;
+    private io.agentscope.builder.web.toolbus.ExecuteTimeoutGuardMiddleware
+            executeTimeoutGuardMiddleware =
+                    new io.agentscope.builder.web.toolbus.ExecuteTimeoutGuardMiddleware();
+
+    private io.agentscope.builder.web.toolbus.SessionWorkspacePathMiddleware
+            sessionWorkspacePathMiddleware;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setSessionWorkspacePathMiddleware(
+            io.agentscope.builder.web.toolbus.SessionWorkspacePathMiddleware middleware) {
+        this.sessionWorkspacePathMiddleware = middleware;
+    }
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setExecuteTimeoutGuardMiddleware(
+            io.agentscope.builder.web.toolbus.ExecuteTimeoutGuardMiddleware middleware) {
+        if (middleware != null) {
+            this.executeTimeoutGuardMiddleware = middleware;
+        }
+    }
 
     @org.springframework.beans.factory.annotation.Autowired
     public void setManagedEventLog(
@@ -583,6 +603,10 @@ public class HarnessAgentBuildService {
 
         b.middleware(new ToolNotificationMiddleware(toolEventBus));
         b.middleware(toolConfirmationMiddleware);
+        b.middleware(executeTimeoutGuardMiddleware);
+        if (sessionWorkspacePathMiddleware != null) {
+            b.middleware(sessionWorkspacePathMiddleware);
+        }
         b.middleware(new TurnModelOverrideMiddleware());
         if (sandboxToolTokenService != null) {
             b.middleware(
@@ -592,7 +616,8 @@ public class HarnessAgentBuildService {
         }
         if (controlPlaneClient != null) {
             b.middleware(
-                    new io.agentscope.builder.web.contextopt.BotDelegationGuidanceMiddleware());
+                    new io.agentscope.builder.web.contextopt.BotDelegationGuidanceMiddleware(
+                            controlPlaneClient, session.id()));
             b.middleware(
                     new io.agentscope.builder.web.contextopt.UserHotMemoryMiddleware(
                             controlPlaneClient,
@@ -855,7 +880,7 @@ public class HarnessAgentBuildService {
         var environment =
                 resolved.environment() != null ? resolved.environment() : spec.environment();
         if (environment != null) {
-            environmentSpecFactory.applyEnvironment(b, environment);
+            environmentSpecFactory.applyEnvironment(b, environment, workspace);
             String sandboxToolToken =
                     sandboxToolTokenService == null
                             ? null
@@ -867,7 +892,7 @@ public class HarnessAgentBuildService {
             io.agentscope.builder.web.managed.ForkDockerSandboxSupport.apply(
                     b, environment, workspace, sandboxToolToken);
         } else {
-            environmentSpecFactory.applyAgentSandboxFields(b, null, null);
+            environmentSpecFactory.applyAgentSandboxFields(b, null, null, workspace);
         }
 
         var filesystems =

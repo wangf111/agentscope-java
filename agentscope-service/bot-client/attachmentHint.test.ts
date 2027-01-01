@@ -6,6 +6,7 @@ import {
   visibleUserMessage,
   visibleUserPreview,
 } from "./src/attachmentHint.ts";
+import { isInternalWakeMessage } from "./src/attachmentHint.ts";
 
 describe("attachment hint display", () => {
   it("keeps workspace paths for the bot and filenames for people", () => {
@@ -29,4 +30,12 @@ describe("attachment hint display", () => {
     });
     assert.equal(fileNameFromPath("inbox/note.txt"), "note.txt");
   });
+});
+
+
+it("isInternalWakeMessage hides internal delegation wake bubbles", () => {
+  assert.equal(isInternalWakeMessage("[系统回传·后台协作完成] 任务已完成"), true);
+  assert.equal(isInternalWakeMessage("[DELEGATION_WAKE] step done"), true);
+  assert.equal(isInternalWakeMessage("请帮我写一个中文统计脚本"), false);
+  assert.equal(isInternalWakeMessage(""), false);
 });

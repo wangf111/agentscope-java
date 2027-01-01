@@ -239,7 +239,23 @@ func (s *Server) plazaPublicHandoffs(c *gin.Context) {
 }
 
 func (s *Server) plazaPublicBotDelegations(c *gin.Context) {
-	c.JSON(http.StatusOK, gin.H{"items": []any{}})
+	userID := strings.TrimSpace(currentUserID(c))
+	agentID := strings.TrimSpace(c.Param("agentId"))
+	if userID == "" || agentID == "" {
+		c.JSON(http.StatusOK, gin.H{"items": []any{}})
+		return
+	}
+	items, err := s.listDelegations(
+		c.Request.Context(),
+		"user_id=$1 AND (coordinator_bot_id=$2 OR EXISTS (SELECT 1 FROM cp.bot_delegation_steps s WHERE s.delegation_id = cp.bot_delegations.id AND s.target_bot_id=$2))",
+		userID,
+		agentID,
+	)
+	if err != nil {
+		writeErr(c, http.StatusInternalServerError, err.Error())
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"items": items})
 }
 
 func (s *Server) plazaPublicCancelDelegation(c *gin.Context) {

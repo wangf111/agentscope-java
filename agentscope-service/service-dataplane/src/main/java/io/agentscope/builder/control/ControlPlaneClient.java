@@ -50,6 +50,13 @@ import org.springframework.web.server.ResponseStatusException;
 @Service
 public class ControlPlaneClient {
 
+    /**
+     * Chain artifact listings carry base64 file contents for the whole delegation chain; the default
+     * 256 KiB WebClient buffer silently turned larger listings into an error payload, so synced
+     * deliverables never reached the coordinator workspace.
+     */
+    static final int DELEGATION_MAX_IN_MEMORY_BYTES = 64 * 1024 * 1024;
+
     private static final Logger log = LoggerFactory.getLogger(ControlPlaneClient.class);
 
     private final WebClient webClient;
@@ -64,7 +71,14 @@ public class ControlPlaneClient {
             @Value("${builder.internal-token:${BUILDER_INTERNAL_TOKEN:}}") String internalToken,
             ObjectMapper objectMapper) {
         this.controlPlaneUrl = controlPlaneUrl.replaceAll("/+$", "");
-        this.webClient = WebClient.builder().baseUrl(this.controlPlaneUrl).build();
+        this.webClient =
+                WebClient.builder()
+                        .baseUrl(this.controlPlaneUrl)
+                        .codecs(
+                                codecs ->
+                                        codecs.defaultCodecs()
+                                                .maxInMemorySize(DELEGATION_MAX_IN_MEMORY_BYTES))
+                        .build();
         this.internalToken = internalToken;
         this.objectMapper =
                 objectMapper

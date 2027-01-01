@@ -38,10 +38,26 @@ import reactor.core.scheduler.Schedulers;
 @RequestMapping("/api/internal/sessions")
 public class ForkInternalWorkspaceController {
 
-    private static final Set<String> SKIP_DIRS =
-            Set.of("memory", "large_tool_results", "agents", "default", ".git", "__pycache__");
-    private static final Set<String> DELIVERABLE_EXT =
-            Set.of(".xlsx", ".xls", ".csv", ".pdf", ".zip", ".md", ".txt", ".json", ".docx");
+    static final long MAX_FILE_BYTES = 20L * 1024 * 1024;
+    static final Set<String> SKIP_DIRS =
+            Set.of(
+                    "memory",
+                    "large_tool_results",
+                    "agents",
+                    "default",
+                    ".git",
+                    "__pycache__",
+                    "node_modules",
+                    ".venv",
+                    "venv",
+                    "target",
+                    "dist",
+                    "build",
+                    ".pytest_cache",
+                    ".mypy_cache",
+                    ".tox");
+    static final Set<String> SKIP_FILES =
+            Set.of("MEMORY.md", "memory.md", ".DS_Store", "Thumbs.db");
 
     private final DataSessionService sessionService;
     private final SharedWorkspacePaths workspacePaths;
@@ -81,20 +97,22 @@ public class ForkInternalWorkspaceController {
         Path root = sessionRoot(sessionId);
         List<Map<String, Object>> items = new ArrayList<>();
         if (!Files.isDirectory(root)) return items;
-        try (Stream<Path> walk = Files.walk(root, 4)) {
+        try (Stream<Path> walk = Files.walk(root, 6)) {
             walk.filter(Files::isRegularFile)
                     .forEach(
                             file -> {
                                 Path relative = root.relativize(file);
                                 if (skip(relative)) return;
                                 String name = file.getFileName().toString();
-                                if (name.startsWith(".") || !deliverable(name)) return;
                                 try {
+                                    long size = Files.size(file);
+                                    if (size <= 0 || size > MAX_FILE_BYTES) return;
                                     Map<String, Object> item = new LinkedHashMap<>();
                                     item.put("name", name);
                                     item.put("path", relative.toString().replace('\\', '/'));
                                     item.put("kind", "outbox");
-                                    item.put("size", Files.size(file));
+                                    item.put("size", size);
+                                    item.put("sha256", sha256Hex(file));
                                     item.put(
                                             "updated_at",
                                             Files.getLastModifiedTime(file).toMillis() / 1000.0);
@@ -107,13 +125,11 @@ public class ForkInternalWorkspaceController {
         return items;
     }
 
-    private ResponseEntity<ByteArrayResource> readFile(String sessionId, String relative)
+    ResponseEntity<ByteArrayResource> readFile(String sessionId, String relative)
             throws IOException {
         Path root = sessionRoot(sessionId);
-        Path target = root.resolve(relative).normalize();
-        if (!target.startsWith(root)
-                || !Files.isRegularFile(target)
-                || skip(root.relativize(target))) {
+        Path target = resolveReadableTarget(root, relative);
+        if (target == null) {
             throw new ResponseStatusException(HttpStatus.NOT_FOUND, "产物不存在");
         }
         byte[] bytes = Files.readAllBytes(target);
@@ -134,22 +150,48 @@ public class ForkInternalWorkspaceController {
                 .body(new ByteArrayResource(bytes));
     }
 
+    static Path resolveReadableTarget(Path root, String relative) throws IOException {
+        if (root == null || relative == null || relative.isBlank()) {
+            return null;
+        }
+        String trimmed = relative.trim();
+        Path direct = root.resolve(trimmed).normalize();
+        if (direct.startsWith(root)
+                && Files.isRegularFile(direct)
+                && !skip(root.relativize(direct))) {
+            return direct;
+        }
+        if (trimmed.contains("/") || trimmed.contains("\\") || trimmed.contains("..")) {
+            return null;
+        }
+        if (!Files.isDirectory(root)) {
+            return null;
+        }
+        try (Stream<Path> walk = Files.walk(root, 6)) {
+            return walk.filter(Files::isRegularFile)
+                    .filter(p -> !skip(root.relativize(p)))
+                    .filter(p -> trimmed.equals(p.getFileName().toString()))
+                    .findFirst()
+                    .orElse(null);
+        }
+    }
+
     private Path sessionRoot(String sessionId) {
         ManagedSessionDto session = sessionService.requireById(sessionId);
         return workspacePaths.resolveSessionDataPath(session.ownerId(), session.id()).normalize();
     }
 
-    private static boolean skip(Path relative) {
-        for (Path part : relative) {
-            if (SKIP_DIRS.contains(part.toString())) return true;
-        }
-        return false;
-    }
-
-    private static boolean deliverable(String name) {
-        String lower = name.toLowerCase(Locale.ROOT);
-        for (String ext : DELIVERABLE_EXT) {
-            if (lower.endsWith(ext)) return true;
+    static boolean skip(Path relative) {
+        if (relative == null) return true;
+        int count = relative.getNameCount();
+        for (int i = 0; i < count; i++) {
+            String part = relative.getName(i).toString();
+            if (part.startsWith(".") || SKIP_DIRS.contains(part)) {
+                return true;
+            }
+            if (i == count - 1 && SKIP_FILES.contains(part)) {
+                return true;
+            }
         }
         return false;
     }
@@ -163,6 +205,15 @@ public class ForkInternalWorkspaceController {
                                                 authority.getAuthority()))) {
             throw new ResponseStatusException(
                     HttpStatus.FORBIDDEN, "Internal control-plane authentication is required");
+        }
+    }
+
+    static String sha256Hex(Path file) {
+        try {
+            java.security.MessageDigest md = java.security.MessageDigest.getInstance("SHA-256");
+            return java.util.HexFormat.of().formatHex(md.digest(Files.readAllBytes(file)));
+        } catch (Exception ex) {
+            return "";
         }
     }
 }

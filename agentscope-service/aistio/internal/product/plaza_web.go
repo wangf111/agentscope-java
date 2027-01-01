@@ -21,7 +21,7 @@ const (
 )
 
 func (s *Server) plazaControlURL() string {
-	return "http://127.0.0.1:8081"
+	return strings.TrimRight(envOr("BUILDER_CONTROL_URL", "http://127.0.0.1:8081"), "/")
 }
 
 func (s *Server) plazaV1(c *gin.Context, method, path string, body any) (int, map[string]any, error) {
