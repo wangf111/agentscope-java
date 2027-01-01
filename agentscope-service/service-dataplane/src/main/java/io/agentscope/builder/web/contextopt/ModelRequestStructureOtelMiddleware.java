@@ -148,6 +148,9 @@ public class ModelRequestStructureOtelMiddleware extends OtelTracingMiddleware {
         List<String> reminderKinds = new ArrayList<>();
         List<String> reminderPositions = new ArrayList<>();
         Set<String> systemSegments = new LinkedHashSet<>();
+        int systemMsgCount = 0;
+        int systemMsgChars = 0;
+        StringBuilder systemConcatForHash = new StringBuilder();
 
         for (int i = 0; i < msgs.size(); i++) {
             Msg m = msgs.get(i);
@@ -158,6 +161,9 @@ public class ModelRequestStructureOtelMiddleware extends OtelTracingMiddleware {
             roles.add(role != null ? role.name() : "UNKNOWN");
             String text = extractText(m);
             if (role == MsgRole.SYSTEM) {
+                systemMsgCount++;
+                systemMsgChars += text.length();
+                systemConcatForHash.append(text);
                 detectSystemSegments(text, systemSegments);
             }
             String reminderKind = detectReminderKind(m, text);
@@ -191,6 +197,11 @@ public class ModelRequestStructureOtelMiddleware extends OtelTracingMiddleware {
         span.setAttribute(
                 "agentscope.structure.reminder_positions", String.join(",", reminderPositions));
         span.setAttribute("agentscope.structure.system_segments", String.join(",", systemSegments));
+        span.setAttribute("agentscope.structure.system_msg_count", (long) systemMsgCount);
+        span.setAttribute("agentscope.structure.system_msg_chars", (long) systemMsgChars);
+        span.setAttribute(
+                "agentscope.structure.system_msg_sha256",
+                systemMsgCount > 0 ? sha256Prefix16(systemConcatForHash.toString()) : "");
         span.setAttribute("agentscope.structure.tool_names", String.join(",", toolNames));
         span.setAttribute("agentscope.structure.pre_compaction_messages", (long) preMsgs);
         span.setAttribute("agentscope.structure.pre_compaction_est_tokens", (long) preTokens);
@@ -248,6 +259,20 @@ public class ModelRequestStructureOtelMiddleware extends OtelTracingMiddleware {
             }
         }
         return sb.toString();
+    }
+
+    private static String sha256Prefix16(String text) {
+        try {
+            java.security.MessageDigest md = java.security.MessageDigest.getInstance("SHA-256");
+            byte[] digest = md.digest(text.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+            StringBuilder hex = new StringBuilder(16);
+            for (int i = 0; i < 8 && i < digest.length; i++) {
+                hex.append(String.format("%02x", digest[i]));
+            }
+            return hex.toString();
+        } catch (Exception e) {
+            return "";
+        }
     }
 
     private static int estimateTokens(List<Msg> msgs) {

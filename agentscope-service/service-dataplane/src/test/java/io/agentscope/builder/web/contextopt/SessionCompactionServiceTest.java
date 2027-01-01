@@ -324,4 +324,165 @@ class SessionCompactionServiceTest {
                         && finalSummary.getTextContent().contains("陈工"),
                 "Final summary after 3 chained compactions must retain Round 1 facts");
     }
+
+    @Test
+    void deterministicMergePreservesPriorFactsEvenWhenLlmDropsThem() {
+        ControlPlaneClient cp = mock(ControlPlaneClient.class);
+        TurnLeaseService leaseService = mock(TurnLeaseService.class);
+        AgentStateStore stateStore = mock(AgentStateStore.class);
+        SessionEventLog eventLog = mock(SessionEventLog.class);
+
+        SessionResolveResult resolved =
+                resolveResult("sess-drop", "namespace:default:default", "agent-1");
+        when(cp.resolveSession("sess-drop")).thenReturn(resolved);
+        TurnLeaseService.TurnLease lease = mock(TurnLeaseService.TurnLease.class);
+        when(leaseService.acquireOrConflict(
+                        eq("sess-drop"), eq("namespace:default:default"), isNull()))
+                .thenReturn(lease);
+
+        List<Msg> liveContext = new ArrayList<>();
+        liveContext.add(Msg.builder().role(MsgRole.SYSTEM).textContent("System prompt").build());
+        liveContext.add(
+                Msg.builder()
+                        .role(MsgRole.USER)
+                        .textContent("请记住：项目代号 ORION-9981，预算 42 万元，负责人陈工。" + "背景".repeat(30))
+                        .build());
+        liveContext.add(
+                Msg.builder()
+                        .role(MsgRole.ASSISTANT)
+                        .textContent("已记住 ORION-9981 / 42 万元 / 陈工。" + "确认".repeat(30))
+                        .build());
+        for (int i = 2; i <= 4; i++) {
+            liveContext.add(
+                    Msg.builder()
+                            .role(MsgRole.USER)
+                            .textContent("Turn " + i + " question: " + "普通技术问答".repeat(30))
+                            .build());
+            liveContext.add(
+                    Msg.builder()
+                            .role(MsgRole.ASSISTANT)
+                            .textContent("Turn " + i + " answer: " + "普通技术解答".repeat(30))
+                            .build());
+        }
+
+        AgentState[] currentState = {
+            AgentState.builder()
+                    .sessionId("sess-drop")
+                    .userId("namespace:default:default")
+                    .context(new ArrayList<>(liveContext))
+                    .build()
+        };
+        when(stateStore.get(
+                        "namespace:default:default", "sess-drop", "agent_state", AgentState.class))
+                .thenAnswer(inv -> Optional.of(currentState[0]));
+        org.mockito.Mockito.doAnswer(
+                        inv -> {
+                            currentState[0] = inv.getArgument(3);
+                            return null;
+                        })
+                .when(stateStore)
+                .save(
+                        eq("namespace:default:default"),
+                        eq("sess-drop"),
+                        eq("agent_state"),
+                        org.mockito.ArgumentMatchers.any(AgentState.class));
+
+        int[] callCounter = {0};
+        // Simulates a forgetful LLM that outputs Round 1 facts on compaction #1,
+        // then DROPS all prior facts on compactions #2 and #3 (exact QA failure mode).
+        Model forgetfulModel =
+                new Model() {
+                    @Override
+                    public Flux<ChatResponse> stream(
+                            List<Msg> messages, List<ToolSchema> tools, GenerateOptions options) {
+                        int n = ++callCounter[0];
+                        String reply =
+                                switch (n) {
+                                    case 1 -> "- 项目代号：ORION-9981\n- 预算：42 万元\n- 负责人：陈工";
+                                    case 2 -> "HTTP 200 表示请求成功，HTTP 500 表示服务器内部错误。";
+                                    default -> "Linux 常用命令：df -h、free -h、du -sh。";
+                                };
+                        return Flux.just(
+                                ChatResponse.builder()
+                                        .content(List.of(TextBlock.builder().text(reply).build()))
+                                        .build());
+                    }
+
+                    @Override
+                    public String getModelName() {
+                        return "forgetful-model";
+                    }
+                };
+
+        SessionCompactionService svc =
+                new SessionCompactionService(
+                        cp, leaseService, stateStore, eventLog, forgetfulModel, null, null);
+
+        // Compaction #1
+        assertEquals("compacted", svc.compress("sess-drop").get("status"));
+
+        // Add turns + Compaction #2 (LLM forgets all 3 Round 1 facts)
+        for (int i = 5; i <= 7; i++) {
+            currentState[0]
+                    .contextMutable()
+                    .add(
+                            Msg.builder()
+                                    .role(MsgRole.USER)
+                                    .textContent("T" + i + ": HTTP 200/500 " + "讨论内容".repeat(30))
+                                    .build());
+            currentState[0]
+                    .contextMutable()
+                    .add(
+                            Msg.builder()
+                                    .role(MsgRole.ASSISTANT)
+                                    .textContent("A" + i + ": HTTP 200/500 " + "详细解释".repeat(30))
+                                    .build());
+        }
+        assertEquals("compacted", svc.compress("sess-drop").get("status"));
+        Msg sum2 =
+                currentState[0].getContext().stream()
+                        .filter(m -> ConversationCompactor.SUMMARY_MSG_NAME.equals(m.getName()))
+                        .findFirst()
+                        .orElseThrow();
+        assertTrue(
+                sum2.getTextContent().contains("ORION-9981"), "Compaction #2 must keep ORION-9981");
+        assertTrue(sum2.getTextContent().contains("42 万元"), "Compaction #2 must keep budget");
+        assertTrue(sum2.getTextContent().contains("陈工"), "Compaction #2 must keep owner");
+        assertTrue(
+                sum2.getTextContent().contains("HTTP 200"), "Compaction #2 must append new fact");
+
+        // Add turns + Compaction #3 (LLM again forgets all prior facts)
+        for (int i = 8; i <= 10; i++) {
+            currentState[0]
+                    .contextMutable()
+                    .add(
+                            Msg.builder()
+                                    .role(MsgRole.USER)
+                                    .textContent("T" + i + ": Linux 命令 " + "提问内容".repeat(30))
+                                    .build());
+            currentState[0]
+                    .contextMutable()
+                    .add(
+                            Msg.builder()
+                                    .role(MsgRole.ASSISTANT)
+                                    .textContent("A" + i + ": df/free/du " + "详细解答".repeat(30))
+                                    .build());
+        }
+        assertEquals("compacted", svc.compress("sess-drop").get("status"));
+        Msg sum3 =
+                currentState[0].getContext().stream()
+                        .filter(m -> ConversationCompactor.SUMMARY_MSG_NAME.equals(m.getName()))
+                        .findFirst()
+                        .orElseThrow();
+        assertTrue(
+                sum3.getTextContent().contains("ORION-9981"), "Compaction #3 must keep ORION-9981");
+        assertTrue(sum3.getTextContent().contains("42 万元"), "Compaction #3 must keep budget");
+        assertTrue(sum3.getTextContent().contains("陈工"), "Compaction #3 must keep owner");
+        assertTrue(
+                sum3.getTextContent().contains("HTTP 200"),
+                "Compaction #3 must keep Compaction #2 fact");
+        assertTrue(
+                sum3.getTextContent().contains("df -h"),
+                "Compaction #3 must append Compaction #3 fact");
+    }
 }

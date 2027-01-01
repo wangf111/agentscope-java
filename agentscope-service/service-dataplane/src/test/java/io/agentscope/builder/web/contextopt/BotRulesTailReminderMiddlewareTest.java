@@ -249,4 +249,53 @@ class BotRulesTailReminderMiddlewareTest {
             assertFalse(t.contains("规则优先于历史"), "residue in history: " + t);
         }
     }
+
+    @Test
+    void neverStripsSystemMessageEvenWhenContainingSystemReminderAndSandboxKeywords() {
+        Msg systemMsg =
+                Msg.builder()
+                        .role(MsgRole.SYSTEM)
+                        .name("system")
+                        .content(
+                                TextBlock.builder()
+                                        .text(
+                                                "你是单兵验证助手。每条回复最后一行必须以 【QA-SOLO】 结尾。\n"
+                                                    + "Completed tasks are pushed back to you as a"
+                                                    + " <system-reminder> block.\n"
+                                                    + "[[FORK_SANDBOX_TOOLS]] 批量任务默认写脚本执行。")
+                                        .build())
+                        .build();
+        Msg userMsg =
+                Msg.builder()
+                        .role(MsgRole.USER)
+                        .content(TextBlock.builder().text("你好").build())
+                        .build();
+
+        BotRulesTailReminderMiddleware mw =
+                new BotRulesTailReminderMiddleware(
+                        () -> "{\"nested\":false,\"bots\":[]}", true, false);
+        AtomicReference<ModelCallInput> seen = new AtomicReference<>();
+        mw.onModelCall(
+                        mock(Agent.class),
+                        RuntimeContext.builder().sessionId("s-sys").build(),
+                        new ModelCallInput(
+                                List.of(systemMsg, userMsg),
+                                List.of(),
+                                GenerateOptions.builder().build(),
+                                mock(Model.class)),
+                        in -> {
+                            seen.set(in);
+                            return Flux.empty();
+                        })
+                .collectList()
+                .block();
+
+        List<Msg> out = seen.get().messages();
+        assertEquals(3, out.size(), "SYSTEM + USER + tail reminder must all be present");
+        assertEquals(MsgRole.SYSTEM, out.get(0).getRole());
+        assertTrue(out.get(0).getTextContent().contains("【QA-SOLO】"));
+        assertEquals(MsgRole.USER, out.get(1).getRole());
+        assertEquals(MsgRole.USER, out.get(2).getRole());
+        assertTrue(out.get(2).getTextContent().contains("规则优先于历史"));
+    }
 }

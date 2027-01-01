@@ -142,7 +142,12 @@ public class BotRulesTailReminderMiddleware implements MiddlewareBase {
     }
 
     static boolean isStaleOwnedReminder(Msg m) {
-        if (m == null) {
+        if (m == null || m.getRole() == MsgRole.SYSTEM) {
+            // Never strip SYSTEM messages (they carry Bot persona/rules and may legitimately
+            // mention "<system-reminder>" from SubagentsMiddleware + sandbox guidance text).
+            return false;
+        }
+        if (m.getRole() != MsgRole.USER) {
             return false;
         }
         Map<String, Object> meta = m.getMetadata();
@@ -154,9 +159,9 @@ public class BotRulesTailReminderMiddleware implements MiddlewareBase {
                 return REMINDER_KIND.equals(k) || "sandbox_script_first".equals(k);
             }
         }
-        String text = extractText(m);
-        if (text.contains("<system-reminder>")
-                && (text.contains("批量任务默认写脚本执行") || text.contains("规则优先于历史"))) {
+        String trimmed = extractText(m).stripLeading();
+        if (trimmed.startsWith("<system-reminder>")
+                && (trimmed.contains("批量任务默认写脚本执行") || trimmed.contains("规则优先于历史"))) {
             return true;
         }
         return false;

@@ -154,6 +154,9 @@ class ModelRequestStructureOtelMiddlewareTest {
             assertTrue(jsonl.contains("SYSTEM,USER,USER"), jsonl);
             assertTrue(jsonl.contains("todo_state@1,rules_tail@2"), jsonl);
             assertTrue(jsonl.contains("delegation_guidance"), jsonl);
+            assertTrue(jsonl.contains("\"agentscope.structure.system_msg_count\":1"), jsonl);
+            assertTrue(jsonl.contains("\"agentscope.structure.system_msg_chars\":"), jsonl);
+            assertTrue(jsonl.contains("\"agentscope.structure.system_msg_sha256\":\""), jsonl);
             assertTrue(jsonl.contains("delegate_to_bot"), jsonl);
             assertTrue(jsonl.contains("\"agentscope.structure.compaction_triggered\":true"), jsonl);
             assertTrue(jsonl.contains("\"gen_ai.usage.input_tokens\":1200"), jsonl);
