@@ -129,6 +129,14 @@ public class DelegationArtifactHandoffService {
                 Files.createDirectories(target.getParent());
                 byte[] bytes = Base64.getDecoder().decode(b64);
                 Files.write(target, bytes);
+                if (scopeSessionId != null && !scopeSessionId.isBlank()) {
+                    Path nsRoot = root.resolve(scopeSessionId).normalize();
+                    Path nsTarget = nsRoot.resolve(rel).normalize();
+                    if (nsTarget.startsWith(nsRoot)) {
+                        Files.createDirectories(nsTarget.getParent());
+                        Files.write(nsTarget, bytes);
+                    }
+                }
                 written.add(rel);
             }
         } catch (Exception ex) {
@@ -166,6 +174,12 @@ public class DelegationArtifactHandoffService {
                                     long size = Files.size(file);
                                     if (size <= 0 || size > MAX_FILE_BYTES) return;
                                     String relStr = rel.toString().replace('\\', '/');
+                                    String cleanRel = relStr;
+                                    if (scopeSessionId != null
+                                            && !scopeSessionId.isBlank()
+                                            && cleanRel.startsWith(scopeSessionId + "/")) {
+                                        cleanRel = cleanRel.substring(scopeSessionId.length() + 1);
+                                    }
                                     String sig =
                                             Files.getLastModifiedTime(file).toMillis() + ":" + size;
                                     if (beforeSnapshot != null
@@ -177,14 +191,14 @@ public class DelegationArtifactHandoffService {
                                     String b64 = Base64.getEncoder().encodeToString(bytes);
                                     Map<String, Object> item = new LinkedHashMap<>();
                                     item.put("filename", file.getFileName().toString());
-                                    item.put("relPath", relStr);
+                                    item.put("relPath", cleanRel);
                                     item.put(
                                             "contentType",
                                             guessContentType(file.getFileName().toString()));
                                     item.put("contentBase64", b64);
                                     item.put("sha256", sha);
                                     items.add(item);
-                                    uploaded.add(relStr);
+                                    uploaded.add(cleanRel);
                                 } catch (IOException ignored) {
                                     // Skip unreadable file
                                 }
