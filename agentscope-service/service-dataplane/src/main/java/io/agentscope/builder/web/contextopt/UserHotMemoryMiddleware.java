@@ -42,6 +42,9 @@ public class UserHotMemoryMiddleware implements MiddlewareBase {
     public static final String COLD_MEMORY_HINT =
             "如需查询用户的项目背景、Bot 私有记忆、公共记忆或共享知识库，请按需调用 `user_memory_search` 工具。";
 
+    /** Per-call flag set only when a cached communication rule actually changes. Not persisted. */
+    public static final String RULES_CHANGED_CONTEXT_KEY = "communication_rules_changed";
+
     private final String fixedSessionId;
     private final String agentId;
     private final int maxChars;
@@ -86,12 +89,12 @@ public class UserHotMemoryMiddleware implements MiddlewareBase {
         if (sid == null || sid.isBlank()) {
             return Mono.just(currentPrompt == null ? "" : currentPrompt);
         }
-        return Mono.fromCallable(() -> resolveSnapshot(sid))
+        return Mono.fromCallable(() -> resolveSnapshot(sid, ctx))
                 .subscribeOn(Schedulers.boundedElastic())
                 .map(block -> appendBlock(currentPrompt, block));
     }
 
-    private String resolveSnapshot(String sid) {
+    private String resolveSnapshot(String sid, RuntimeContext ctx) {
         CachedHotMemory existing = sessionSnapshots.get(sid);
         if (existing == null) {
             CachedHotMemory loaded = loadSnapshot(sid);
@@ -118,6 +121,9 @@ public class UserHotMemoryMiddleware implements MiddlewareBase {
         UserMemoryContextResult merged = withRules(existing.data(), rulesOf(latest));
         String block = formatHotMemoryBlock(merged, maxChars);
         sessionSnapshots.put(sid, new CachedHotMemory(merged, block, false));
+        if (ctx != null && existing.data().globalEnabled() && latest.globalEnabled()) {
+            ctx.put(RULES_CHANGED_CONTEXT_KEY, Boolean.TRUE);
+        }
         return block;
     }
 

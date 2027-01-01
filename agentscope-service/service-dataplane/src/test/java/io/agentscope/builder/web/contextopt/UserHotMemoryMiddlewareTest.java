@@ -8,6 +8,7 @@ import io.agentscope.builder.control.ControlPlaneClient.CommunicationPref;
 import io.agentscope.builder.control.ControlPlaneClient.HotMemoryFact;
 import io.agentscope.builder.control.ControlPlaneClient.UserMemoryContextResult;
 import io.agentscope.builder.control.ControlPlaneClient.UserMemoryProfile;
+import io.agentscope.core.agent.RuntimeContext;
 import java.util.List;
 import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.jupiter.api.Test;
@@ -169,5 +170,145 @@ class UserHotMemoryMiddlewareTest {
                 block.contains("user_memory_search"),
                 "full tool name user_memory_search must appear");
         assertFalse(block.contains("user_m..."), "tool name must never be truncated");
+    }
+
+    private static UserMemoryContextResult mem(String sid, boolean global, String rules) {
+        return new UserMemoryContextResult(
+                sid,
+                "admin",
+                "bot-1",
+                global,
+                true,
+                new UserMemoryProfile("负责人", "concise", "", "先结论"),
+                List.of(),
+                new CommunicationPref(rules, List.of("简洁")),
+                true);
+    }
+
+    private static boolean flagged(RuntimeContext ctx) {
+        return Boolean.TRUE.equals(ctx.get(UserHotMemoryMiddleware.RULES_CHANGED_CONTEXT_KEY));
+    }
+
+    @Test
+    void signalsRulesChangeForV1ToV2AndClearButNotUnchangedOrFirstLoad() {
+        java.util.concurrent.atomic.AtomicReference<String> rules =
+                new java.util.concurrent.atomic.AtomicReference<>("V1-RULE");
+        UserHotMemoryMiddleware mw =
+                new UserHotMemoryMiddleware(
+                        "sess-signal", "bot-1", 1400, sid -> mem(sid, true, rules.get()));
+
+        RuntimeContext first = RuntimeContext.builder().sessionId("sess-signal").build();
+        mw.onSystemPrompt(null, first, "BASE").block();
+        assertFalse(flagged(first), "first load must not signal");
+
+        RuntimeContext same = RuntimeContext.builder().sessionId("sess-signal").build();
+        mw.onSystemPrompt(null, same, "BASE").block();
+        assertFalse(flagged(same), "unchanged rules must not signal");
+
+        rules.set("V2-RULE");
+        RuntimeContext changed = RuntimeContext.builder().sessionId("sess-signal").build();
+        String v2 = mw.onSystemPrompt(null, changed, "BASE").block();
+        assertTrue(flagged(changed));
+        assertTrue(v2.contains("V2-RULE"));
+        assertTrue(flagged(changed), "same call keeps the flag for later model calls");
+
+        RuntimeContext after = RuntimeContext.builder().sessionId("sess-signal").build();
+        mw.onSystemPrompt(null, after, "BASE").block();
+        assertFalse(flagged(after), "next turn must not keep the signal");
+
+        rules.set("   ");
+        RuntimeContext cleared = RuntimeContext.builder().sessionId("sess-signal").build();
+        String clearedPrompt = mw.onSystemPrompt(null, cleared, "BASE").block();
+        assertTrue(flagged(cleared), "clearing rules is a change");
+        assertFalse(clearedPrompt.contains("V2-RULE"));
+
+        rules.set("V3-RULE");
+        RuntimeContext fromEmpty = RuntimeContext.builder().sessionId("sess-signal").build();
+        mw.onSystemPrompt(null, fromEmpty, "BASE").block();
+        assertTrue(flagged(fromEmpty), "setting rules from empty is a change");
+    }
+
+    @Test
+    void refreshFailureDoesNotSignalUntilALaterSuccessfulChange() {
+        AtomicInteger calls = new AtomicInteger();
+        UserHotMemoryMiddleware mw =
+                new UserHotMemoryMiddleware(
+                        "sess-fail",
+                        "bot-1",
+                        1400,
+                        sid -> {
+                            int n = calls.incrementAndGet();
+                            if (n == 2) {
+                                throw new IllegalStateException("temporary");
+                            }
+                            return mem(sid, true, n == 1 ? "V1-RULE" : "V2-RULE");
+                        });
+        RuntimeContext first = RuntimeContext.builder().sessionId("sess-fail").build();
+        mw.onSystemPrompt(null, first, "BASE").block();
+        RuntimeContext failed = RuntimeContext.builder().sessionId("sess-fail").build();
+        String kept = mw.onSystemPrompt(null, failed, "BASE").block();
+        assertFalse(flagged(failed));
+        assertTrue(kept.contains("V1-RULE"));
+
+        RuntimeContext later = RuntimeContext.builder().sessionId("sess-fail").build();
+        String updated = mw.onSystemPrompt(null, later, "BASE").block();
+        assertTrue(flagged(later));
+        assertTrue(updated.contains("V2-RULE"));
+    }
+
+    @Test
+    void initialLoadFailureDoesNotSignalAndLaterTurnsDoNotRefresh() {
+        AtomicInteger calls = new AtomicInteger();
+        UserHotMemoryMiddleware mw =
+                new UserHotMemoryMiddleware(
+                        "sess-init-fail",
+                        "bot-1",
+                        1400,
+                        sid -> {
+                            if (calls.incrementAndGet() == 1) {
+                                throw new IllegalStateException("down");
+                            }
+                            return mem(sid, true, "V2-RULE");
+                        });
+        RuntimeContext first = RuntimeContext.builder().sessionId("sess-init-fail").build();
+        mw.onSystemPrompt(null, first, "BASE").block();
+        assertFalse(flagged(first));
+        RuntimeContext second = RuntimeContext.builder().sessionId("sess-init-fail").build();
+        mw.onSystemPrompt(null, second, "BASE").block();
+        assertFalse(
+                flagged(second), "failed first snapshot is kept and is not treated as a change");
+    }
+
+    @Test
+    void globalMemoryDisabledDoesNotSignalRulesChange() {
+        java.util.concurrent.atomic.AtomicReference<Boolean> global =
+                new java.util.concurrent.atomic.AtomicReference<>(false);
+        java.util.concurrent.atomic.AtomicReference<String> rules =
+                new java.util.concurrent.atomic.AtomicReference<>("V1-RULE");
+        UserHotMemoryMiddleware mw =
+                new UserHotMemoryMiddleware(
+                        "sess-off-signal",
+                        "bot-1",
+                        1400,
+                        sid -> mem(sid, global.get(), rules.get()));
+        RuntimeContext first = RuntimeContext.builder().sessionId("sess-off-signal").build();
+        mw.onSystemPrompt(null, first, "BASE").block();
+        rules.set("V2-RULE");
+        RuntimeContext changed = RuntimeContext.builder().sessionId("sess-off-signal").build();
+        String out = mw.onSystemPrompt(null, changed, "BASE").block();
+        assertEquals("BASE", out);
+        assertFalse(flagged(changed));
+    }
+
+    @Test
+    void rebuiltMiddlewareFirstLoadDoesNotSignalEvenIfRulesDifferFromPreviousInstance() {
+        UserHotMemoryMiddleware rebuilt =
+                new UserHotMemoryMiddleware(
+                        "sess-rebuild", "bot-1", 1400, sid -> mem(sid, true, "V2-RULE"));
+        RuntimeContext ctx = RuntimeContext.builder().sessionId("sess-rebuild").build();
+        String out = rebuilt.onSystemPrompt(null, ctx, "BASE").block();
+        assertTrue(out.contains("V2-RULE"));
+        assertFalse(
+                flagged(ctx), "restart or rebuild has no previous snapshot, so it must not signal");
     }
 }
