@@ -161,6 +161,88 @@ public class DingTalkAiCardClient {
         }
     }
 
+    /**
+     * Creates, delivers, and immediately finalizes a one-shot DingTalk group AI card with real
+     * message-level and card-level @ mention for {@code mentionUserId}. Used by unmentioned
+     * knowledge auto-answer where no {@code sessionWebhook} exists.
+     */
+    public CardHandle sendOneShotGroupAnswerCard(
+            ChannelProgressConfig config,
+            OutboundAddress address,
+            String mentionUserId,
+            String displayName,
+            String content) {
+        if (config == null || !config.hasAiCardCredentials()) {
+            throw new AiCardException("DingTalk AI Card config incomplete", 400);
+        }
+        if (mentionUserId == null || mentionUserId.isBlank()) {
+            throw new AiCardException("Missing mentionUserId for group answer card", 400);
+        }
+        PeerInfo peer = parsePeer(address);
+        if (!peer.isGroup() || peer.peerId().isBlank()) {
+            throw new AiCardException("One-shot answer card requires GROUP outbound address", 400);
+        }
+        WebClient client = webClientBuilder.baseUrl(config.apiBase()).build();
+        String token = getAccessToken(client, config);
+        String outTrackId = "as_card_" + UUID.randomUUID().toString().replace("-", "");
+        String safeMentionId = mentionUserId.trim();
+        String safeDisplayName =
+                (displayName == null || displayName.isBlank()) ? safeMentionId : displayName.trim();
+        String safeContent =
+                truncateToMaxChars(
+                        nonEmptyStreamingContent(content, false), config.aiCardMaxChars());
+
+        Map<String, Object> cardParamMap = new LinkedHashMap<>();
+        cardParamMap.put(config.aiCardContentKey(), safeContent);
+        cardParamMap.put("flowStatus", FLOW_STATUS_PROCESSING);
+
+        Map<String, Object> deliverModel = new LinkedHashMap<>();
+        deliverModel.put("robotCode", config.robotCode());
+        deliverModel.put("atUserIds", Map.of(safeMentionId, safeDisplayName));
+
+        Map<String, Object> body = new LinkedHashMap<>();
+        body.put("cardTemplateId", config.aiCardTemplateId());
+        body.put("outTrackId", outTrackId);
+        body.put("callbackType", "STREAM");
+        body.put("userIdType", 1);
+        body.put("cardAtUserIds", java.util.List.of(safeMentionId));
+        body.put("cardData", Map.of("cardParamMap", cardParamMap));
+        body.put("openSpaceId", "dtv1.card//IM_GROUP." + peer.peerId());
+        body.put("imGroupOpenSpaceModel", Map.of("supportForward", true));
+        body.put("imGroupOpenDeliverModel", deliverModel);
+
+        try {
+            client.post()
+                    .uri("/v1.0/card/instances/createAndDeliver")
+                    .header("x-acs-dingtalk-access-token", token)
+                    .contentType(MediaType.APPLICATION_JSON)
+                    .bodyValue(body)
+                    .retrieve()
+                    .bodyToMono(String.class)
+                    .timeout(TIMEOUT)
+                    .block(TIMEOUT);
+        } catch (WebClientResponseException ex) {
+            throw new AiCardException(
+                    "DingTalk AI Card createAndDeliver failed: HTTP " + ex.getStatusCode().value(),
+                    ex.getStatusCode().value(),
+                    ex);
+        } catch (Exception ex) {
+            throw new AiCardException(
+                    "DingTalk AI Card createAndDeliver error: " + ex.getMessage(), 0, ex);
+        }
+
+        CardHandle handle = new CardHandle(outTrackId, token);
+        streamUpdate(config, handle, safeContent, true, false);
+        return handle;
+    }
+
+    private static String truncateToMaxChars(String content, int maxChars) {
+        if (content == null || maxChars <= 0 || content.length() <= maxChars) {
+            return content;
+        }
+        return content.substring(0, Math.max(1, maxChars - 1)) + "…";
+    }
+
     public void streamUpdate(
             ChannelProgressConfig config, CardHandle handle, String content, boolean isFinalize) {
         streamUpdate(config, handle, content, isFinalize, false);

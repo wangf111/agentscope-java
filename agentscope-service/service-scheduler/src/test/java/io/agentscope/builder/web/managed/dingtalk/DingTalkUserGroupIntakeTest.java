@@ -67,6 +67,45 @@ class DingTalkUserGroupIntakeTest {
                         .isEmpty());
     }
 
+    @Test
+    void mentionUserIdIsStoredSeparatelyWithoutChangingSenderStaffId() {
+        DingTalkUserGroupIntake.Request req =
+                new DingTalkUserGroupIntake.Request(
+                        "ch_fake_1",
+                        "fake-cid-1",
+                        "fake-msg-1",
+                        "测试用户B",
+                        "fake-open-id-b",
+                        "fake-open-id-b",
+                        "知识库问题",
+                        "测试机器人",
+                        "fake-bot-open-id",
+                        "fake-staff-b");
+        Optional<InboundMessage> inbound = DingTalkUserGroupIntake.accept(req);
+        assertTrue(inbound.isPresent());
+        assertEquals("fake-open-id-b", inbound.get().senderId());
+        Map<String, Object> metadata = inbound.get().messages().get(0).getMetadata();
+        assertEquals("fake-open-id-b", metadata.get("senderStaffId"));
+        assertEquals("fake-staff-b", metadata.get("mentionUserId"));
+        assertEquals("fake-staff-b", DingTalkGroupAskerMention.realMentionStaffId(inbound.get()));
+
+        DingTalkUserGroupIntake.Request reqNoMention =
+                new DingTalkUserGroupIntake.Request(
+                        "ch_fake_1",
+                        "fake-cid-1",
+                        "fake-msg-2",
+                        "测试用户C",
+                        "fake-open-id-c",
+                        "fake-open-id-c",
+                        "知识库问题",
+                        "测试机器人",
+                        "fake-bot-open-id",
+                        "");
+        Optional<InboundMessage> inboundNoMention = DingTalkUserGroupIntake.accept(reqNoMention);
+        assertTrue(inboundNoMention.isPresent());
+        assertEquals("", DingTalkGroupAskerMention.realMentionStaffId(inboundNoMention.get()));
+    }
+
     private static DingTalkUserGroupIntake.Request request(
             String text, String nick, String openId, String staffId) {
         return new DingTalkUserGroupIntake.Request(

@@ -20,7 +20,6 @@ import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RestController;
 
-/** Internal intake used by the personal DWS avatar poller. */
 @RestController
 public class DingTalkUserGroupInboundApi {
 
@@ -43,7 +42,8 @@ public class DingTalkUserGroupInboundApi {
                                 body.senderStaffId(),
                                 body.text(),
                                 body.botDisplayName(),
-                                body.botOpenDingTalkId()));
+                                body.botOpenDingTalkId(),
+                                body.mentionUserId()));
         return Map.of("result", result);
     }
 
@@ -56,5 +56,6 @@ public class DingTalkUserGroupInboundApi {
             String senderStaffId,
             String text,
             String botDisplayName,
-            String botOpenDingTalkId) {}
+            String botOpenDingTalkId,
+            String mentionUserId) {}
 }

@@ -42,7 +42,32 @@ public final class DingTalkUserGroupIntake {
             String senderStaffId,
             String text,
             String botDisplayName,
-            String botOpenDingTalkId) {}
+            String botOpenDingTalkId,
+            String mentionUserId) {
+
+        public Request(
+                String channelId,
+                String conversationId,
+                String messageId,
+                String senderNick,
+                String senderOpenDingTalkId,
+                String senderStaffId,
+                String text,
+                String botDisplayName,
+                String botOpenDingTalkId) {
+            this(
+                    channelId,
+                    conversationId,
+                    messageId,
+                    senderNick,
+                    senderOpenDingTalkId,
+                    senderStaffId,
+                    text,
+                    botDisplayName,
+                    botOpenDingTalkId,
+                    null);
+        }
+    }
 
     public static Optional<InboundMessage> accept(Request request) {
         if (request == null
@@ -71,6 +96,9 @@ public final class DingTalkUserGroupIntake {
         }
         if (!blank(request.senderOpenDingTalkId())) {
             metadata.put("rawSenderId", request.senderOpenDingTalkId().trim());
+        }
+        if (!blank(request.mentionUserId())) {
+            metadata.put("mentionUserId", request.mentionUserId().trim());
         }
         Msg msg =
                 Msg.builder()

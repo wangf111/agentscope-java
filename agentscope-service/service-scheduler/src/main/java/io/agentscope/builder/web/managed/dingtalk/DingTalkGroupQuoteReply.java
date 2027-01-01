@@ -16,6 +16,8 @@
 package io.agentscope.builder.web.managed.dingtalk;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import io.agentscope.builder.web.managed.ChannelProgressConfig;
+import io.agentscope.builder.web.managed.DingTalkAiCardClient;
 import io.agentscope.core.message.Msg;
 import io.agentscope.extensions.channel.dingtalk.DingTalkAccessTokenProvider;
 import io.agentscope.extensions.channel.dingtalk.DingTalkOutboundClient;
@@ -32,11 +34,20 @@ import org.slf4j.LoggerFactory;
 import org.springframework.http.MediaType;
 import org.springframework.web.reactive.function.client.WebClient;
 import reactor.core.publisher.Mono;
+import reactor.core.scheduler.Schedulers;
 
 /**
- * Sends DingTalk group replies preferring real @ mentions via {@code sessionWebhook}, and falling
- * back cleanly to {@code POST /v1.0/robot/groupMessages/send} (without fake {@code <font>} @
- * markup or quote blocks) when {@code sessionWebhook} or {@code senderStaffId} is unavailable.
+ * Sends DingTalk group replies with real @ mentions:
+ *
+ * <ul>
+ *   <li>Standard @-bot group replies: via inbound {@code sessionWebhook} with top-level {@code
+ *       at.atUserIds} and {@code @<senderStaffId>} in body.
+ *   <li>Unmentioned knowledge auto-answer ({@code mentioned=false}): via one-shot AI Card with
+ *       {@code imGroupOpenDeliverModel.atUserIds} and {@code cardAtUserIds} using {@code
+ *       mentionUserId}.
+ *   <li>Fallback: clean Markdown via {@code POST /v1.0/robot/groupMessages/send} without fake
+ *       {@code <font>} @ markup or quote blocks.
+ * </ul>
  */
 public final class DingTalkGroupQuoteReply {
 
@@ -48,10 +59,12 @@ public final class DingTalkGroupQuoteReply {
     private final String robotCode;
     private final DingTalkWebhookReplyClient webhookClient;
     private final DingTalkReplyContextStore replyContextStore;
+    private final DingTalkAiCardClient aiCardClient;
+    private final ChannelProgressConfig progressConfig;
 
     public DingTalkGroupQuoteReply(
             String apiBase, DingTalkAccessTokenProvider tokenProvider, String robotCode) {
-        this(apiBase, tokenProvider, robotCode, new DingTalkWebhookReplyClient(), null);
+        this(apiBase, tokenProvider, robotCode, new DingTalkWebhookReplyClient(), null, null, null);
     }
 
     public DingTalkGroupQuoteReply(
@@ -60,12 +73,25 @@ public final class DingTalkGroupQuoteReply {
             String robotCode,
             DingTalkWebhookReplyClient webhookClient,
             DingTalkReplyContextStore replyContextStore) {
+        this(apiBase, tokenProvider, robotCode, webhookClient, replyContextStore, null, null);
+    }
+
+    public DingTalkGroupQuoteReply(
+            String apiBase,
+            DingTalkAccessTokenProvider tokenProvider,
+            String robotCode,
+            DingTalkWebhookReplyClient webhookClient,
+            DingTalkReplyContextStore replyContextStore,
+            DingTalkAiCardClient aiCardClient,
+            ChannelProgressConfig progressConfig) {
         this.client = WebClient.builder().baseUrl(apiBase).build();
         this.tokenProvider = tokenProvider;
         this.robotCode = robotCode;
         this.webhookClient =
                 webhookClient == null ? new DingTalkWebhookReplyClient() : webhookClient;
         this.replyContextStore = replyContextStore;
+        this.aiCardClient = aiCardClient;
+        this.progressConfig = progressConfig;
     }
 
     public record QuoteTarget(String openMessageId, String senderOpenDingTalkId) {}
@@ -107,6 +133,9 @@ public final class DingTalkGroupQuoteReply {
         if (text == null || text.isBlank()) {
             return Mono.empty();
         }
+        if (DingTalkGroupAskerMention.isAutoAnswer(inbound)) {
+            return sendAutoAnswerCardOrFallback(address, inbound, reply, text, fallback);
+        }
         String channelId = inbound.channelId();
         String messageId = inboundMetadata(inbound, "channelMessageId");
         String conversationId = groupConversationId(address);
@@ -145,6 +174,37 @@ public final class DingTalkGroupQuoteReply {
         }
         log.warn("DingTalk group real-@ fallback: reason=webhook_missing");
         return sendFallbackMarkdown(address, reply, fallback);
+    }
+
+    private Mono<Void> sendAutoAnswerCardOrFallback(
+            OutboundAddress address,
+            InboundMessage inbound,
+            Msg reply,
+            String text,
+            DingTalkOutboundClient fallback) {
+        String mentionUserId = DingTalkGroupAskerMention.realMentionStaffId(inbound);
+        if (mentionUserId.isBlank()) {
+            log.warn("DingTalk group real-@ fallback: reason=missing_mention_user_id");
+            return sendFallbackMarkdown(address, reply, fallback);
+        }
+        if (aiCardClient == null
+                || progressConfig == null
+                || !progressConfig.hasAiCardCredentials()) {
+            log.warn("DingTalk group real-@ fallback: reason=card_config_missing");
+            return sendFallbackMarkdown(address, reply, fallback);
+        }
+        String displayName = DingTalkGroupAskerMention.displayName(inbound, mentionUserId);
+        return Mono.fromRunnable(
+                        () ->
+                                aiCardClient.sendOneShotGroupAnswerCard(
+                                        progressConfig, address, mentionUserId, displayName, text))
+                .subscribeOn(Schedulers.boundedElastic())
+                .then()
+                .onErrorResume(
+                        err -> {
+                            log.warn("DingTalk group real-@ fallback: reason=card_deliver_failed");
+                            return sendFallbackMarkdown(address, reply, fallback);
+                        });
     }
 
     public Mono<Void> sendFallbackMarkdown(

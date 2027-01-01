@@ -16,6 +16,9 @@
 package io.agentscope.builder.web.managed.dingtalk;
 
 import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import io.agentscope.builder.web.managed.ChannelProgressConfig;
+import io.agentscope.builder.web.managed.DingTalkAiCardClient;
 import io.agentscope.core.message.Msg;
 import io.agentscope.extensions.channel.common.BotLoopGuard;
 import io.agentscope.extensions.channel.common.IdempotencyStore;
@@ -154,13 +157,17 @@ public final class ResilientDingTalkChannel implements Channel, ChannelRuntimeHe
                 new DingTalkReplyContextStore(
                         DingTalkReplyContextStore.isLoopbackApiBase(props.apiBase()));
         DingTalkWebhookReplyClient webhookReplyClient = new DingTalkWebhookReplyClient();
+        ChannelProgressConfig progressConfig = ChannelProgressConfig.fromProperties(rawProperties);
+        DingTalkAiCardClient aiCardClient = new DingTalkAiCardClient(new ObjectMapper());
         DingTalkGroupQuoteReply quoteReply =
                 new DingTalkGroupQuoteReply(
                         props.apiBase(),
                         tokenProvider,
                         props.robotCode(),
                         webhookReplyClient,
-                        replyContextStore);
+                        replyContextStore,
+                        aiCardClient,
+                        progressConfig);
         DingTalkThinkingEmotion thinkingEmotion =
                 new DingTalkThinkingEmotion(props.apiBase(), tokenProvider, props.robotCode());
         DingTalkInboundMapper mapper = new DingTalkInboundMapper(channelId, props.appKey());
