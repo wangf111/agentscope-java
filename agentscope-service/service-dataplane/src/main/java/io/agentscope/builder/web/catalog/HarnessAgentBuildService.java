@@ -136,6 +136,17 @@ public class HarnessAgentBuildService {
     private final java.util.Set<String> degradedInstances =
             java.util.concurrent.ConcurrentHashMap.newKeySet();
     private io.agentscope.builder.web.managed.service.SessionEventLog managedEventLog;
+    private io.agentscope.builder.web.toolbus.ExecuteTimeoutGuardMiddleware
+            executeTimeoutGuardMiddleware =
+                    new io.agentscope.builder.web.toolbus.ExecuteTimeoutGuardMiddleware();
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setExecuteTimeoutGuardMiddleware(
+            io.agentscope.builder.web.toolbus.ExecuteTimeoutGuardMiddleware middleware) {
+        if (middleware != null) {
+            this.executeTimeoutGuardMiddleware = middleware;
+        }
+    }
 
     @org.springframework.beans.factory.annotation.Autowired
     public void setManagedEventLog(
@@ -583,6 +594,7 @@ public class HarnessAgentBuildService {
 
         b.middleware(new ToolNotificationMiddleware(toolEventBus));
         b.middleware(toolConfirmationMiddleware);
+        b.middleware(executeTimeoutGuardMiddleware);
         b.middleware(new TurnModelOverrideMiddleware());
         if (sandboxToolTokenService != null) {
             b.middleware(
