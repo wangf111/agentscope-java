@@ -154,7 +154,20 @@ type stepRow struct {
 	StartedAt      *time.Time `json:"startedAt,omitempty"`
 	EndedAt        *time.Time `json:"endedAt,omitempty"`
 	CreatedAt      time.Time  `json:"createdAt"`
-	UpdatedAt      time.Time  `json:"updatedAt"`
+	UpdatedAt      time.Time             `json:"updatedAt"`
+	ToolEvents     []delegationToolEvent `json:"toolEvents,omitempty"`
+}
+
+type delegationToolEvent struct {
+	ID            string          `json:"id"`
+	Seq           int             `json:"seq"`
+	EventType     string          `json:"eventType"`
+	ToolName      string          `json:"toolName,omitempty"`
+	ToolInput     json.RawMessage `json:"toolInput,omitempty"`
+	ToolOutput    string          `json:"toolOutput,omitempty"`
+	DurationMs    *int            `json:"durationMs,omitempty"`
+	FrameworkMeta json.RawMessage `json:"frameworkMeta,omitempty"`
+	OccurredAt    time.Time       `json:"occurredAt"`
 }
 
 const delegationSelect = `SELECT id, chain_id, user_id, coordinator_bot_id, origin_session_id, origin_chat_id, title,

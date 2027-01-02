@@ -3,20 +3,24 @@ import { api } from "./api";
 import { startSerialPolling } from "./polling";
 import { InlineMarkdown } from "./InlineMarkdown";
 import { formatDelegationRole } from "./delegationRole";
+import { ToolStepsCard } from "./ToolStepsCard";
+import { toolStepsFromDelegationEvents } from "./toolSteps";
 
-type Step = {
+export type DelegationStep = {
   id: string;
   targetBotId: string;
   targetBotName?: string;
   role?: string;
   status: string;
+  scopeSessionId?: string;
   taskText?: string;
   outputSummary?: string;
   errorMessage?: string;
   durationMs?: number;
+  toolEvents?: unknown[];
 };
 
-type Delegation = {
+export type DelegationRecord = {
   id: string;
   chainId: string;
   coordinatorBotId?: string;
@@ -27,10 +31,38 @@ type Delegation = {
   title?: string;
   summary?: string;
   errorMessage?: string;
-  steps?: Step[];
+  steps?: DelegationStep[];
 };
 
-const STATUS_LABEL: Record<string, string> = {
+type DelegationListener = (items: DelegationRecord[]) => void;
+const delegationCache = new Map<string, DelegationRecord[]>();
+const delegationListeners = new Map<string, Set<DelegationListener>>();
+
+function publishDelegations(agentId: string, items: DelegationRecord[]) {
+  delegationCache.set(agentId, items);
+  const set = delegationListeners.get(agentId);
+  if (set) {
+    for (const fn of set) fn(items);
+  }
+}
+
+export function subscribeBotDelegations(agentId: string, listener: DelegationListener): () => void {
+  if (!agentId) return () => {};
+  let set = delegationListeners.get(agentId);
+  if (!set) {
+    set = new Set();
+    delegationListeners.set(agentId, set);
+  }
+  set.add(listener);
+  const cached = delegationCache.get(agentId);
+  if (cached) listener(cached);
+  return () => {
+    set?.delete(listener);
+    if (set && set.size === 0) delegationListeners.delete(agentId);
+  };
+}
+
+export const DELEGATION_STATUS_LABEL: Record<string, string> = {
   queued: "排队中",
   running: "进行中",
   waking: "汇总中",
@@ -39,18 +71,18 @@ const STATUS_LABEL: Record<string, string> = {
   cancelled: "已取消",
 };
 
-function statusClass(status: string): string {
+export function delegationStatusClass(status: string): string {
   if (status === "completed") return "deleg-badge deleg-badge-ok";
   if (status === "failed" || status === "cancelled") return "deleg-badge deleg-badge-err";
   return "deleg-badge deleg-badge-run";
 }
 
-function activeOf(items: Delegation[]) {
+function activeOf(items: DelegationRecord[]) {
   return items.filter((item) => item.status === "queued" || item.status === "running" || item.status === "waking");
 }
 
 export function DelegationPanel({ agentId }: { agentId: string }) {
-  const [items, setItems] = useState<Delegation[]>([]);
+  const [items, setItems] = useState<DelegationRecord[]>([]);
   const [open, setOpen] = useState(false);
   const [userToggled, setUserToggled] = useState(false);
   const [stopping, setStopping] = useState("");
@@ -60,10 +92,11 @@ export function DelegationPanel({ agentId }: { agentId: string }) {
     setOpen(false);
     let stopped = false;
     const load = async () => {
-      const data = await api.botDelegations(agentId);
+      const data = await api.botDelegations(agentId, { includeEvents: true });
       if (!stopped) {
-        const list: Delegation[] = Array.isArray(data?.items) ? data.items : [];
+        const list: DelegationRecord[] = Array.isArray(data?.items) ? data.items : [];
         setItems(list);
+        publishDelegations(agentId, list);
       }
     };
     load().catch(() => undefined);
@@ -79,12 +112,11 @@ export function DelegationPanel({ agentId }: { agentId: string }) {
   );
   const active = activeOf(items);
 
+  // 协作进行中自动展开，完成后自动收起，避免长期挤压聊天区域；尊重用户手动切换。
   useEffect(() => {
     if (userToggled || !items.length) return;
-    if (active.length > 0 || isChildBotView) {
-      setOpen(true);
-    }
-  }, [active.length, isChildBotView, items.length, userToggled]);
+    setOpen(active.length > 0);
+  }, [active.length, items.length, userToggled]);
 
   if (!items.length) return null;
 
@@ -102,8 +134,10 @@ export function DelegationPanel({ agentId }: { agentId: string }) {
     setStopping(id);
     try {
       await api.cancelDelegation(id);
-      const data = await api.botDelegations(agentId);
-      setItems(Array.isArray(data?.items) ? data.items : []);
+      const data = await api.botDelegations(agentId, { includeEvents: true });
+      const list: DelegationRecord[] = Array.isArray(data?.items) ? data.items : [];
+      setItems(list);
+      publishDelegations(agentId, list);
     } finally {
       setStopping("");
     }
@@ -114,6 +148,7 @@ export function DelegationPanel({ agentId }: { agentId: string }) {
       <button
         type="button"
         className="delegation-bar"
+        aria-expanded={open}
         onClick={() => {
           setUserToggled(true);
           setOpen((v) => !v);
@@ -125,12 +160,12 @@ export function DelegationPanel({ agentId }: { agentId: string }) {
             ? `协作执行记录 · ${recentSteps.length} 条委派任务`
             : active.length
               ? `后台协作进行中 · ${runningSteps.length || active.length} 个子任务 · 第 ${latest.roundNo}/${latest.maxRounds} 轮`
-              : `后台协作记录 · 共 ${items.length} 轮 · ${STATUS_LABEL[latest.status] || latest.status}`}
+              : `后台协作记录 · 共 ${items.length} 轮 · ${DELEGATION_STATUS_LABEL[latest.status] || latest.status}`}
         </span>
         <span className="delegation-chips">
           {recentSteps.map(({ roundNo, step }) => (
-            <span className={statusClass(step.status)} key={step.id}>
-              R{roundNo} @{step.targetBotName || step.targetBotId} · {STATUS_LABEL[step.status] || step.status}
+            <span className={delegationStatusClass(step.status)} key={step.id}>
+              R{roundNo} @{step.targetBotName || step.targetBotId} · {DELEGATION_STATUS_LABEL[step.status] || step.status}
             </span>
           ))}
         </span>
@@ -145,7 +180,7 @@ export function DelegationPanel({ agentId }: { agentId: string }) {
               <div className="delegation-round" key={item.id}>
                 <div className="process-item-head">
                   <strong>{item.title || `第 ${item.roundNo} 轮协作`}</strong>
-                  <span className={statusClass(item.status)}>{STATUS_LABEL[item.status] || item.status}</span>
+                  <span className={delegationStatusClass(item.status)}>{DELEGATION_STATUS_LABEL[item.status] || item.status}</span>
                   <span className="process-time">
                     第 {item.roundNo}/{item.maxRounds} 轮
                   </span>
@@ -160,27 +195,35 @@ export function DelegationPanel({ agentId }: { agentId: string }) {
                     </button>
                   ) : null}
                 </div>
-                {visibleSteps.map((step) => (
-                  <div className="process-item" key={step.id}>
-                    <div className="process-item-head">
-                      <strong>@{step.targetBotName || step.targetBotId}</strong>
-                      <span className={statusClass(step.status)}>{STATUS_LABEL[step.status] || step.status}</span>
-                      <span className="process-time">{formatDelegationRole(step.role)}</span>
-                      {typeof step.durationMs === "number" && step.durationMs > 0 ? (
-                        <span className="process-time">{(step.durationMs / 1000).toFixed(1)} 秒</span>
+                {visibleSteps.map((step) => {
+                  const stepTools = toolStepsFromDelegationEvents(step.toolEvents);
+                  return (
+                    <div className="process-item" key={step.id}>
+                      <div className="process-item-head">
+                        <strong>@{step.targetBotName || step.targetBotId}</strong>
+                        <span className={delegationStatusClass(step.status)}>{DELEGATION_STATUS_LABEL[step.status] || step.status}</span>
+                        <span className="process-time">{formatDelegationRole(step.role)}</span>
+                        {typeof step.durationMs === "number" && step.durationMs > 0 ? (
+                          <span className="process-time">{(step.durationMs / 1000).toFixed(1)} 秒</span>
+                        ) : null}
+                      </div>
+                      {step.taskText ? (
+                        <div className="process-task">委派任务：{step.taskText}</div>
+                      ) : null}
+                      {stepTools.length ? (
+                        <div className="delegation-step-tools">
+                          <ToolStepsCard steps={stepTools} />
+                        </div>
+                      ) : null}
+                      {step.outputSummary ? (
+                        <div className="process-content"><InlineMarkdown text={step.outputSummary} /></div>
+                      ) : null}
+                      {step.errorMessage ? (
+                        <div className="deleg-error-note">失败原因：{step.errorMessage}</div>
                       ) : null}
                     </div>
-                    {step.taskText ? (
-                      <div className="process-task">委派任务：{step.taskText}</div>
-                    ) : null}
-                    {step.outputSummary ? (
-                      <div className="process-content"><InlineMarkdown text={step.outputSummary} /></div>
-                    ) : null}
-                    {step.errorMessage ? (
-                      <div className="deleg-error-note">失败原因：{step.errorMessage}</div>
-                    ) : null}
-                  </div>
-                ))}
+                  );
+                })}
                 {item.errorMessage ? <div className="deleg-error-note">{item.errorMessage}</div> : null}
               </div>
             );

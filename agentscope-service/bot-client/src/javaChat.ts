@@ -178,18 +178,39 @@ export function eventsToMessages(events: any[]): any[] {
         toolName: event.toolName || event.name || "工具",
         toolInput: event.toolInput ?? event.content ?? {},
         status: "running",
+        startedAt: event.occurredAt || "",
+        durationMs: typeof event.durationMs === "number" ? event.durationMs : null,
       });
       continue;
     }
     if (type === "agent.tool_result") {
       const id = toolUseIdOf(event);
+      const meta = eventMeta(event);
+      const stateStr = String(meta.state || meta.status || "").toUpperCase();
+      const isErr = stateStr === "ERROR" || stateStr === "FAILED" || meta.isError === true || meta.is_error === true;
       const current =
         (id && tools.find((item) => item.toolUseId === id)) ||
-        [...tools].reverse().find((item) => item.status === "running") ||
-        tools[tools.length - 1];
+        [...tools].reverse().find((item) => item.status === "running");
+      const rawOut = event.toolOutput ?? event.content ?? "";
       if (current) {
-        current.toolOutput = event.toolOutput ?? event.content ?? "";
-        current.status = "done";
+        current.toolOutput = rawOut;
+        current.status = isErr ? "error" : "done";
+        current.truncated = Boolean(meta.truncated);
+        if (typeof event.durationMs === "number" && Number.isFinite(event.durationMs)) {
+          current.durationMs = event.durationMs;
+        } else if (current.startedAt && event.occurredAt) {
+          current.durationMs = durationBetweenMs(current.startedAt, event.occurredAt);
+        }
+      } else {
+        tools.push({
+          type: "tool",
+          toolUseId: id,
+          toolName: event.toolName || event.name || "工具",
+          toolOutput: rawOut,
+          status: isErr ? "error" : "done",
+          truncated: Boolean(meta.truncated),
+          durationMs: typeof event.durationMs === "number" ? event.durationMs : null,
+        });
       }
       continue;
     }
@@ -292,12 +313,17 @@ export function createStreamTranslator() {
         return out;
       }
       if (type === "agent.tool_result") {
+        const meta = eventMeta(event);
+        const stateStr = String(meta.state || meta.status || "").toUpperCase();
+        const isErr = stateStr === "ERROR" || stateStr === "FAILED" || meta.isError === true || meta.is_error === true;
         out.push({
           type: "TOOL_RESULT_END",
           toolUseId: toolUseIdOf(event),
           toolName: event.toolName || event.name || "工具",
-          status: "done",
+          status: isErr ? "error" : "done",
           toolOutput: event.toolOutput ?? event.content ?? "",
+          truncated: Boolean(meta.truncated),
+          durationMs: typeof event.durationMs === "number" ? event.durationMs : null,
         });
         return out;
       }

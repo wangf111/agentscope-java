@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import {
   formatDuration,
   inputPreview,
@@ -38,8 +38,11 @@ function ToolStepRow({ step, defaultDetailOpen = false }: { step: ToolStep; defa
           ) : null}
           {output ? (
             <div className="tool-step-detail-block">
-              <div className="tool-step-detail-label">结果</div>
-              <pre className="tool-step-detail-pre">{output}</pre>
+              <div className="tool-step-detail-label">
+                结果
+                {step.truncated ? <span className="tool-step-truncated-note">（输出已截断）</span> : null}
+              </div>
+              <pre className="tool-step-detail-pre tool-step-output-pre">{output}</pre>
             </div>
           ) : null}
         </div>
@@ -48,27 +51,38 @@ function ToolStepRow({ step, defaultDetailOpen = false }: { step: ToolStep; defa
   );
 }
 
-/** 聊天气泡内的轻量可折叠工具调用步骤卡片（默认折叠）。 */
+/** 聊天气泡内的轻量可折叠工具调用步骤卡片：执行中默认展开，完成后自动收起（尊重用户手动切换）。 */
 export function ToolStepsCard({
   steps,
   defaultOpen = false,
   defaultDetailOpen = false,
 }: {
   steps: ToolStep[];
-  /** 仅用于测试/受控初始态；产品默认折叠。 */
+  /** 仅用于测试/受控初始态；已完成历史默认折叠，执行中自动展开。 */
   defaultOpen?: boolean;
   defaultDetailOpen?: boolean;
 }) {
-  const [open, setOpen] = useState(defaultOpen);
-  if (!steps.length) return null;
-  const summary = summarizeToolSteps(steps);
+  const summary = steps.length ? summarizeToolSteps(steps) : null;
+  const isRunning = Boolean(summary?.running);
+  const [open, setOpen] = useState(defaultOpen || isRunning);
+  const [userToggled, setUserToggled] = useState(false);
+
+  useEffect(() => {
+    if (userToggled) return;
+    setOpen(defaultOpen || isRunning);
+  }, [defaultOpen, isRunning, userToggled]);
+
+  if (!steps.length || !summary) return null;
   return (
     <div className={"tool-steps" + (open ? " open" : "") + (summary.running ? " running" : "")} data-testid="tool-steps">
       <button
         type="button"
         className="tool-steps-toggle"
         aria-expanded={open}
-        onClick={() => setOpen((value) => !value)}
+        onClick={() => {
+          setUserToggled(true);
+          setOpen((value) => !value);
+        }}
       >
         {summary.running ? (
           <span className="tool-steps-dot running" aria-hidden="true" />

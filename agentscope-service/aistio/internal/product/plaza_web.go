@@ -10,6 +10,7 @@ import (
 	"net/url"
 	"os"
 	"strings"
+	"time"
 
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
@@ -285,6 +286,7 @@ func (s *Server) plazaPublicHome(c *gin.Context) {
 		}
 	}
 	uid := currentUserID(c)
+	s.plazaBatchBotPreviews(c.Request.Context(), uid, bots)
 	groups := s.plazaListUserGroups(c, uid, bots)
 	folders := s.plazaLoadFolders(c, uid)
 	c.JSON(http.StatusOK, gin.H{
@@ -525,4 +527,151 @@ func envOr(key, fallback string) string {
 
 func getenv(key string) string {
 	return strings.TrimSpace(os.Getenv(key))
+}
+
+type botPreviewCandidate struct {
+	text string
+	at   time.Time
+}
+
+func isInternalWakePreview(raw string) bool {
+	s := strings.TrimSpace(raw)
+	if s == "" {
+		return false
+	}
+	return strings.HasPrefix(s, "[系统回传") ||
+		strings.HasPrefix(s, "[DELEGATION_WAKE]") ||
+		strings.HasPrefix(s, "[后台协作完成]")
+}
+
+func normalizeSessionPreviewText(raw string) string {
+	s := strings.TrimSpace(raw)
+	if s == "" {
+		return ""
+	}
+	if strings.Contains(s, "[[BOT_PERSONA_SETUP]]") {
+		const marker = "[用户消息]\n"
+		if idx := strings.LastIndex(s, marker); idx >= 0 {
+			s = strings.TrimSpace(s[idx+len(marker):])
+		}
+	}
+	if isInternalWakePreview(s) {
+		return ""
+	}
+	return firstLineSummary(s, 60)
+}
+
+func formatDelegationPreview(status, taskText, outputSummary string) string {
+	body := firstLineSummary(taskText, 48)
+	if body == "" {
+		body = firstLineSummary(outputSummary, 48)
+	}
+	if body == "" {
+		body = "后台协作任务"
+	}
+	switch strings.ToLower(strings.TrimSpace(status)) {
+	case "queued", "running", "waking":
+		return "委派任务进行中：" + body
+	case "completed":
+		return "已完成委派：" + body
+	case "failed":
+		return "委派任务失败：" + body
+	case "cancelled":
+		return "委派任务已取消：" + body
+	default:
+		return "协作记录：" + body
+	}
+}
+
+func pickLatestBotPreview(regular botPreviewCandidate, deleg botPreviewCandidate) string {
+	if regular.text == "" {
+		return deleg.text
+	}
+	if deleg.text == "" {
+		return regular.text
+	}
+	if deleg.at.After(regular.at) {
+		return deleg.text
+	}
+	return regular.text
+}
+
+// plazaBatchBotPreviews batch-populates the latest visible preview for all Bots on /api/plaza/home,
+// covering both regular 1:1 sessions (rt.session_events) and authorized delegation steps
+// (cp.bot_delegations + cp.bot_delegation_steps scoped strictly to userID).
+func (s *Server) plazaBatchBotPreviews(ctx context.Context, userID string, bots []gin.H) {
+	if s.db == nil || s.db.Pool == nil || len(bots) == 0 {
+		return
+	}
+	sessionIDs := make([]string, 0, len(bots))
+	botIDs := make([]string, 0, len(bots))
+	for _, b := range bots {
+		if sid := strings.TrimSpace(fmt.Sprint(b["session_id"])); sid != "" && sid != "<nil>" {
+			sessionIDs = append(sessionIDs, sid)
+		}
+		if aid := strings.TrimSpace(fmt.Sprint(b["agent_id"])); aid != "" && aid != "<nil>" {
+			botIDs = append(botIDs, aid)
+		}
+	}
+
+	regularBySession := map[string]botPreviewCandidate{}
+	if len(sessionIDs) > 0 && s.pgTableExists(ctx, "rt.session_events") {
+		rows, err := s.db.Pool.Query(ctx, `
+SELECT DISTINCT ON (session_fk) session_fk::text, COALESCE(content, ''), occurred_at
+FROM rt.session_events
+WHERE session_fk::text = ANY($1)
+  AND event_type IN ('user.message', 'agent.message')
+  AND COALESCE(TRIM(content), '') <> ''
+  AND LEFT(LTRIM(content), 5) <> '[系统回传'
+  AND LEFT(LTRIM(content), 17) <> '[DELEGATION_WAKE]'
+  AND LEFT(LTRIM(content), 8) <> '[后台协作完成]'
+ORDER BY session_fk, seq DESC`, sessionIDs)
+		if err == nil {
+			defer rows.Close()
+			for rows.Next() {
+				var sid, content string
+				var at time.Time
+				if rows.Scan(&sid, &content, &at) == nil {
+					if norm := normalizeSessionPreviewText(content); norm != "" {
+						regularBySession[sid] = botPreviewCandidate{text: norm, at: at}
+					}
+				}
+			}
+		}
+	}
+
+	delegByBot := map[string]botPreviewCandidate{}
+	if strings.TrimSpace(userID) != "" && len(botIDs) > 0 &&
+		s.pgTableExists(ctx, "cp.bot_delegations") && s.pgTableExists(ctx, "cp.bot_delegation_steps") {
+		rows, err := s.db.Pool.Query(ctx, `
+SELECT DISTINCT ON (st.target_bot_id)
+       st.target_bot_id, st.status, COALESCE(st.task_text, ''), COALESCE(st.output_summary, ''),
+       COALESCE(st.updated_at, d.updated_at, d.created_at) AS ts
+FROM cp.bot_delegation_steps st
+JOIN cp.bot_delegations d ON d.id = st.delegation_id
+WHERE d.user_id = $1 AND st.target_bot_id = ANY($2)
+ORDER BY st.target_bot_id, COALESCE(st.updated_at, d.updated_at, d.created_at) DESC, st.seq DESC`, userID, botIDs)
+		if err == nil {
+			defer rows.Close()
+			for rows.Next() {
+				var bid, stStatus, taskText, outSummary string
+				var ts time.Time
+				if rows.Scan(&bid, &stStatus, &taskText, &outSummary, &ts) == nil {
+					delegByBot[bid] = botPreviewCandidate{
+						text: formatDelegationPreview(stStatus, taskText, outSummary),
+						at:   ts,
+					}
+				}
+			}
+		}
+	}
+
+	for _, b := range bots {
+		sid := strings.TrimSpace(fmt.Sprint(b["session_id"]))
+		aid := strings.TrimSpace(fmt.Sprint(b["agent_id"]))
+		preview := pickLatestBotPreview(regularBySession[sid], delegByBot[aid])
+		if preview != "" {
+			b["preview"] = preview
+		}
+	}
 }
