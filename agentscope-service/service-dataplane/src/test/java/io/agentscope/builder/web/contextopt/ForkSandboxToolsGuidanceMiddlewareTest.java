@@ -14,7 +14,9 @@ class ForkSandboxToolsGuidanceMiddlewareTest {
         assertTrue(guidance.contains("批量任务默认写脚本执行"));
         assertTrue(guidance.contains("agentscope_tools.list_tools()"));
         assertTrue(guidance.contains("agentscope_tools.call_tool(name, arguments)"));
-        assertTrue(guidance.contains("/workspace"));
+        assertFalse(guidance.contains("/workspace"));
+        assertTrue(guidance.contains("当前会话工作区"));
+        assertTrue(guidance.contains("相对路径"));
         assertFalse(guidance.contains("fetch_all"));
         assertFalse(guidance.contains("data_project_ls"));
     }

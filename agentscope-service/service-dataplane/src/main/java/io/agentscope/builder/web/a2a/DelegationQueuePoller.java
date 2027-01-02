@@ -446,7 +446,8 @@ public class DelegationQueuePoller {
                 .append("\n");
         sb.append(
                 "以下是 A2A 后台协作结果。请决定继续使用原 chainId 接力派给下一环节协作"
-                        + " Bot，或直接给用户一条简洁可用的最终结论。不要向用户展示本段内部标记。\n");
+                        + " Bot，或直接给用户一条简洁可用的最终结论。不要向用户展示本段内部标记。"
+                        + "若摘要列出已交付文件，它们已交接到你的当前会话工作区，请用 read_file 或 list_files 按相对路径读取。\n");
         JsonNode steps = deleg.path("steps");
         if (steps.isArray()) {
             for (JsonNode st : steps) {
@@ -469,10 +470,10 @@ public class DelegationQueuePoller {
         return sb.toString().trim();
     }
 
-    private static String buildStepPrompt(String taskText, List<String> deliveredFiles) {
+    static String buildStepPrompt(String taskText, List<String> deliveredFiles) {
         String deliverableHint =
-                "\n\n[交付文件要求] 请把本任务产出的交付文件写在当前会话工作区（文件工具的相对路径即位于该工作区），"
-                        + "保留子目录结构；任务结束前确认交付文件位于当前会话工作区。";
+                "\n\n[交付文件要求] 请把本任务产出的交付文件用相对路径写在当前会话工作区（文件工具的相对路径即位于该工作区），"
+                        + "保留子目录结构；任务结束前确认交付文件位于当前会话工作区。系统会自动把这些文件交接给派活方。";
         if (deliveredFiles == null || deliveredFiles.isEmpty()) {
             return taskText + deliverableHint;
         }
@@ -480,7 +481,7 @@ public class DelegationQueuePoller {
                 + deliverableHint
                 + "\n\n[前序协作 Bot 已交付到当前工作区的文件] "
                 + String.join(", ", deliveredFiles)
-                + "\n请直接读取并基于这些真实文件开展工作。";
+                + "\n请用 read_file 或 list_files 按上述相对路径读取，并基于这些文件开展工作。";
     }
 
     private JsonNode loadDelegation(String delegationId) {

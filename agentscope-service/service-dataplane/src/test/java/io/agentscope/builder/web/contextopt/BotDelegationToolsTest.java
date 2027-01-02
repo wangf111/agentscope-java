@@ -1,6 +1,7 @@
 package io.agentscope.builder.web.contextopt;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -165,5 +166,59 @@ class BotDelegationToolsTest {
         String out = mw.onSystemPrompt(null, ctx, "base").block();
         assertTrue(out.contains("禁止在本子会话中再次调用 delegate_to_bot"));
         assertNull(ctx.get(BotDelegationGuidanceMiddleware.SKIP_CONTEXT_KEY));
+    }
+
+    @Test
+    void guidanceExplainsIsolatedWorkspaceAndArtifactHandoff() {
+        BotDelegationGuidanceMiddleware parent =
+                new BotDelegationGuidanceMiddleware(
+                        () ->
+                                "{\"nested\":false,\"bots\":[{\"botId\":\"b1\",\"name\":\"Helper\"}]}");
+        String out = parent.onSystemPrompt(null, null, "base").block();
+        assertTrue(out.contains("各自隔离的工作区"), out);
+        assertTrue(out.contains("相对路径"), out);
+        assertTrue(out.contains("只传递任务文本"), out);
+        assertTrue(out.contains("read_file"), out);
+        assertTrue(out.contains("list_files"), out);
+        assertFalse(out.contains("/workspace"), out);
+
+        BotDelegationGuidanceMiddleware child =
+                new BotDelegationGuidanceMiddleware(() -> "{\"nested\":true,\"bots\":[]}");
+        String nested = child.onSystemPrompt(null, null, "base").block();
+        assertTrue(nested.contains("当前会话工作区"), nested);
+        assertTrue(nested.contains("相对路径"), nested);
+        assertTrue(nested.contains("自动交接给派活方"), nested);
+        assertFalse(nested.contains("/workspace"), nested);
+    }
+
+    @Test
+    void delegateToolDescriptionExplainsTextOnlyDelegationAndRelativePaths() throws Exception {
+        java.lang.reflect.Method method = null;
+        for (java.lang.reflect.Method candidate : BotDelegationTools.class.getDeclaredMethods()) {
+            io.agentscope.core.tool.Tool tool =
+                    candidate.getAnnotation(io.agentscope.core.tool.Tool.class);
+            if (tool != null && "delegate_to_bot".equals(tool.name())) {
+                method = candidate;
+            }
+        }
+        assertTrue(method != null);
+        String description = method.getAnnotation(io.agentscope.core.tool.Tool.class).description();
+        assertTrue(description.contains("只传递任务文本"), description);
+        assertTrue(description.contains("相对路径"), description);
+        assertTrue(description.contains("自动交接"), description);
+        assertFalse(description.contains("/workspace"), description);
+        StringBuilder params = new StringBuilder();
+        for (java.lang.reflect.Parameter parameter : method.getParameters()) {
+            io.agentscope.core.tool.ToolParam param =
+                    parameter.getAnnotation(io.agentscope.core.tool.ToolParam.class);
+            if (param != null) {
+                params.append(param.name()).append('=').append(param.description()).append('\n');
+            }
+        }
+        String text = params.toString();
+        assertTrue(text.contains("task=交给目标 Bot 的任务说明。只传文本"), text);
+        assertTrue(text.contains("不要指定共享目录或其他会话的路径"), text);
+        assertTrue(text.contains("前序交付文件会自动交接给下一环节"), text);
+        assertFalse(text.contains("/workspace"), text);
     }
 }

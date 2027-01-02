@@ -82,6 +82,9 @@ class ForkSandboxScriptFirstMiddlewareTest {
         String text = stored.getOutput().get(0).toString();
         assertTrue(text.contains("preview truncated"));
         assertTrue(text.contains("不要在对话里继续翻页"));
+        assertFalse(text.contains("/workspace"));
+        assertTrue(text.contains("当前会话工作区"));
+        assertTrue(text.contains("相对路径"));
         assertFalse(text.contains("x".repeat(2000)));
     }
 
