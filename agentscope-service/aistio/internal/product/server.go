@@ -224,6 +224,7 @@ func (s *Server) Middlewares() []gin.HandlerFunc {
 
 // Register mounts every product route onto the given router.
 func (s *Server) Register(r gin.IRouter) {
+	r.Use(s.managedAgentOwnershipGuard())
 	s.registerAuth(r)
 	s.registerAgentExtras(r)
 	s.registerWorkspace(r)

@@ -97,7 +97,7 @@ func TestCatalogAgentOwnerIsolationPG(t *testing.T) {
 	alicePrivate := seed("alice private", `{"plaza.visibility":"private","plaza.owner_id":"alice"}`)
 	publicBot := seed("public", `{"plaza.visibility":"public"}`)
 
-	s := NewServer(ServerOptions{Store: st, Product: p, DefaultTenant: "default"})
+	s := NewServer(ServerOptions{Store: st, Product: p, AuthToken: "test-service", DefaultTenant: "default"})
 	request := func(token, method, path, body string) (int, string) {
 		r := httptest.NewRequest(method, path, strings.NewReader(body))
 		r.Header.Set("Content-Type", "application/json")
@@ -155,5 +155,77 @@ func TestCatalogAgentOwnerIsolationPG(t *testing.T) {
 	code, body = request(alice, http.MethodGet, "/api/v1/agents/"+alicePrivate+"/definition", "")
 	if code != 200 || !strings.Contains(body, "alice prompt") {
 		t.Fatalf("alice own definition: %d %s", code, body)
+	}
+
+	for _, id := range []string{adminPrivate, publicBot, alicePrivate} {
+		if _, err := db.Exec(ctx, `INSERT INTO cp.agents (owner_id, agent_id, name, description, sys_prompt, created_at, updated_at) VALUES ('namespace:default:default',$1,$2,'orig-desc','secret-prompt-'||$1,0,0) ON CONFLICT DO NOTHING`, id, id); err != nil {
+			t.Fatal(err)
+		}
+	}
+	code, body = request(alice, http.MethodGet, "/api/v1/chat-agents?tenant=default&namespace=default", "")
+	if code != 200 {
+		t.Fatalf("chat-agents: %d %s", code, body)
+	}
+	if strings.Contains(body, adminPrivate) || strings.Contains(body, publicBot) || !strings.Contains(body, alicePrivate) {
+		t.Fatalf("chat-agents ownership: %s", body)
+	}
+	code, body = request(alice, http.MethodPost, "/api/v1/chats", `{"tenant":"default","namespace":"default","agentId":"`+adminPrivate+`"}`)
+	if code != 404 {
+		t.Fatalf("alice create chat on admin bot: %d %s", code, body)
+	}
+
+	type call struct{ method, path, body string }
+	hiddenCalls := func(id string) []call {
+		return []call{
+			{http.MethodGet, "/api/v1/agents/" + id + "/versions", ""},
+			{http.MethodGet, "/api/v1/agents/" + id + "/versions/1", ""},
+			{http.MethodPatch, "/api/v1/agents/" + id, `{"description":"hacked"}`},
+			{http.MethodPatch, "/api/v1/agents/" + id + "/definition", `{"system":"hacked"}`},
+			{http.MethodGet, "/api/v1/agents/" + id + "/bindings", ""},
+			{http.MethodGet, "/api/v1/agents/" + id + "/overview", ""},
+			{http.MethodGet, "/api/v1/agents/" + id + "/workspace-capabilities", ""},
+			{http.MethodGet, "/api/v1/agents/" + id + "/instances", ""},
+			{http.MethodGet, "/api/v1/agents/" + id + "/runtime-inventory", ""},
+			{http.MethodGet, "/api/v1/agents/" + id + "/hosted-settings", ""},
+			{http.MethodGet, "/api/v1/agent-runtime-policies/" + id + "?tenant=default&namespace=default", ""},
+			{http.MethodGet, "/api/agents/" + id + "/connectors", ""},
+			{http.MethodGet, "/api/plaza/bots/" + id, ""},
+			{http.MethodGet, "/api/plaza/bots/" + id + "/memory", ""},
+			{http.MethodGet, "/api/plaza/bots/" + id + "/library", ""},
+			{http.MethodGet, "/api/plaza/models/bots/" + id, ""},
+			{http.MethodGet, "/api/plaza/portal/bots/" + id + "/export", ""},
+		}
+	}
+	for _, id := range []string{adminPrivate, publicBot} {
+		for _, tc := range hiddenCalls(id) {
+			code, body = request(alice, tc.method, tc.path, tc.body)
+			if code != 404 {
+				t.Fatalf("alice %s %s: %d %s", tc.method, tc.path, code, body)
+			}
+			if strings.Contains(body, "secret-prompt") {
+				t.Fatalf("leaked prompt %s %s: %s", tc.method, tc.path, body)
+			}
+		}
+		var desc string
+		if err := db.QueryRow(ctx, `SELECT COALESCE(description,'') FROM rt.agents WHERE id::text=$1`, id).Scan(&desc); err != nil {
+			t.Fatal(err)
+		}
+		if desc == "hacked" {
+			t.Fatalf("hidden bot %s description mutated", id)
+		}
+	}
+
+	for _, id := range []string{adminPrivate, publicBot, alicePrivate} {
+		for _, path := range []string{
+			"/api/v1/agents/" + id,
+			"/api/v1/agents/" + id + "/versions",
+			"/api/v1/agents/" + id + "/bindings",
+			"/api/v1/agents/" + id + "/instances",
+		} {
+			code, body = request("test-service", http.MethodGet, path, "")
+			if code != 200 {
+				t.Fatalf("service %s: %d %s", path, code, body)
+			}
+		}
 	}
 }

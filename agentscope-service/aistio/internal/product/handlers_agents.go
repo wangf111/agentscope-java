@@ -182,11 +182,16 @@ func (s *Server) listAgents(c *gin.Context) {
 	}
 	defer rows.Close()
 	list := []gin.H{}
+	vis := s.plazaLoadBotVisibility(c.Request.Context())
+	uid := currentUserID(c)
 	for rows.Next() {
 		a, err := s.scanAgent(rows)
 		if err != nil {
 			writeErr(c, http.StatusInternalServerError, err.Error())
 			return
+		}
+		if _, known := vis[a.AgentID]; known && plazaBotHiddenFrom(vis, a.AgentID, uid) {
+			continue
 		}
 		list = append(list, a.toJSON())
 	}

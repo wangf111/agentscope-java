@@ -392,6 +392,53 @@ func plazaBotHiddenFrom(vis map[string]plazaBotVisibility, agentID, userID strin
 	return info.owner == "" || info.owner != userID
 }
 
+func (s *Server) managedAgentOwnershipGuard() gin.HandlerFunc {
+	return func(c *gin.Context) {
+		path := c.Request.URL.Path
+		if !strings.HasPrefix(path, "/api/agents/") {
+			c.Next()
+			return
+		}
+		rest := strings.TrimPrefix(path, "/api/agents/")
+		agentID, _, _ := strings.Cut(rest, "/")
+		agentID = strings.TrimSpace(agentID)
+		if agentID == "" {
+			c.Next()
+			return
+		}
+		vis := s.plazaLoadBotVisibility(c.Request.Context())
+		if _, ok := vis[agentID]; !ok {
+			c.Next()
+			return
+		}
+		if plazaBotHiddenFrom(vis, agentID, currentUserID(c)) {
+			c.AbortWithStatusJSON(http.StatusNotFound, gin.H{"error": "agent not found"})
+			return
+		}
+		c.Next()
+	}
+}
+
+func (s *Server) plazaBotOwnershipGuard() gin.HandlerFunc {
+	return func(c *gin.Context) {
+		agentID := strings.TrimSpace(c.Param("agentId"))
+		if agentID == "" {
+			c.Next()
+			return
+		}
+		path := c.Request.URL.Path
+		if !strings.Contains(path, "/bots/") && !strings.Contains(path, "/chats/") {
+			c.Next()
+			return
+		}
+		if s.plazaRejectHiddenPrivateBot(c, agentID) {
+			c.Abort()
+			return
+		}
+		c.Next()
+	}
+}
+
 func (s *Server) plazaRejectHiddenPrivateBot(c *gin.Context, agentID string) bool {
 	if plazaBotHiddenFrom(s.plazaLoadBotVisibility(c.Request.Context()), agentID, currentUserID(c)) {
 		plazaFail(c, http.StatusNotFound, "Bot 不存在")

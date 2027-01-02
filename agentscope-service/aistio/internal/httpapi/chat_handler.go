@@ -91,6 +91,18 @@ func (s *Server) listChatAgents(c *gin.Context) {
 		s.writeControlPlaneError(c, err)
 		return
 	}
+	console, _ := c.Get(ctxConsoleAuth)
+	if console == true && s.product != nil {
+		uid := c.GetString("userId")
+		filtered := agents[:0]
+		for _, agent := range agents {
+			if s.product.PlazaBotHiddenFromUser(c.Request.Context(), agent.ID.String(), uid) {
+				continue
+			}
+			filtered = append(filtered, agent)
+		}
+		agents = filtered
+	}
 	items := make([]chatAgentOption, 0, len(agents))
 	for _, agent := range agents {
 		capability := s.inspectInvocationCapabilities(c, agent).Conversation
@@ -105,6 +117,10 @@ func (s *Server) createChat(c *gin.Context) {
 	if err := c.ShouldBindJSON(&req); err != nil || req.AgentID == uuid.Nil ||
 		strings.TrimSpace(req.Tenant) == "" || strings.TrimSpace(req.Namespace) == "" {
 		c.JSON(http.StatusBadRequest, ErrorResponse{Error: "tenant, namespace and agentId are required"})
+		return
+	}
+	if s.consoleUserHidesBot(c, req.AgentID.String()) {
+		c.JSON(http.StatusNotFound, ErrorResponse{Error: "not found"})
 		return
 	}
 	agent, err := s.activeAgentInScope(c, req.Tenant, req.Namespace, req.AgentID.String())
