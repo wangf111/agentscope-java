@@ -19,6 +19,7 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
+import io.agentscope.builder.web.config.ExplicitEndpointValidation;
 import io.agentscope.builder.web.managed.selfhosted.LocalHandsToolExecutor;
 import io.agentscope.builder.web.managed.selfhosted.SessionInputStager;
 import java.net.URI;
@@ -66,7 +67,9 @@ public final class HandsWorkerMain {
     private HandsWorkerMain() {}
 
     public static void main(String[] args) throws Exception {
-        String baseUrl = opt(args, "--base-url", "http://localhost:18080");
+        String baseUrl =
+                ExplicitEndpointValidation.requireHttpUrl(
+                        "--base-url", require(args, "--base-url"));
         String environmentId = require(args, "--environment-id");
         String environmentKey = opt(args, "--environment-key", null);
         if (environmentKey == null || environmentKey.isBlank()) {

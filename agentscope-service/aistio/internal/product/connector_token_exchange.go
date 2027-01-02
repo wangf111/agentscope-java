@@ -594,7 +594,7 @@ func (s *Server) internalBaseURL() string {
 	if v := strings.TrimSpace(os.Getenv("AISTIO_INTERNAL_BASE_URL")); v != "" {
 		return strings.TrimRight(v, "/")
 	}
-	return "http://127.0.0.1:8080"
+	return ""
 }
 
 func (s *Server) buildConnectorTokenExchangeHTTPClient() *http.Client {

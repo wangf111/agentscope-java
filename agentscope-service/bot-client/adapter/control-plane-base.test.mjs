@@ -6,6 +6,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import {
   resolveControlPlaneBase, resolveGatewayBase, resolveDataplaneBase,
+  resolvePublicBase, resolveSelftestAdapterBase,
   resolveAdapterPort, resolveAdapterBase,
 } from "./control-plane-base.mjs";
 
@@ -103,11 +104,18 @@ test("控制面优先级、兼容别名与默认值", () => {
     assert.equal(resolveControlPlaneBase(all), value);
     all[key] = "";
   }
-  assert.equal(resolveControlPlaneBase({}), "http://localhost:28080");
+  assert.throws(() => resolveControlPlaneBase({}), /must be set explicitly/);
+  assert.throws(() => resolveControlPlaneBase({ JAVA_BASE: "not-a-url" }), /must be a valid http\(s\) URL/);
   assert.equal(resolveControlPlaneBase({ PLAZA_CONTROL_BASE: "http://plaza" }, "http://explicit/"), "http://explicit");
-  assert.equal(resolveGatewayBase({}), "http://localhost:28080");
+  assert.throws(() => resolveGatewayBase({}), /JAVA_BASE must be set explicitly/);
   assert.equal(resolveGatewayBase({ JAVA_BASE: "http://gateway" }, "http://explicit"), "http://explicit");
+  assert.throws(() => resolveDataplaneBase({}), /DATAPLANE_BASE/);
   assert.equal(resolveDataplaneBase({ DATAPLANE_BASE: "http://override", JAVA_DATA_BASE: "http://data" }), "http://override");
+  assert.equal(resolvePublicBase({}), "");
+  assert.throws(() => resolvePublicBase({}, { required: true }), /BOT_PUBLIC_BASE/);
+  assert.equal(resolvePublicBase({ BOT_PUBLIC_BASE: "https://bot.example/" }, { required: true }), "https://bot.example");
+  assert.throws(() => resolveSelftestAdapterBase({}), /BOT_ADAPTER/);
+  assert.equal(resolveSelftestAdapterBase({ BOT_ADAPTER_PORT: "59002" }), "http://127.0.0.1:59002");
 });
 
 test("主 Bot 工具回调使用实际监听端口，默认与监听端口一致", () => {

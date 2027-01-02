@@ -20,6 +20,30 @@
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+
+require_env() {
+    local name="$1"
+    if [ -z "${!name:-}" ]; then
+        echo "ERROR: ${name} must be set explicitly before running dev-up.sh (refusing to fall back to default ports/containers)." >&2
+        echo "Example: BUILDER_GATEWAY_PORT=18080 BUILDER_CONTROL_PORT=18081 BUILDER_DATA_PORT=18082 BUILDER_SCHEDULER_PORT=18083 BUILDER_PG_PORT=15432 BUILDER_PG_CONTAINER=agentscope-dev-pg $0" >&2
+        exit 2
+    fi
+}
+
+require_env BUILDER_GATEWAY_PORT
+require_env BUILDER_CONTROL_PORT
+require_env BUILDER_DATA_PORT
+require_env BUILDER_SCHEDULER_PORT
+require_env BUILDER_PG_PORT
+require_env BUILDER_PG_CONTAINER
+
+GATEWAY_PORT="${BUILDER_GATEWAY_PORT}"
+CONTROL_PORT="${BUILDER_CONTROL_PORT}"
+DATA_PORT="${BUILDER_DATA_PORT}"
+SCHED_PORT="${BUILDER_SCHEDULER_PORT}"
+PG_PORT="${BUILDER_PG_PORT}"
+PG_CONTAINER="${BUILDER_PG_CONTAINER}"
+
 RUN_DIR="${BUILDER_RUN_DIR:-$ROOT/.dev-stack}"
 LOG_DIR="$RUN_DIR/logs"
 PID_DIR="$RUN_DIR/pids"
@@ -34,13 +58,6 @@ cleanup_failed_startup() {
     fi
 }
 trap cleanup_failed_startup EXIT
-
-GATEWAY_PORT="${BUILDER_GATEWAY_PORT:-18080}"
-CONTROL_PORT="${BUILDER_CONTROL_PORT:-8081}"
-DATA_PORT="${BUILDER_DATA_PORT:-8082}"
-SCHED_PORT="${BUILDER_SCHEDULER_PORT:-8083}"
-PG_PORT="${BUILDER_PG_PORT:-5432}"
-PG_CONTAINER="${BUILDER_PG_CONTAINER:-agentscope-dev-pg}"
 RESET_DB="${BUILDER_RESET_DB:-${BUILDER_REBUILD:-0}}"
 
 # jdbc profile requires >=32 chars and rejects known short defaults (see InternalTokenStartupValidator)

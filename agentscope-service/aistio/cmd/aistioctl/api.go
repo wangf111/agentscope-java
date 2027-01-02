@@ -37,11 +37,15 @@ func readYAMLAsJSON(filename string) ([]byte, error) {
 	return json.Marshal(value)
 }
 func doAPI(method, path string, body []byte) (*http.Response, error) {
+	endpoint, err := requireAPIEndpoint()
+	if err != nil {
+		return nil, err
+	}
 	var reader io.Reader
 	if body != nil {
 		reader = bytes.NewReader(body)
 	}
-	req, err := http.NewRequest(method, apiEndpoint+path, reader)
+	req, err := http.NewRequest(method, endpoint+path, reader)
 	if err != nil {
 		return nil, err
 	}

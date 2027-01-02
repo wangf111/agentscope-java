@@ -65,6 +65,8 @@ services:
       BUILDER_INTERNAL_TOKEN: ${BUILDER_INTERNAL_TOKEN:-compose-local-internal-token-at-least-32chars}
       BUILDER_DATA_URL: http://data:8082
       BUILDER_CONTROL_URL: http://127.0.0.1:8081
+      BUILDER_SCHEDULER_URL: http://scheduler:8083
+      AISTIO_INTERNAL_BASE_URL: http://control:8081
       # Compose is a development profile. Local means the data container's
       # filesystem/shell, not the developer host.
       BUILDER_ALLOW_LOCAL_ENVIRONMENT: "true"
@@ -90,6 +92,7 @@ services:
       << : *builder-env
       SERVER_PORT: 8082
       BUILDER_DATAPLANE_PUBLIC_URL: http://data:8082
+      BUILDER_BOT_MANAGEMENT_ADAPTER_URL: ${BUILDER_BOT_MANAGEMENT_ADAPTER_URL:-http://control:8081}
     healthcheck:
       << : *plane-health
     depends_on:

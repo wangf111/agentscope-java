@@ -6,6 +6,7 @@ import { Readable } from "node:stream";
 // Exercises the REAL java.mjs client (listBotConnectors returns { items, canManage })
 // against a mocked fetch, so a shape mismatch between java.mjs and the portal routes is caught.
 
+process.env.JAVA_BASE = process.env.JAVA_BASE || "http://gateway.test";
 const FAKE_CONNECTOR_SECRET = "sk-fake-connector-secret-for-test";
 const FAKE_MCP_SECRET = "Bearer fake-mcp-token-for-test";
 

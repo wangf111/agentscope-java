@@ -113,9 +113,9 @@ spring:
 # Cross-plane wiring — same property family as the scheduler plane.
 # --------------------------------------------------------------------------
 builder:
-  control-plane-url: ${BUILDER_CONTROL_URL:http://localhost:8081}
-  data-plane-url: ${BUILDER_DATA_URL:http://localhost:8082}
-  scheduler-plane-url: ${BUILDER_SCHEDULER_URL:http://localhost:8083}
+  control-plane-url: ${BUILDER_CONTROL_URL:}
+  data-plane-url: ${BUILDER_DATA_URL:}
+  scheduler-plane-url: ${BUILDER_SCHEDULER_URL:}
 
 management:
   endpoints:

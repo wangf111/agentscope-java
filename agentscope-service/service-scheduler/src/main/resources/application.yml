@@ -10,7 +10,7 @@ spring:
   # shared builder database; session lifecycle stays on the control plane.
   # --------------------------------------------------------------------------
   datasource:
-    url: ${BUILDER_DB_URL:jdbc:postgresql://localhost:5432/builder?currentSchema=dp}
+    url: ${BUILDER_DB_URL:}
     driver-class-name: ${BUILDER_DB_DRIVER:org.postgresql.Driver}
     username: ${BUILDER_DB_USER:builder}
     password: ${BUILDER_DB_PASSWORD:builder}
@@ -43,8 +43,8 @@ builder:
   internal-token: ${BUILDER_INTERNAL_TOKEN:}
 
   # ---- Cross-plane wiring ----
-  control-plane-url: ${BUILDER_CONTROL_URL:http://localhost:8081}
-  data-plane-url: ${BUILDER_DATA_URL:http://localhost:8082}
+  control-plane-url: ${BUILDER_CONTROL_URL:}
+  data-plane-url: ${BUILDER_DATA_URL:}
 
   scheduler:
     # Channel config fetch from the control plane at startup.

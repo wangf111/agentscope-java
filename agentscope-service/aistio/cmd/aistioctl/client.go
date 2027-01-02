@@ -18,6 +18,7 @@ import (
 	"bytes"
 	"fmt"
 	"net/http"
+	"net/url"
 	"os"
 	"strings"
 )
@@ -40,11 +41,27 @@ func agentTaskToken() string {
 	return ""
 }
 
+func requireAPIEndpoint() (string, error) {
+	raw := strings.TrimSpace(apiEndpoint)
+	if raw == "" {
+		return "", fmt.Errorf("control plane API endpoint must be set explicitly via --api-endpoint, AGENTSCOPE_CONTROL_PLANE, or AISTIO_CONTROL_PLANE")
+	}
+	parsed, err := url.Parse(raw)
+	if err != nil || parsed.Host == "" || (parsed.Scheme != "http" && parsed.Scheme != "https") {
+		return "", fmt.Errorf("invalid control plane API endpoint %q: must be an http(s) URL", raw)
+	}
+	return strings.TrimRight(raw, "/"), nil
+}
+
 func doTaskAPI(method, path string, body []byte, token string) (*http.Response, error) {
 	if token == "" {
 		return nil, fmt.Errorf("task-scoped authentication is required; run inside a hosted AgentTask or set AGENTSCOPE_TASK_TOKEN")
 	}
-	req, err := http.NewRequest(method, strings.TrimRight(apiEndpoint, "/")+path, bytes.NewReader(body))
+	endpoint, err := requireAPIEndpoint()
+	if err != nil {
+		return nil, err
+	}
+	req, err := http.NewRequest(method, endpoint+path, bytes.NewReader(body))
 	if err != nil {
 		return nil, err
 	}

@@ -107,7 +107,7 @@ export function loadUmsConfig() {
     authorizationUri: process.env.OAUTH2_UMS_AUTHORIZATION_URI || DEFAULT_AUTH_URI,
     tokenUri: process.env.OAUTH2_UMS_TOKEN_URI || DEFAULT_TOKEN_URI,
     profileUri: process.env.OAUTH2_UMS_USER_INFO_URI || DEFAULT_PROFILE_URI,
-    publicBase: resolvePublicBase(),
+    publicBase: "",
   };
   const explicitFile = String(process.env.SSO_CONFIG_FILE || "").trim();
   if ((!config.clientId || !config.clientSecret) && explicitFile && fs.existsSync(explicitFile)) {
@@ -115,8 +115,11 @@ export function loadUmsConfig() {
     config.clientId = config.clientId || readYamlValue(text, "client-id");
     config.clientSecret = config.clientSecret || readYamlValue(text, "client-secret");
   }
+  const ssoEnabled = Boolean(config.clientId && config.clientSecret);
+  config.publicBase = resolvePublicBase(process.env, { required: ssoEnabled });
   config.redirectUri =
-    process.env.OAUTH2_UMS_REDIRECT_URI || `${config.publicBase}/bot-plaza/auth/sso/callback`;
+    process.env.OAUTH2_UMS_REDIRECT_URI ||
+    (config.publicBase ? `${config.publicBase}/bot-plaza/auth/sso/callback` : "");
   return config;
 }
 

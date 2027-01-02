@@ -1177,6 +1177,10 @@ func (s *Server) resolveRuntimeConnectorsForScope(ctx context.Context, ownerID, 
 			if cfgErr != nil {
 				continue
 			}
+			internalBase := s.internalBaseURL()
+			if internalBase == "" {
+				continue
+			}
 			handle := s.proxyRegistry().Register(connectorProxyEntry{
 				connectorID: g.ConnectorID,
 				ownerUserID: g.OwnerID,
@@ -1188,7 +1192,7 @@ func (s *Server) resolveRuntimeConnectorsForScope(ctx context.Context, ownerID, 
 				secrets:     secrets,
 				configHash:  exchangeCfg.hash(),
 			})
-			spec.URL = s.internalBaseURL() + "/api/internal/connector-proxy/" + handle
+			spec.URL = internalBase + "/api/internal/connector-proxy/" + handle
 			spec.QueryParams = nil
 			spec.Headers = map[string]string{
 				"X-Builder-Internal-Token": s.cfg.InternalToken,

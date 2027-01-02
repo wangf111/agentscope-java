@@ -1,0 +1,62 @@
+# Portable Linux/Windows development override (isolated from live ports, volumes, and networks).
+#
+# Usage:
+#   docker compose -f docker-compose.yml -f docker-compose.portable.yml up --build
+#
+# Notes:
+# - Uses a dedicated project name (${AGENTSCOPE_COMPOSE_PROJECT:-agentscope-portable}) so containers,
+#   volumes, and networks stay isolated from the default 'agentscope-service' stack.
+# - Builds directly from this repository without any host-specific Windows paths.
+# - All host ports bind to ${BIND_ADDRESS:-127.0.0.1} and are overridable via environment variables.
+# - Optional DWS CLI integration: set AISTIO_DWS_BIN and mount the binary via an additional override
+#   file when needed.
+
+name: ${AGENTSCOPE_COMPOSE_PROJECT:-agentscope-portable}
+
+services:
+  db:
+    ports: !override
+      - "${BIND_ADDRESS:-127.0.0.1}:${PORTABLE_DB_PORT:-15432}:5432"
+
+  control:
+    build:
+      context: ..
+      dockerfile: agentscope-service/docker/Dockerfile.control
+    environment:
+      AISTIO_INTERNAL_BASE_URL: http://control:8081
+      BUILDER_VAULT_MASTER_KEY: ${BUILDER_VAULT_MASTER_KEY:-compose-portable-vault-master-key-32chars}
+      BUILDER_SCHEDULER_URL: http://scheduler:8083
+      BUILDER_INTERNAL_TOKEN: ${BUILDER_INTERNAL_TOKEN:-compose-portable-internal-token-at-least-32chars}
+      AISTIO_DWS_BIN: ${AISTIO_DWS_BIN:-}
+    ports: !override
+      - "${BIND_ADDRESS:-127.0.0.1}:${PORTABLE_CONTROL_PORT:-18081}:8081"
+
+  data:
+    build:
+      context: ..
+      dockerfile: agentscope-service/docker/Dockerfile.dataplane.local
+    ports: !override
+      - "${BIND_ADDRESS:-127.0.0.1}:${PORTABLE_DATA_PORT:-18082}:8082"
+    environment:
+      SPRING_PROFILES_ACTIVE: ${PORTABLE_DATA_PROFILES:-jdbc,fork}
+      BUILDER_VAULT_MASTER_KEY: ${BUILDER_VAULT_MASTER_KEY:-compose-portable-vault-master-key-32chars}
+      BUILDER_BOT_MANAGEMENT_ADAPTER_URL: ${BUILDER_BOT_MANAGEMENT_ADAPTER_URL:-http://control:8081}
+      PLAZA_BOT_COMM_MCP_URL: ${PLAZA_BOT_COMM_MCP_URL:-http://control:8081/mcp/bot-comm}
+      BUILDER_SANDBOX_BACKEND: ${BUILDER_SANDBOX_BACKEND:-local}
+      BUILDER_DOCKER_SANDBOX_IMAGE: ${BUILDER_DOCKER_SANDBOX_IMAGE:-agentscope-python-sandbox:local}
+      BUILDER_DOCKER_SANDBOX_VOLUME: ${AGENTSCOPE_COMPOSE_PROJECT:-agentscope-portable}_portable-data-workspaces
+      BUILDER_DOCKER_SANDBOX_NETWORK: ${AGENTSCOPE_COMPOSE_PROJECT:-agentscope-portable}_default
+      BUILDER_SANDBOX_TOOL_PROXY_URL: http://data:8082
+    volumes:
+      - portable-data-workspaces:/data
+
+  scheduler:
+    environment:
+      BUILDER_VAULT_MASTER_KEY: ${BUILDER_VAULT_MASTER_KEY:-compose-portable-vault-master-key-32chars}
+
+  gateway:
+    ports: !override
+      - "${BIND_ADDRESS:-127.0.0.1}:${PORTABLE_GATEWAY_PORT:-18080}:8080"
+
+volumes:
+  portable-data-workspaces:

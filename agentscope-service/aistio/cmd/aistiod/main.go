@@ -1046,7 +1046,7 @@ func resolveAistioInternalBaseURL(httpAddr string) string {
 	}
 	addr := strings.TrimSpace(httpAddr)
 	if addr == "" {
-		return "http://127.0.0.1:8080"
+		return ""
 	}
 	if strings.HasPrefix(addr, ":") {
 		return "http://127.0.0.1" + addr
@@ -1058,7 +1058,7 @@ func resolveAistioInternalBaseURL(httpAddr string) string {
 		}
 		return "http://" + net.JoinHostPort(host, port)
 	}
-	return "http://127.0.0.1:8080"
+	return ""
 }
 
 func envOr(key, fallback string) string {

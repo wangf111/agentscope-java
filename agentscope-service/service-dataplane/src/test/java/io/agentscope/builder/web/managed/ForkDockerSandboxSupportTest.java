@@ -40,7 +40,13 @@ class ForkDockerSandboxSupportTest {
         DockerFilesystemSpec spec =
                 ForkDockerSandboxSupport.buildSpec(
                         workspace,
-                        Map.of("backend", "docker", "image", "agentscope-python-sandbox:local"),
+                        Map.of(
+                                "backend",
+                                "docker",
+                                "image",
+                                "agentscope-python-sandbox:local",
+                                "network",
+                                "test-sandbox-net"),
                         "agentscope-python-sandbox:local",
                         "agentscope-service_data-workspaces");
 
@@ -62,13 +68,12 @@ class ForkDockerSandboxSupportTest {
         DockerFilesystemSpec spec =
                 ForkDockerSandboxSupport.buildSpec(
                         workspace,
-                        Map.of("backend", "docker"),
+                        Map.of("backend", "docker", "network", "test-sandbox-net"),
                         "agentscope-python-sandbox:local",
                         "agentscope-service_data-workspaces");
         ForkDockerSandboxSupport.attachToolProxy(spec, "http://data:8082", "sandbox-token-1");
 
-        assertThat(ForkDockerSandboxSupport.networkOf(spec))
-                .isEqualTo("agentscope-service_default");
+        assertThat(ForkDockerSandboxSupport.networkOf(spec)).isEqualTo("test-sandbox-net");
         assertThat(ForkDockerSandboxSupport.runArgsOf(spec))
                 .contains(
                         "-e",
@@ -90,11 +95,37 @@ class ForkDockerSandboxSupportTest {
                         "env_docker",
                         "local-docker",
                         "sandbox",
-                        Map.of("backend", "docker"),
+                        Map.of(
+                                "backend", "docker",
+                                "volume", "test_data-workspaces",
+                                "network", "test-sandbox-net",
+                                "toolProxyUrl", "http://data.test:8082"),
                         "owner",
                         null,
                         0,
                         0,
                         null));
+    }
+
+    @Test
+    void dockerSandboxFailsFastWhenExplicitVolumeNetworkOrProxyUrlMissing() {
+        HarnessAgent.Builder builder = HarnessAgent.builder();
+        Path workspace = Path.of("/data/workspaces/sessions/owner/session");
+        org.assertj.core.api.Assertions.assertThatThrownBy(
+                        () ->
+                                ForkDockerSandboxSupport.apply(
+                                        builder, Map.of("backend", "docker"), workspace, "tok"))
+                .isInstanceOf(IllegalStateException.class);
+        org.assertj.core.api.Assertions.assertThatThrownBy(
+                        () ->
+                                ForkDockerSandboxSupport.attachToolProxy(
+                                        ForkDockerSandboxSupport.buildSpec(
+                                                workspace,
+                                                Map.of("backend", "docker", "network", "test-net"),
+                                                "agentscope-python-sandbox:local",
+                                                "test-vol"),
+                                        "",
+                                        "tok"))
+                .isInstanceOf(IllegalStateException.class);
     }
 }

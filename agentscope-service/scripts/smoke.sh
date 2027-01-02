@@ -5,7 +5,11 @@
 # published Definition/declared Run/signal -> Automation.
 set -euo pipefail
 
-BASE="${BASE:-http://localhost:18080}"
+if [ -z "${BASE:-}" ] || ! [[ "${BASE}" =~ ^https?:// ]]; then
+    echo "ERROR: BASE must be set explicitly to an http(s) URL (e.g. BASE=http://127.0.0.1:18080 $0)" >&2
+    exit 2
+fi
+BASE="${BASE%/}"
 TENANT="${SMOKE_TENANT:-admin}"
 NAMESPACE="${SMOKE_NAMESPACE:-default}"
 SMOKE_ID="${SMOKE_ID:-$(date +%s)-$$}"

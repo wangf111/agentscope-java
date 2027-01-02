@@ -73,6 +73,8 @@ services:
       BUILDER_VAULT_MASTER_KEY: ${BUILDER_VAULT_MASTER_KEY}
       BUILDER_DATA_URL: http://data:8082
       BUILDER_CONTROL_URL: http://127.0.0.1:8081
+      BUILDER_SCHEDULER_URL: http://scheduler:8083
+      AISTIO_INTERNAL_BASE_URL: http://control:8081
       BUILDER_OAUTH_PUBLIC_URL: ${BUILDER_OAUTH_PUBLIC_URL:-http://localhost:18080}
       BUILDER_ALLOW_LOCAL_ENVIRONMENT: ${BUILDER_ALLOW_LOCAL_ENVIRONMENT:-false}
     volumes:
@@ -92,6 +94,7 @@ services:
       <<: *runtime-env
       SERVER_PORT: 8082
       BUILDER_DATAPLANE_PUBLIC_URL: http://data:8082
+      BUILDER_BOT_MANAGEMENT_ADAPTER_URL: ${BUILDER_BOT_MANAGEMENT_ADAPTER_URL:-http://control:8081}
     volumes:
       - workspaces:/data/workspaces
     healthcheck: *java-health
