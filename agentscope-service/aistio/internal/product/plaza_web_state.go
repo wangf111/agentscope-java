@@ -3,6 +3,7 @@ package product
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"strconv"
@@ -11,6 +12,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 )
 
 func (s *Server) plazaLoadFolders(c *gin.Context, userID string) []any {
@@ -362,4 +364,30 @@ ORDER BY s.session_id, e.seq ASC`, scopeIDs)
 
 func (s *Server) plazaPublicCancelDelegation(c *gin.Context) {
 	s.plazaCancelDelegationByID(c)
+}
+
+func (s *Server) plazaPublicResumeDelegation(c *gin.Context) {
+	caller := strings.TrimSpace(currentUserID(c))
+	if caller == "" {
+		writeErr(c, http.StatusUnauthorized, "未登录，无法续跑派活")
+		return
+	}
+	d, resumed, err := s.resumeDelegation(c.Request.Context(), c.Param("id"), caller)
+	if errors.Is(err, errForbidden) {
+		writeErr(c, http.StatusForbidden, "无权续跑该派活")
+		return
+	}
+	if errors.Is(err, errNotResumable) {
+		writeErr(c, http.StatusConflict, "当前状态不支持续跑")
+		return
+	}
+	if errors.Is(err, pgx.ErrNoRows) {
+		writeErr(c, http.StatusNotFound, "delegation not found")
+		return
+	}
+	if err != nil {
+		writeErr(c, http.StatusInternalServerError, err.Error())
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"delegation": d, "resumedStepIds": resumed})
 }

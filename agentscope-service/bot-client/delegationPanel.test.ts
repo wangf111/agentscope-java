@@ -20,3 +20,18 @@ test("delegation panel adds no inline style or native dialog", () => {
   assert.match(css, /\.delegation-bar/);
   assert.match(css, /\.delegation-stop/);
 });
+
+const apiSrc = fs.readFileSync(new URL("./src/api.ts", import.meta.url), "utf8");
+
+test("delegation panel supports parallel layout and restrained resume button", () => {
+  assert.match(panel, /后台协作进行中（并行）/);
+  assert.match(panel, /delegation-steps-grid/);
+  assert.match(panel, /delegation-resume-btn/);
+  assert.match(panel, /续跑/);
+  assert.match(panel, /isDelegationResumable/);
+  assert.match(apiSrc, /resumeDelegation/);
+  assert.match(apiSrc, /\/delegations\/\$\{encodeURIComponent\(delegationId\)\}\/resume/);
+  assert.match(css, /\.delegation-resume/);
+  assert.match(css, /\.delegation-steps-grid/);
+  assert.equal(panel.includes("dangerouslySetInnerHTML"), false);
+});

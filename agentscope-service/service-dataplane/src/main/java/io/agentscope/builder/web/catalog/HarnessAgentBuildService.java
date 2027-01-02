@@ -593,6 +593,7 @@ public class HarnessAgentBuildService {
         }
         b.workspace(workspace);
         b.stateStore(agentStateStore);
+        b.enablePendingToolRecovery(true);
 
         List<AgentToolset> tools = snapshot.tools();
         List<McpServerSpec> mcpServers = snapshot.mcpServers();
