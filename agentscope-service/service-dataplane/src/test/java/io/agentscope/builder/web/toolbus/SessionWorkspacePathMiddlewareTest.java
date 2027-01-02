@@ -231,6 +231,31 @@ class SessionWorkspacePathMiddlewareTest {
         assertEquals("pwd", captured.get().toolCalls().get(0).getInput().get("command"));
     }
 
+    @Test
+    void nestedRoutedFilesystemsRecognizeOnlyLocalPrimary(@TempDir Path tempDir) {
+        SharedWorkspacePaths paths = new SharedWorkspacePaths(tempDir);
+        Path sessionData = paths.resolveSessionDataPath("owner-a", "sess-a");
+        AbstractFilesystem overlay =
+                new LocalFilesystemSpec()
+                        .isolationScope(IsolationScope.SESSION)
+                        .project(sessionData)
+                        .toFilesystem(sessionData, IsolationScope.SESSION.toNamespaceFactory());
+        RoutedSandboxFilesystem innerLocal =
+                new RoutedSandboxFilesystem((AbstractSandboxFilesystem) overlay, Map.of());
+        RoutedSandboxFilesystem outerLocal =
+                new RoutedSandboxFilesystem(
+                        new RoutedSandboxFilesystem(innerLocal, Map.of()), Map.of());
+        RuntimeContext ctx = RuntimeContext.builder().userId("owner-a").sessionId("sess-a").build();
+        ctx.put(AbstractFilesystem.class, outerLocal);
+        assertTrue(SessionWorkspacePathMiddleware.isLocalFilesystem(ctx));
+
+        AbstractSandboxFilesystem sandbox = mock(AbstractSandboxFilesystem.class);
+        RoutedSandboxFilesystem innerSandbox = new RoutedSandboxFilesystem(sandbox, Map.of());
+        RoutedSandboxFilesystem outerSandbox = new RoutedSandboxFilesystem(innerSandbox, Map.of());
+        ctx.put(AbstractFilesystem.class, outerSandbox);
+        assertFalse(SessionWorkspacePathMiddleware.isLocalFilesystem(ctx));
+    }
+
     private static Path nested(SharedWorkspacePaths paths, String owner, String session) {
         return paths.resolveSessionDataPath(owner, session).resolve(session);
     }

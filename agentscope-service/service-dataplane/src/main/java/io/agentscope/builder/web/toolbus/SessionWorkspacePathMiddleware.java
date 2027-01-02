@@ -14,9 +14,12 @@ import io.agentscope.harness.agent.filesystem.local.LocalFilesystemWithShell;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.Collections;
+import java.util.IdentityHashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.function.Function;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
@@ -163,8 +166,15 @@ public class SessionWorkspacePathMiddleware implements MiddlewareBase {
         Object fs = ctx.get(AbstractFilesystem.class);
         // Local mode with memory routes wraps the local overlay in RoutedSandboxFilesystem.
         // Unwrap only that route wrapper; a real Docker/E2B sandbox primary stays non-local.
-        if (fs instanceof RoutedSandboxFilesystem routed) {
+        Set<Object> seen = Collections.newSetFromMap(new IdentityHashMap<>());
+        while (fs instanceof RoutedSandboxFilesystem routed) {
+            if (!seen.add(routed)) {
+                return false;
+            }
             fs = routed.primary();
+            if (fs == null) {
+                return false;
+            }
         }
         if (fs instanceof OverlayFilesystem overlay) {
             return overlay.upper() instanceof LocalFilesystemWithShell;
