@@ -579,6 +579,11 @@ export const api = {
       method: "POST",
       body: JSON.stringify(body),
     }),
+  portalPatchListing: (listingId: string, body: Record<string, unknown>) =>
+    request<any>(`/bot-plaza/portal/listings/${encodeURIComponent(listingId)}`, {
+      method: "PATCH",
+      body: JSON.stringify(body),
+    }),
   userMemory: () =>
     request<any>("/bot-plaza/user-memory"),
   updateUserMemoryProfile: (patch: Record<string, unknown>) =>

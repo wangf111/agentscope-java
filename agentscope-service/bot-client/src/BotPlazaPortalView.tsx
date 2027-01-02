@@ -8,6 +8,7 @@ interface BotPackageV1 {
   schema_version: string;
   exported_at?: string;
   metadata: {
+    avatar_url?: string;
     name: string;
     description: string;
     category: string;
@@ -16,6 +17,11 @@ interface BotPackageV1 {
   };
   config: {
     system_prompt: string;
+    communication_rules?: string;
+    reference_links?: { title: string; url: string }[];
+    avatar?: string;
+    avatar_url?: string;
+    required_connectors?: { template_id?: string; name: string }[];
     skills: string[];
     mcp_servers: {
       name: string;
@@ -134,6 +140,31 @@ function SanitizedManifestView({ pkg }: { pkg: BotPackageV1 }) {
       <div className="bp-manifest-section">
         <div className="bp-manifest-label">系统提示词（System Prompt）</div>
         <pre className="bp-manifest-pre">{pkg?.config?.system_prompt || "（空）"}</pre>
+      </div>
+
+      <div className="bp-manifest-section">
+        <div className="bp-manifest-label">沟通规则</div>
+        <pre className="bp-manifest-pre">{pkg?.config?.communication_rules || "（未设置沟通规则）"}</pre>
+      </div>
+
+      <div className="bp-manifest-section">
+        <div className="bp-manifest-label">参考链接（{(pkg?.config?.reference_links || []).length}）</div>
+        {(pkg?.config?.reference_links || []).length > 0 ? (
+          <div className="bp-list">
+            {(pkg?.config?.reference_links || []).map((link) => (
+              <div key={link.url} className="bp-tag">
+                {link.title || link.url} · {link.url}
+              </div>
+            ))}
+          </div>
+        ) : (
+          <span className="bp-card-meta">无参考链接</span>
+        )}
+      </div>
+
+      <div className="bp-manifest-section">
+        <div className="bp-manifest-label">头像</div>
+        <span className="bp-card-meta">{pkg?.config?.avatar || pkg?.metadata?.avatar_url || "默认头像"}</span>
       </div>
 
       <div className="bp-manifest-section">
@@ -274,7 +305,7 @@ export function BotPlazaPortalView({
       setSubmissions(sRes.items || []);
       setPendingCount(Number(sRes.pending_count || 0));
     } catch (err) {
-      setError(err instanceof Error ? err.message : "加载 Bot 广场失败");
+      setError(err instanceof Error ? err.message : "加载模板中心失败");
     } finally {
       setLoading(false);
     }
@@ -358,9 +389,8 @@ export function BotPlazaPortalView({
         payload.agent_id = submitAgentId;
       }
       if (submitMode === "direct") {
-        payload.create_public_instance = submitCreatePublic;
         await api.portalDirectPublish(payload);
-        setNotice("已直接上架到公共 Bot 广场");
+        setNotice("已保存为模板，同事可在模板中心一键复制");
         setTab("catalog");
       } else {
         await api.portalCreateSubmission(payload);
@@ -442,6 +472,17 @@ export function BotPlazaPortalView({
     }
   }
 
+  async function handleUnpublish(listing: PortalListing) {
+    setError("");
+    try {
+      await api.portalPatchListing(listing.listing_id, { status: "archived" });
+      setNotice(`已下架模板「${listing.name}」`);
+      await loadAll();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "下架失败");
+    }
+  }
+
   async function handleInstallListing(listing: PortalListing) {
     setError("");
     try {
@@ -457,11 +498,11 @@ export function BotPlazaPortalView({
           strippedCount: Number(res.sanitized_summary?.stripped_secrets_count || 0),
         });
       } else {
-        setNotice(`已安装私有 Bot「${listing.name}」`);
+        setNotice(`已复制为你的私有 Bot「${listing.name}」`);
         if (res.agent_id) onOpenBot(res.agent_id);
       }
     } catch (err) {
-      setError(err instanceof Error ? err.message : "一键安装失败");
+      setError(err instanceof Error ? err.message : "一键复制失败");
     }
   }
 
@@ -514,9 +555,9 @@ export function BotPlazaPortalView({
     <div className="bp-root">
       <header className="bp-header">
         <div className="bp-header-left">
-          <h2 className="bp-title">Bot 广场</h2>
+          <h2 className="bp-title">模板中心</h2>
           <p className="bp-subtitle">
-            发现、提交与同步脱敏 Bot 模板包（.agentscope-bot.json），绝不携带任何密钥与私有对话记录。
+            把本人跑顺的 Bot 保存为脱敏模板，同事可浏览并一键复制成自己的私有 Bot。模板不含记忆、聊天记录、上传文档与任何密钥。
           </p>
         </div>
         <div className="bp-header-actions">
@@ -530,24 +571,13 @@ export function BotPlazaPortalView({
           >
             导入 .agentscope-bot.json
           </button>
-          {isBotAdmin ? (
-            <button
-              type="button"
-              className="bp-btn bp-btn-primary"
-              onClick={() => openSubmitModal("submit")}
-            >
-              提交我的 Bot
-            </button>
-          ) : null}
-          {isAdmin ? (
-            <button
-              type="button"
-              className="bp-btn"
-              onClick={() => openSubmitModal("direct")}
-            >
-              直接发布上架
-            </button>
-          ) : null}
+          <button
+            type="button"
+            className="bp-btn bp-btn-primary"
+            onClick={() => openSubmitModal("direct")}
+          >
+            保存为模板
+          </button>
         </div>
       </header>
 
@@ -578,7 +608,7 @@ export function BotPlazaPortalView({
             className={`bp-tab ${tab === "catalog" ? "active" : ""}`}
             onClick={() => switchTab("catalog")}
           >
-            广场目录
+            模板目录
           </button>
           {isBotAdmin ? (
             <button
@@ -632,7 +662,7 @@ export function BotPlazaPortalView({
                 onKeyDown={(e) => {
                   if (e.key === "Enter") loadAll(query, category);
                 }}
-                placeholder="搜索广场 Bot 名称或描述"
+                placeholder="搜索模板名称或描述"
               />
               <button type="button" className="bp-btn bp-btn-sm" onClick={() => loadAll(query, category)}>
                 搜索
@@ -641,14 +671,14 @@ export function BotPlazaPortalView({
           </div>
 
           {loading ? (
-            <div className="bp-empty">正在加载广场目录…</div>
+            <div className="bp-empty">正在加载模板目录…</div>
           ) : listings.length === 0 ? (
-            <div className="bp-empty">暂无已上架的公共 Bot 模板，点击右上角「提交我的 Bot」发起首个发布。</div>
+            <div className="bp-empty">暂无已发布的模板，点击右上角「保存为模板」把本人 Bot 保存为模板。</div>
           ) : (
             <div className="bp-grid">
               {listings.map((item) => {
                 const skills = item.package_json?.config?.skills || [];
-                const connectors = item.package_json?.config?.connectors || [];
+                const connectors = item.package_json?.config?.required_connectors || item.package_json?.config?.connectors || [];
                 return (
                   <article key={item.listing_id} className="bp-card">
                     <div className="bp-card-head">
@@ -662,6 +692,18 @@ export function BotPlazaPortalView({
                     </div>
 
                     <p className="bp-card-desc">{item.description || "暂无描述"}</p>
+                    {item.package_json?.config?.communication_rules ? (
+                      <p className="bp-card-desc">沟通规则：{item.package_json.config.communication_rules}</p>
+                    ) : null}
+                    {(item.package_json?.config?.reference_links || []).length > 0 ? (
+                      <div className="bp-tags">
+                        {(item.package_json?.config?.reference_links || []).slice(0, 3).map((link) => (
+                          <span key={link.url} className="bp-tag">
+                            参考链接：{link.title || link.url}
+                          </span>
+                        ))}
+                      </div>
+                    ) : null}
 
                     <div className="bp-tags">
                       {skills.slice(0, 3).map((sk) => (
@@ -692,7 +734,7 @@ export function BotPlazaPortalView({
                         className="bp-btn bp-btn-primary bp-btn-sm"
                         onClick={() => handleInstallListing(item)}
                       >
-                        一键安装
+                        一键复制
                       </button>
                       <button
                         type="button"
@@ -708,6 +750,15 @@ export function BotPlazaPortalView({
                       >
                         查看配置
                       </button>
+                      {item.publisher_id === home?.user?.id || isAdmin ? (
+                        <button
+                          type="button"
+                          className="bp-btn bp-btn-sm"
+                          onClick={() => handleUnpublish(item)}
+                        >
+                          下架
+                        </button>
+                      ) : null}
                     </div>
                   </article>
                 );
@@ -808,7 +859,7 @@ export function BotPlazaPortalView({
           <div className="bp-modal">
             <div className="bp-modal-head">
               <h3 className="bp-modal-title">
-                {submitMode === "direct" ? "管理员直接发布上架" : "提交我的 Bot 到广场审核"}
+                {submitMode === "direct" ? "保存为模板" : "提交我的 Bot 到模板审核"}
               </h3>
               <button type="button" className="bp-modal-close" onClick={() => setSubmitMode("closed")}>
                 ×
@@ -856,7 +907,7 @@ export function BotPlazaPortalView({
                 className="bp-input"
                 value={submitName}
                 onChange={(e) => setSubmitName(e.target.value)}
-                placeholder="输入在广场展示的 Bot 名称"
+                placeholder="输入在模板中心展示的名称"
               />
             </div>
 
@@ -929,7 +980,7 @@ export function BotPlazaPortalView({
                 disabled={!submitName.trim() || (!submitAgentId && !submitFilePkg)}
                 onClick={handleConfirmSubmit}
               >
-                {submitMode === "direct" ? "确认直接上架" : "确认提交审核"}
+                {submitMode === "direct" ? "确认保存为模板" : "确认提交审核"}
               </button>
             </div>
           </div>
@@ -967,7 +1018,7 @@ export function BotPlazaPortalView({
                   handleInstallListing(target);
                 }}
               >
-                一键安装为我的 Bot
+                一键复制为我的 Bot
               </button>
             </div>
           </div>

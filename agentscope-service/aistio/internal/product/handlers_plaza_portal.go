@@ -168,7 +168,46 @@ func validatePortalPackageJSON(raw json.RawMessage) error {
 	if strings.TrimSpace(metaName) == "" {
 		return errors.New("package_json.metadata.name is required")
 	}
-	return scanPortalValueForSecrets(obj, "")
+	if err := scanPortalValueForSecrets(obj, ""); err != nil {
+		return err
+	}
+	return scanPortalStringSecrets(obj, "")
+}
+
+func validatePortalPackageMap(pkg map[string]any) error {
+	raw, err := json.Marshal(pkg)
+	if err != nil {
+		return err
+	}
+	return validatePortalPackageJSON(raw)
+}
+
+// scanPortalStringSecrets 复用模板密钥扫描的字符串值检测（containsSecretValue，
+// 与 ValidateTemplateNoSecrets 相同），拒绝 system_prompt、communication_rules 等任意字符串值里的明文密钥。
+func scanPortalStringSecrets(v any, path string) error {
+	switch node := v.(type) {
+	case string:
+		if containsSecretValue(node) {
+			return fmt.Errorf("package_json 字段 %s 包含疑似密钥或个人凭证，模板禁止保存敏感凭证", path)
+		}
+	case map[string]any:
+		for k, val := range node {
+			child := k
+			if path != "" {
+				child = path + "." + k
+			}
+			if err := scanPortalStringSecrets(val, child); err != nil {
+				return err
+			}
+		}
+	case []any:
+		for i, item := range node {
+			if err := scanPortalStringSecrets(item, fmt.Sprintf("%s[%d]", path, i)); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
 }
 
 func scanPortalValueForSecrets(v any, path string) error {
