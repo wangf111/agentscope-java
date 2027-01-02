@@ -30,12 +30,13 @@ public class BotDelegationGuidanceMiddleware implements MiddlewareBase {
             - 派活后只向用户给一句简短确认并立即结束本轮，不要等待子 Bot。
             - 当你收到以 [DELEGATION_WAKE] 开头的内部唤醒时，根据各协作 Bot 的职责说明以及当前子 Bot 返回的摘要和交接文件决定：是否需要继续调用 delegate_to_bot 并传入原 chainId 派给下一环节职责匹配的协作 Bot，或者直接汇总给用户一条简洁可用的最终结论。不要向用户复述内部唤醒标记。
             - 可用 list_available_bots 查看最新可协作 Bot，用 check_delegations 查看进度，用 cancel_delegation 取消。禁止派活给自己，禁止在派活子会话中再次派活。
+            - 文件规则：每个会话有各自隔离的工作区，文件一律用当前会话工作区的相对路径读写，不要让其他 Bot 去共享目录或其他会话目录读写。派活只传递任务文本，不会把你的文件自动交给对方；对方的交付文件会自动交接到你的工作区，请用 read_file 或 list_files 按相对路径读取。
             """;
 
     public static final String NESTED_GUIDANCE =
             """
             ## 1对1 后台协作（当前为被派活子会话）
-            当前会话是其他 Bot 通过 A2A 派发给你的子任务，请专注完成你的职责并产出清晰结果与文件；禁止在本子会话中再次调用 delegate_to_bot。
+            当前会话是其他 Bot 通过 A2A 派发给你的子任务，请专注完成你的职责并产出清晰结果与文件；禁止在本子会话中再次调用 delegate_to_bot。交付文件请用相对路径写在当前会话工作区，系统会自动交接给派活方；任务中列出的前序交接文件也用相对路径读取。
             """;
 
     private final Supplier<String> availableBotsSupplier;

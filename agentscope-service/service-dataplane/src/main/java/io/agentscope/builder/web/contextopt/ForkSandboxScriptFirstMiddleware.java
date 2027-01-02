@@ -49,7 +49,7 @@ public class ForkSandboxScriptFirstMiddleware implements MiddlewareBase {
                     + "</system-reminder>";
     static final String PREVIEW_HINT =
             "\n以上只是分页结果预览。完整数据请写 Python 脚本，用 agentscope_tools.call_tool 循环拉取，"
-                    + "写到 /workspace 后再生成交付文件。不要在对话里继续翻页。";
+                    + "用相对路径写到当前会话工作区后再生成交付文件。不要在对话里继续翻页。";
 
     private static final Set<String> WORKSPACE_TOOLS =
             Set.of(

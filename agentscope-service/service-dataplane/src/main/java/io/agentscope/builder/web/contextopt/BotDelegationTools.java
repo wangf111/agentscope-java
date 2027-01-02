@@ -51,17 +51,27 @@ public final class BotDelegationTools {
             description =
                     "把需要其他 Bot 协同的任务异步派发出去，立即返回 delegationId，不要等待子 Bot 完成。"
                             + "可一次派给多个 Bot 并行执行。继续同一接力链时传入 chainId。"
-                            + "派活后只向用户给一句简短确认并结束本轮。")
+                            + "派活后只向用户给一句简短确认并结束本轮。"
+                            + "派活只传递任务文本，不会自动把你的文件交给对方；对方在自己隔离的会话工作区用相对路径读写，其交付文件会自动交接回你的工作区。")
     public String delegateToBot(
             @ToolParam(name = "target_bot_id", description = "单个目标 Bot ID", required = false)
                     String targetBotId,
-            @ToolParam(name = "task", description = "交给目标 Bot 的任务说明", required = false) String task,
+            @ToolParam(
+                            name = "task",
+                            description = "交给目标 Bot 的任务说明。只传文本；需要对方处理的内容请写在说明里，不要指定共享目录或其他会话的路径",
+                            required = false)
+                    String task,
             @ToolParam(
                             name = "tasks_json",
-                            description = "可选，多个并行子任务的 JSON 数组，元素含 targetBotId、task、role",
+                            description =
+                                    "可选，多个并行子任务的 JSON 数组，元素含 targetBotId、task、role。task"
+                                            + " 只传文本，不要指定共享目录或其他会话的路径",
                             required = false)
                     String tasksJson,
-            @ToolParam(name = "chain_id", description = "可选，继续已有接力链时传入", required = false)
+            @ToolParam(
+                            name = "chain_id",
+                            description = "可选，继续已有接力链时传入；传入原 chainId 后，前序交付文件会自动交接给下一环节",
+                            required = false)
                     String chainId,
             @ToolParam(name = "title", description = "可选，本次派活标题", required = false) String title,
             @ToolParam(

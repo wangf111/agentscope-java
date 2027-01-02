@@ -9,6 +9,7 @@ import io.agentscope.core.middleware.ActingInput;
 import io.agentscope.core.middleware.MiddlewareBase;
 import io.agentscope.harness.agent.filesystem.AbstractFilesystem;
 import io.agentscope.harness.agent.filesystem.OverlayFilesystem;
+import io.agentscope.harness.agent.filesystem.RoutedSandboxFilesystem;
 import io.agentscope.harness.agent.filesystem.local.LocalFilesystemWithShell;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -89,8 +90,8 @@ public class SessionWorkspacePathMiddleware implements MiddlewareBase {
         }
         String note =
                 MARKER
-                        + "\n当前会话的文件工具相对路径和本地 execute 的默认工作目录都是本会话工作区。"
-                        + "交付文件请使用相对路径写在本会话工作区，并保留子目录结构。不要把交付文件写到共享工作区根目录或其他会话目录。";
+                        + "\n每个会话有各自隔离的工作区。文件工具相对路径和 execute 的默认工作目录都是当前会话工作区。"
+                        + "交付文件请使用相对路径写在当前会话工作区，并保留子目录结构。不要把交付文件写到共享工作区根目录或其他会话目录。";
         if (base.isBlank()) {
             return Mono.just(note);
         }
@@ -160,6 +161,11 @@ public class SessionWorkspacePathMiddleware implements MiddlewareBase {
             return false;
         }
         Object fs = ctx.get(AbstractFilesystem.class);
+        // Local mode with memory routes wraps the local overlay in RoutedSandboxFilesystem.
+        // Unwrap only that route wrapper; a real Docker/E2B sandbox primary stays non-local.
+        if (fs instanceof RoutedSandboxFilesystem routed) {
+            fs = routed.primary();
+        }
         if (fs instanceof OverlayFilesystem overlay) {
             return overlay.upper() instanceof LocalFilesystemWithShell;
         }

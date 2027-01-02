@@ -3,17 +3,29 @@ package io.agentscope.builder.web.toolbus;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.Mockito.mock;
 
 import io.agentscope.builder.web.workspace.SharedWorkspacePaths;
+import io.agentscope.core.agent.RuntimeContext;
 import io.agentscope.core.message.ToolUseBlock;
+import io.agentscope.core.middleware.ActingInput;
+import io.agentscope.harness.agent.IsolationScope;
+import io.agentscope.harness.agent.filesystem.AbstractFilesystem;
+import io.agentscope.harness.agent.filesystem.OverlayFilesystem;
+import io.agentscope.harness.agent.filesystem.RoutedSandboxFilesystem;
+import io.agentscope.harness.agent.filesystem.local.LocalFilesystemWithShell;
+import io.agentscope.harness.agent.filesystem.sandbox.AbstractSandboxFilesystem;
+import io.agentscope.harness.agent.filesystem.spec.LocalFilesystemSpec;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicReference;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import reactor.core.publisher.Flux;
 
 class SessionWorkspacePathMiddlewareTest {
 
@@ -124,6 +136,99 @@ class SessionWorkspacePathMiddlewareTest {
                         .build();
         ToolUseBlock out = mw.rewriteFilePath(call, session);
         assertEquals(other.resolve("x.txt").toString(), out.getInput().get("path"));
+    }
+
+    @Test
+    void sessionPromptUsesRelativePathsAndDoesNotNameWorkspaceRoot() {
+        SessionWorkspacePathMiddleware mw =
+                new SessionWorkspacePathMiddleware(
+                        new SharedWorkspacePaths(Path.of(".")), "", false);
+        String note = mw.onSystemPrompt(null, null, "base").block();
+        assertTrue(note.contains("各自隔离的工作区"), note);
+        assertTrue(note.contains("相对路径"), note);
+        assertFalse(note.contains("/workspace"), note);
+    }
+
+    @Test
+    void routedLocalFilesystemIsTreatedAsLocalAndExecuteUsesSessionWorkspace(
+            @TempDir Path tempDir) {
+        SharedWorkspacePaths paths = new SharedWorkspacePaths(tempDir);
+        Path sessionData = paths.resolveSessionDataPath("owner-a", "sess-a");
+        AbstractFilesystem overlay =
+                new LocalFilesystemSpec()
+                        .isolationScope(IsolationScope.SESSION)
+                        .project(sessionData)
+                        .toFilesystem(sessionData, IsolationScope.SESSION.toNamespaceFactory());
+        assertTrue(overlay instanceof OverlayFilesystem, overlay.getClass().getName());
+        assertTrue(
+                ((OverlayFilesystem) overlay).upper() instanceof LocalFilesystemWithShell,
+                ((OverlayFilesystem) overlay).upper().getClass().getName());
+
+        RoutedSandboxFilesystem routedLocal =
+                new RoutedSandboxFilesystem(
+                        (AbstractSandboxFilesystem) overlay, Map.of("MEMORY.md", overlay));
+        RuntimeContext localCtx =
+                RuntimeContext.builder().userId("owner-a").sessionId("sess-a").build();
+        localCtx.put(AbstractFilesystem.class, routedLocal);
+        assertTrue(SessionWorkspacePathMiddleware.isLocalFilesystem(localCtx));
+
+        RuntimeContext plainOverlay =
+                RuntimeContext.builder().userId("owner-a").sessionId("sess-a").build();
+        plainOverlay.put(AbstractFilesystem.class, overlay);
+        assertTrue(SessionWorkspacePathMiddleware.isLocalFilesystem(plainOverlay));
+
+        SessionWorkspacePathMiddleware mw = new SessionWorkspacePathMiddleware(paths, "", false);
+        Path session = nested(paths, "owner-a", "sess-a");
+        ToolUseBlock call =
+                ToolUseBlock.builder()
+                        .id("e")
+                        .name("execute")
+                        .input(Map.of("command", "pwd"))
+                        .build();
+        AtomicReference<ActingInput> captured = new AtomicReference<>();
+        mw.onActing(
+                        null,
+                        localCtx,
+                        new ActingInput(java.util.List.of(call)),
+                        next -> {
+                            captured.set(next);
+                            return Flux.empty();
+                        })
+                .blockLast();
+        String rewritten =
+                String.valueOf(captured.get().toolCalls().get(0).getInput().get("command"));
+        assertTrue(rewritten.contains(session.toString()), rewritten);
+        assertTrue(rewritten.startsWith("cd ") || rewritten.contains("bwrap"), rewritten);
+    }
+
+    @Test
+    void routedSandboxFilesystemIsNotTreatedAsLocal(@TempDir Path tempDir) {
+        AbstractSandboxFilesystem sandbox = mock(AbstractSandboxFilesystem.class);
+        RoutedSandboxFilesystem routedSandbox =
+                new RoutedSandboxFilesystem(sandbox, Map.of("MEMORY.md", sandbox));
+        RuntimeContext ctx = RuntimeContext.builder().userId("owner-a").sessionId("sess-a").build();
+        ctx.put(AbstractFilesystem.class, routedSandbox);
+        assertFalse(SessionWorkspacePathMiddleware.isLocalFilesystem(ctx));
+
+        SharedWorkspacePaths paths = new SharedWorkspacePaths(tempDir);
+        SessionWorkspacePathMiddleware mw = new SessionWorkspacePathMiddleware(paths, "", false);
+        ToolUseBlock call =
+                ToolUseBlock.builder()
+                        .id("e")
+                        .name("execute")
+                        .input(Map.of("command", "pwd"))
+                        .build();
+        AtomicReference<ActingInput> captured = new AtomicReference<>();
+        mw.onActing(
+                        null,
+                        ctx,
+                        new ActingInput(java.util.List.of(call)),
+                        next -> {
+                            captured.set(next);
+                            return Flux.empty();
+                        })
+                .blockLast();
+        assertEquals("pwd", captured.get().toolCalls().get(0).getInput().get("command"));
     }
 
     private static Path nested(SharedWorkspacePaths paths, String owner, String session) {
