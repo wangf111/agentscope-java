@@ -117,7 +117,11 @@ func TestParallelDelegationAndExplicitResumePG(t *testing.T) {
 	if _, err := srv.db.Pool.Exec(ctx, `INSERT INTO cp.users(user_id, username, password_hash, roles_csv, created_at) VALUES ($1,$2,'x','user',$5), ($3,$4,'x','user',$5) ON CONFLICT (user_id) DO NOTHING`, ownerID, "owner_user", otherID, "other_user", now); err != nil {
 		t.Fatalf("seed cp.users: %v", err)
 	}
-		seedDelegationSession(t, srv, sessID, ownerID, coordID, "1对1会话")
+	seedDelegationSession(t, srv, sessID, ownerID, coordID, "1对1会话")
+	_, err = srv.db.Pool.Exec(ctx, `UPDATE rt.agents SET labels = jsonb_build_object('plaza.visibility','private','plaza.owner_id',$1::text) WHERE id::text IN ($2,$3,$4)`, ownerID, coordID, botA, botB)
+	if err != nil {
+		t.Fatal(err)
+	}
 
 	// 1. Create parallel delegation with 2 subtasks in one call.
 	w := delegationDo(t, srv, http.MethodPost, "/api/internal/sessions/"+sessID+"/delegations", map[string]any{
@@ -282,4 +286,3 @@ func TestParallelDelegationAndExplicitResumePG(t *testing.T) {
 		t.Fatalf("expected consolidated wake after resumed step completed, got %s", wWake.Body.String())
 	}
 }
-

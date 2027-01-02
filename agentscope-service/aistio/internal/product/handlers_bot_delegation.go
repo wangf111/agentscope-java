@@ -139,23 +139,23 @@ type delegationRow struct {
 }
 
 type stepRow struct {
-	ID             string     `json:"id"`
-	DelegationID   string     `json:"delegationId"`
-	Seq            int        `json:"seq"`
-	TargetBotID    string     `json:"targetBotId"`
-	TargetBotName  string     `json:"targetBotName"`
-	Role           string     `json:"role"`
-	Status         string     `json:"status"`
-	ScopeSessionID string     `json:"scopeSessionId"`
-	TaskText       string     `json:"taskText"`
-	OutputSummary  string     `json:"outputSummary"`
-	ErrorMessage   string     `json:"errorMessage"`
-	DurationMs     int64      `json:"durationMs"`
-	A2ATaskID      string     `json:"a2aTaskId,omitempty"`
-	A2AContextID   string     `json:"a2aContextId,omitempty"`
-	StartedAt      *time.Time `json:"startedAt,omitempty"`
-	EndedAt        *time.Time `json:"endedAt,omitempty"`
-	CreatedAt      time.Time  `json:"createdAt"`
+	ID             string                `json:"id"`
+	DelegationID   string                `json:"delegationId"`
+	Seq            int                   `json:"seq"`
+	TargetBotID    string                `json:"targetBotId"`
+	TargetBotName  string                `json:"targetBotName"`
+	Role           string                `json:"role"`
+	Status         string                `json:"status"`
+	ScopeSessionID string                `json:"scopeSessionId"`
+	TaskText       string                `json:"taskText"`
+	OutputSummary  string                `json:"outputSummary"`
+	ErrorMessage   string                `json:"errorMessage"`
+	DurationMs     int64                 `json:"durationMs"`
+	A2ATaskID      string                `json:"a2aTaskId,omitempty"`
+	A2AContextID   string                `json:"a2aContextId,omitempty"`
+	StartedAt      *time.Time            `json:"startedAt,omitempty"`
+	EndedAt        *time.Time            `json:"endedAt,omitempty"`
+	CreatedAt      time.Time             `json:"createdAt"`
 	UpdatedAt      time.Time             `json:"updatedAt"`
 	ToolEvents     []delegationToolEvent `json:"toolEvents,omitempty"`
 }
@@ -326,7 +326,7 @@ func (s *Server) listVisibleBotsForUser(ctx context.Context, userID, coordinator
 		return nil, err
 	}
 
-	privateOwners := s.loadPrivateBotOwners(ctx)
+	ownership := s.plazaLoadBotVisibility(ctx)
 
 	var ns model.Namespace
 	havePolicy := false
@@ -341,27 +341,8 @@ func (s *Server) listVisibleBotsForUser(ctx context.Context, userID, coordinator
 		if coordinatorBotID != "" && it.id == coordinatorBotID {
 			continue
 		}
-		// Enforce private Bot visibility isolation: only the owning user can see or delegate to a private Bot.
-		isPrivate := false
-		privateOwner := ""
-		if len(it.labelsRaw) > 0 {
-			var labels map[string]any
-			if json.Unmarshal(it.labelsRaw, &labels) == nil {
-				if vis, _ := labels["plaza.visibility"].(string); strings.EqualFold(strings.TrimSpace(vis), "private") {
-					isPrivate = true
-					if o, _ := labels["plaza.owner_id"].(string); strings.TrimSpace(o) != "" {
-						privateOwner = strings.TrimSpace(o)
-					}
-				}
-			}
-		}
-		if kvOwner, ok := privateOwners[it.id]; ok {
-			isPrivate = true
-			if privateOwner == "" {
-				privateOwner = kvOwner
-			}
-		}
-		if isPrivate && (privateOwner == "" || privateOwner != strings.TrimSpace(userID)) {
+		// 严格按用户隔离：只有明确归属当前用户的 Bot 才能出现在协作/委派目标里。
+		if plazaBotHiddenFrom(ownership, it.id, userID) {
 			continue
 		}
 		if havePolicy {
@@ -1083,4 +1064,3 @@ func (s *Server) plazaResumeDelegationByID(c *gin.Context) {
 	}
 	c.JSON(http.StatusOK, gin.H{"delegation": d, "resumedStepIds": resumed})
 }
-

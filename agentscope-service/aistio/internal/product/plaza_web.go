@@ -193,6 +193,9 @@ func (s *Server) plazaEnsurePrimary(c *gin.Context) gin.H {
 	roles := currentRoles(c)
 	primary := s.plazaKVGet(c.Request.Context(), "user_primary_bot", uid)
 	primaryID, _ := primary["primary_bot_id"].(string)
+	if primaryID != "" && plazaBotHiddenFrom(s.plazaLoadBotVisibility(c.Request.Context()), primaryID, uid) {
+		primaryID = ""
+	}
 	if primaryID == "" {
 		created, err := s.plazaCreateManagedAgent(c, "我的工作助手", "个人专属主 Bot，仅本人可见，支持自由改名与配置", "你是用户的个人专属工作助手，负责理解目标、协调其他助手，并先给出清晰结论。", map[string]any{
 			"plaza.visibility": "private", "plaza.owner_id": uid, "plaza.personal_primary": "true",
@@ -288,11 +291,11 @@ func (s *Server) plazaLoadBotVisibility(ctx context.Context) map[string]plazaBot
 				var labels map[string]any
 				_ = json.Unmarshal(raw, &labels)
 				vis, _ := labels["plaza.visibility"].(string)
-				if !strings.EqualFold(strings.TrimSpace(vis), "private") {
-					continue
-				}
 				owner, _ := labels["plaza.owner_id"].(string)
-				out[strings.TrimSpace(id)] = plazaBotVisibility{private: true, owner: strings.TrimSpace(owner)}
+				out[strings.TrimSpace(id)] = plazaBotVisibility{
+					private: strings.EqualFold(strings.TrimSpace(vis), "private"),
+					owner:   strings.TrimSpace(owner),
+				}
 			}
 		}
 	}
@@ -311,12 +314,11 @@ func (s *Server) plazaLoadBotVisibility(ctx context.Context) map[string]plazaBot
 					continue
 				}
 				vis, _ := meta["visibility"].(string)
-				if !strings.EqualFold(strings.TrimSpace(vis), "private") {
-					continue
-				}
 				key = strings.TrimSpace(key)
 				cur := out[key]
-				cur.private = true
+				if strings.EqualFold(strings.TrimSpace(vis), "private") {
+					cur.private = true
+				}
 				if cur.owner == "" {
 					if owner, _ := meta["owner_id"].(string); strings.TrimSpace(owner) != "" {
 						cur.owner = strings.TrimSpace(owner)
@@ -330,11 +332,11 @@ func (s *Server) plazaLoadBotVisibility(ctx context.Context) map[string]plazaBot
 }
 
 func plazaBotHiddenFrom(vis map[string]plazaBotVisibility, agentID, userID string) bool {
-	info, ok := vis[strings.TrimSpace(agentID)]
-	if !ok || !info.private {
-		return false
-	}
 	userID = strings.TrimSpace(userID)
+	info, ok := vis[strings.TrimSpace(agentID)]
+	if !ok || userID == "" {
+		return true
+	}
 	return info.owner == "" || info.owner != userID
 }
 

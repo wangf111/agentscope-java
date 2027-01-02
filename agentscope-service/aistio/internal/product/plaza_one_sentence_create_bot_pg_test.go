@@ -335,6 +335,7 @@ func TestPrivateBotHomeAndDetailIsolationPG(t *testing.T) {
 	adminPrimary := seed("admin 主 Bot", `{"plaza.visibility":"private","plaza.owner_id":"admin","plaza.personal_primary":"true"}`)
 	alicePrimary := seed("alice 主 Bot", `{"plaza.visibility":"private","plaza.owner_id":"alice","plaza.personal_primary":"true"}`)
 	privateBot := seed("周报助手", `{"plaza.visibility":"private","plaza.owner_id":"admin"}`)
+	alicePrivate := seed("alice 的助手", `{"plaza.visibility":"private","plaza.owner_id":"alice"}`)
 	publicBot := seed("公共助手", `{"plaza.visibility":"public"}`)
 	if err := srv.plazaKVPut(ctx, "user_primary_bot", "admin", gin.H{"primary_bot_id": adminPrimary, "owner_id": "admin"}); err != nil {
 		t.Fatal(err)
@@ -343,6 +344,9 @@ func TestPrivateBotHomeAndDetailIsolationPG(t *testing.T) {
 		t.Fatal(err)
 	}
 	if err := srv.plazaKVPut(ctx, "private_bot_meta", privateBot, gin.H{"visibility": "private", "owner_id": "admin"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := srv.plazaKVPut(ctx, "private_bot_meta", alicePrivate, gin.H{"visibility": "private", "owner_id": "alice"}); err != nil {
 		t.Fatal(err)
 	}
 	if err := srv.plazaKVPut(ctx, "private_bot_meta", adminPrimary, gin.H{"visibility": "private", "owner_id": "admin", "is_personal_primary": true}); err != nil {
@@ -381,21 +385,18 @@ func TestPrivateBotHomeAndDetailIsolationPG(t *testing.T) {
 	}
 
 	adminHome := homeIDs("admin")
-	if !adminHome[privateBot] || !adminHome[adminPrimary] || !adminHome[publicBot] {
-		t.Fatalf("admin should see own private bot, own primary and public bot: %#v", adminHome)
+	if !adminHome[privateBot] || !adminHome[adminPrimary] {
+		t.Fatalf("admin should see own private bot and own primary: %#v", adminHome)
 	}
-	if adminHome[alicePrimary] {
-		t.Fatalf("admin should not see alice primary bot: %#v", adminHome)
+	if adminHome[publicBot] || adminHome[alicePrimary] || adminHome[alicePrivate] {
+		t.Fatalf("admin must not see unowned or alice bots: %#v", adminHome)
 	}
 	aliceHome := homeIDs("alice")
-	if aliceHome[privateBot] {
-		t.Fatalf("alice must not see admin private bot: %#v", aliceHome)
+	if !aliceHome[alicePrivate] || !aliceHome[alicePrimary] {
+		t.Fatalf("alice should see own private bot and own primary: %#v", aliceHome)
 	}
-	if !aliceHome[alicePrimary] || !aliceHome[publicBot] {
-		t.Fatalf("alice should see own primary and public bot: %#v", aliceHome)
-	}
-	if aliceHome[adminPrimary] {
-		t.Fatalf("alice should not see admin primary bot: %#v", aliceHome)
+	if aliceHome[privateBot] || aliceHome[publicBot] || aliceHome[adminPrimary] {
+		t.Fatalf("alice must not see unowned or admin bots: %#v", aliceHome)
 	}
 
 	code, out := get("admin", "/api/plaza/bots/"+privateBot)
@@ -407,8 +408,16 @@ func TestPrivateBotHomeAndDetailIsolationPG(t *testing.T) {
 		t.Fatalf("alice detail of admin private bot: %d %#v", code, out)
 	}
 	code, out = get("alice", "/api/plaza/bots/"+publicBot)
+	if code != 404 && code != 403 {
+		t.Fatalf("alice public detail should be hidden: %d %#v", code, out)
+	}
+	code, out = get("admin", "/api/plaza/bots/"+publicBot)
+	if code != 404 && code != 403 {
+		t.Fatalf("admin public detail should be hidden: %d %#v", code, out)
+	}
+	code, out = get("alice", "/api/plaza/bots/"+alicePrivate)
 	if code != 200 {
-		t.Fatalf("alice public detail: %d %#v", code, out)
+		t.Fatalf("alice own private detail: %d %#v", code, out)
 	}
 	code, out = get("alice", "/api/plaza/bots/"+alicePrimary)
 	if code != 200 {
@@ -421,5 +430,42 @@ func TestPrivateBotHomeAndDetailIsolationPG(t *testing.T) {
 	code, out = get("alice", "/api/plaza/bots/"+privateBot+"/artifacts")
 	if code != 404 && code != 403 {
 		t.Fatalf("alice artifacts of admin private bot: %d %#v", code, out)
+	}
+
+	for _, user := range []string{"admin", "alice"} {
+		bots, err := srv.listVisibleBotsForUser(ctx, user, "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		seen := map[string]bool{}
+		for _, b := range bots {
+			seen[b.BotID] = true
+		}
+		if seen[publicBot] {
+			t.Fatalf("%s delegation list exposed unowned bot: %#v", user, seen)
+		}
+		if user == "admin" && (!seen[privateBot] || !seen[adminPrimary] || seen[alicePrivate] || seen[alicePrimary]) {
+			t.Fatalf("admin delegation list: %#v", seen)
+		}
+		if user == "alice" && (!seen[alicePrivate] || !seen[alicePrimary] || seen[privateBot] || seen[adminPrimary]) {
+			t.Fatalf("alice delegation list: %#v", seen)
+		}
+	}
+
+	// 已保存的主 Bot 若指向无主公共 Bot，应重建归属本人的主 Bot。
+	if err := srv.plazaKVPut(ctx, "user_primary_bot", "alice", gin.H{"primary_bot_id": publicBot, "owner_id": "alice"}); err != nil {
+		t.Fatal(err)
+	}
+	code, out = get("alice", "/api/plaza/home")
+	if code != 200 {
+		t.Fatalf("alice home after unowned primary: %d %#v", code, out)
+	}
+	healed := fmtSprint(out["primary_bot_id"])
+	if healed == "" || healed == publicBot {
+		t.Fatalf("primary was not healed: %#v", out)
+	}
+	aliceHome = homeIDs("alice")
+	if !aliceHome[healed] || aliceHome[publicBot] {
+		t.Fatalf("healed primary missing or public still visible: healed=%s home=%#v", healed, aliceHome)
 	}
 }
