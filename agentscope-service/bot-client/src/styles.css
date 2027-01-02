@@ -3290,3 +3290,58 @@ img { display: block; }
   margin-top: 16px;
   text-decoration: none;
 }
+
+.created-bot-card {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-top: 8px;
+  padding: 12px 14px;
+  border: 1px solid #e5e5ea;
+  border-radius: 14px;
+  background: #ffffff;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.04);
+  max-width: 100%;
+}
+.created-bot-card-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+.created-bot-card-copy strong {
+  color: #1d1d1f;
+  font-size: 14px;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+.created-bot-card-copy span {
+  color: #6e6e73;
+  font-size: 12px;
+}
+.created-bot-open {
+  flex: 0 0 auto;
+  border: 0;
+  border-radius: 980px;
+  background: #0071e3;
+  color: #ffffff;
+  font-size: 13px;
+  font-weight: 600;
+  padding: 7px 14px;
+  cursor: pointer;
+}
+.created-bot-open:disabled {
+  background: #d2d2d7;
+  color: #6e6e73;
+  cursor: default;
+}
+@media (max-width: 480px) {
+  .created-bot-card {
+    align-items: stretch;
+    flex-direction: column;
+  }
+  .created-bot-open {
+    width: 100%;
+  }
+}

@@ -264,6 +264,16 @@ public final class MainBotToolMetadata {
         register(
                 m,
                 new Entry(
+                        "add_bot_reference_link",
+                        "添加 Bot 参考链接",
+                        "bot",
+                        DefaultApproval.AUTO_REVIEW,
+                        false,
+                        "owner",
+                        "personal"));
+        register(
+                m,
+                new Entry(
                         "add_bot_preference",
                         "记录 Bot 偏好与纠错",
                         "bot",

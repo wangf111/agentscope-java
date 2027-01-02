@@ -123,8 +123,8 @@ func TestPrivateBotVisibilityAndDelegationIsolation(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !hasBot(b1, privBotID) || !hasBot(b1, pubBotID) {
-		t.Fatalf("owner staff1 should see own private bot and public bot, got %+v", b1)
+	if !hasBot(b1, privBotID) || hasBot(b1, pubBotID) {
+		t.Fatalf("owner staff1 should see own private bot and not unowned public bot, got %+v", b1)
 	}
 
 	b2, err := s.listVisibleBotsForUser(ctx, staff2, "")
@@ -134,8 +134,8 @@ func TestPrivateBotVisibilityAndDelegationIsolation(t *testing.T) {
 	if hasBot(b2, privBotID) {
 		t.Fatalf("staff2 must NOT see staff1 private bot")
 	}
-	if !hasBot(b2, pubBotID) {
-		t.Fatalf("staff2 should see public bot")
+	if hasBot(b2, pubBotID) {
+		t.Fatalf("staff2 must NOT see unowned public bot")
 	}
 
 	bAdmin, err := s.listVisibleBotsForUser(ctx, admin, "")

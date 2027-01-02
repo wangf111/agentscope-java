@@ -18,6 +18,7 @@ func (s *Server) registerPlazaPublic(r gin.IRouter) {
 
 	p := r.Group("/api/plaza")
 	p.Use(s.plazaBindActor())
+	p.Use(s.plazaBotOwnershipGuard())
 	{
 		p.GET("/me", s.plazaPublicMe)
 		p.GET("/home", s.plazaPublicHome)

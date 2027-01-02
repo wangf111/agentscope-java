@@ -28,8 +28,8 @@ import (
 
 func (s *Server) registerResourceManagement(r gin.IRouter) {
 	r.GET("/namespaces/:namespaceName/resources", s.listNamespaceResources)
-	r.GET("/namespaces/:namespaceName/resources/:kind/:resourceId/access", s.getResourceAccess)
-	r.PUT("/namespaces/:namespaceName/resources/:kind/:resourceId/access", s.updateResourceAccess)
+	r.GET("/namespaces/:namespaceName/resources/:kind/:resourceId/access", s.consoleResourceAgentOwnershipGuard(), s.getResourceAccess)
+	r.PUT("/namespaces/:namespaceName/resources/:kind/:resourceId/access", s.consoleResourceAgentOwnershipGuard(), s.updateResourceAccess)
 	r.GET("/namespaces/:namespaceName/groups", s.listAccessGroups)
 	r.PUT("/namespaces/:namespaceName/groups", s.updateAccessGroups)
 	r.GET("/namespaces/:namespaceName/requests", s.listAccessRequests)

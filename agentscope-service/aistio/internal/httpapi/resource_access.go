@@ -233,6 +233,9 @@ func (s *Server) listNamespaceResources(c *gin.Context) {
 	views := []gin.H{}
 	user := c.GetString("userId")
 	for _, r := range items {
+		if isAgentResourceKind(r.Kind) && s.consoleUserHidesBot(c, r.ID) {
+			continue
+		}
 		if !n.Decide(user, r.Key(), "discover").Allowed && !n.Decide(user, r.Key(), "manage").Allowed && !roleSet(c)["admin"] {
 			continue
 		}
@@ -251,6 +254,22 @@ func (s *Server) listNamespaceResources(c *gin.Context) {
 	}
 	c.JSON(200, gin.H{"items": views, "version": n.Version})
 }
+
+// isAgentResourceKind 覆盖命名空间资源目录中表示 Bot/Agent 的全部类型。
+func isAgentResourceKind(kind string) bool {
+	return kind == "agent" || kind == "managed-agent"
+}
+
+func (s *Server) consoleResourceAgentOwnershipGuard() gin.HandlerFunc {
+	return func(c *gin.Context) {
+		if isAgentResourceKind(c.Param("kind")) && s.consoleUserHidesBot(c, c.Param("resourceId")) {
+			c.AbortWithStatusJSON(404, ErrorResponse{Error: "not found"})
+			return
+		}
+		c.Next()
+	}
+}
+
 func (s *Server) getResourceAccess(c *gin.Context) {
 	n, ok := s.resourceNamespace(c)
 	if !ok {

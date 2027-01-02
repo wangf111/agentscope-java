@@ -812,6 +812,10 @@ public class HarnessAgentBuildService {
                             .registerTool(
                                     new io.agentscope.builder.web.contextopt.MainBotMemoryTools(
                                             mainBotToolClient, session.id()));
+                    agent.getToolkit()
+                            .registerTool(
+                                    new io.agentscope.builder.web.contextopt.MainBotReferenceTools(
+                                            mainBotToolClient, session.id()));
                 }
             }
             if (webResearchTools != null && webResearchTools.isEnabled()) {

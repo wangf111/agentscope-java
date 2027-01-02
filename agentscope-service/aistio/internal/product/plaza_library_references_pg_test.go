@@ -101,7 +101,11 @@ func TestLibraryMetaAndReferencesPG(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	agentID := "bot-lib-1"
+	agentID := uuid.NewString()
+	if _, err := srv.db.Pool.Exec(ctx, `INSERT INTO rt.agents (id, tenant, namespace, agent_key, display_name, owner_type, owner_ref, status, labels)
+		VALUES ($1::uuid,'default','default',$2,'lib bot','user','namespace:default:default','active',$3::jsonb)`, agentID, "k-"+agentID[:8], `{"plaza.visibility":"private","plaza.owner_id":"user-lib-1"}`); err != nil {
+		t.Fatalf("seed library bot: %v", err)
+	}
 
 	putJSON := func(method, path string, body any) *httptest.ResponseRecorder {
 		var buf bytes.Buffer
@@ -184,12 +188,7 @@ func TestLibraryMetaAndReferencesPG(t *testing.T) {
 	req.Header.Set("Authorization", "Bearer "+other)
 	w = httptest.NewRecorder()
 	r.ServeHTTP(w, req)
-	if w.Code != 200 {
-		t.Fatalf("other user get %d", w.Code)
-	}
-	var refs referencesDTO
-	_ = json.Unmarshal(w.Body.Bytes(), &refs)
-	if len(refs.Documents) != 0 || len(refs.Links) != 0 {
-		t.Fatalf("other user should not see refs: %#v", refs)
+	if w.Code != 404 {
+		t.Fatalf("other user get %d body %s", w.Code, w.Body.String())
 	}
 }

@@ -104,6 +104,14 @@ public final class MainBotToolRoutingMiddleware implements MiddlewareBase {
                 "创建")) {
             cats.add("bot");
         }
+        // 建 Bot 场景：用户常在同一句里要求挂参考资料或连接器，一并放出参考链接与连接器工具。
+        if (isBotCreationIntent(text)) {
+            cats.add("bot");
+            cats.add("connector");
+        }
+        if (containsAny(text, "参考资料", "参考链接", "参考文档", "链接", "网址")) {
+            cats.add("bot");
+        }
         if (containsAny(
                 text,
                 "连接器",
@@ -190,6 +198,19 @@ public final class MainBotToolRoutingMiddleware implements MiddlewareBase {
             cats.add("memory");
         }
         return cats;
+    }
+
+    static boolean isBotCreationIntent(String text) {
+        if (text == null || text.isBlank()) {
+            return false;
+        }
+        String lower = text.toLowerCase(Locale.ROOT);
+        boolean verb =
+                containsAny(
+                        lower, "新建", "创建", "建一个", "建个", "做一个", "做个", "搭一个", "搭个", "create",
+                        "build");
+        boolean noun = containsAny(lower, "bot", "机器人", "助手");
+        return verb && noun;
     }
 
     private static boolean containsAny(String text, String... needles) {

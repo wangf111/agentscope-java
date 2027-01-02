@@ -90,7 +90,19 @@ public final class BotManagementTools {
                     Map<String, Object> out = new LinkedHashMap<>();
                     out.put("ok", true);
                     out.put("bot", botOut);
-                    return MainBotToolResultText.toNaturalLanguage(MAPPER.writeValueAsString(out));
+                    String summary =
+                            MainBotToolResultText.toNaturalLanguage(MAPPER.writeValueAsString(out));
+                    String botId = bot.path("id").asText("").trim();
+                    if (botId.isEmpty()) {
+                        return summary;
+                    }
+                    // 附上新 Bot id，供后续 update_bot_rules / 参考资料 / 连接器工具精确定位，
+                    // 也供前端在对话中渲染「打开新 Bot」按钮。
+                    String base =
+                            summary.endsWith("。")
+                                    ? summary.substring(0, summary.length() - 1)
+                                    : summary;
+                    return base + "，Bot id：" + botId + "。";
                 }
                 String message = node.path("error").asText("");
                 if (message.isBlank()) {

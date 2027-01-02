@@ -17,6 +17,9 @@ import (
 const plazaMaxUploadBytes = 20 << 20
 
 func (s *Server) plazaPublicUploadFile(c *gin.Context) {
+	if s.plazaRejectHiddenPrivateBot(c, c.Param("agentId")) {
+		return
+	}
 	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, plazaMaxUploadBytes+1024)
 	file, header, err := c.Request.FormFile("file")
 	if err != nil {

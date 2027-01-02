@@ -30,6 +30,10 @@ func TestBotDelegationA2A_QueueClaimNoDoubleClaimAcrossInstances(t *testing.T) {
 		t.Fatal(err)
 	}
 	seedDelegationSession(t, s, sessID, userID, coordID, "1对1会话")
+	_, err = s.db.Pool.Exec(ctx, `UPDATE rt.agents SET labels = jsonb_build_object('plaza.visibility','private','plaza.owner_id',$1::text) WHERE id::text IN ($2,$3)`, userID, coordID, devID)
+	if err != nil {
+		t.Fatal(err)
+	}
 
 	w := delegationDo(t, s, http.MethodPost, "/api/internal/sessions/"+sessID+"/delegations", map[string]any{
 		"targetBotId": devID,
@@ -104,6 +108,10 @@ func TestBotDelegationA2A_ArtifactsCardVisibilityAndBackgroundApproval(t *testin
 		t.Fatal(err)
 	}
 	// Seed sys_prompt in agents for devID (which has empty description in rt.agents) to verify fallback.
+	_, err = s.db.Pool.Exec(ctx, `UPDATE rt.agents SET labels = jsonb_build_object('plaza.visibility','private','plaza.owner_id',$1::text) WHERE id::text IN ($2,$3)`, ownerID, coordID, devID)
+	if err != nil {
+		t.Fatal(err)
+	}
 	_, _ = s.db.Pool.Exec(ctx, `INSERT INTO agents (owner_id, agent_id, name, description, sys_prompt, model, max_iters, head_version, created_at, updated_at)
  VALUES ($1,$2,'Dev2','','负责编写 Python 代码和单元测试','default',10,1,$3,$3)
  ON CONFLICT (owner_id, agent_id) DO UPDATE SET sys_prompt=EXCLUDED.sys_prompt`, ownerID, devID, nowMillis())
@@ -235,6 +243,10 @@ func TestBotDelegationA2A_AuthorizeWakeNamespaceAndCrossUserDenied(t *testing.T)
 	if err != nil {
 		t.Fatal(err)
 	}
+	_, err = s.db.Pool.Exec(ctx, `UPDATE rt.agents SET labels = '{"plaza.visibility":"private","plaza.owner_id":"admin"}'::jsonb WHERE id::text=$1`, sharedBot)
+	if err != nil {
+		t.Fatal(err)
+	}
 
 	now := time.Now().UnixMilli()
 	_, err = s.db.Pool.Exec(ctx, `INSERT INTO sessions (session_id, owner_id, agent_id, environment_id, status, version, created_at, updated_at) VALUES
@@ -360,14 +372,15 @@ func TestBotDelegationA2A_WakeMaxAttemptsStopsAt5(t *testing.T) {
 
 	cw6 := delegationDo(t, s, http.MethodPost, "/api/internal/plaza/queue/claim", map[string]any{"lease_ms": 60000})
 	var claim6 struct {
-		Item *struct{ ID string `json:"id"` } `json:"item"`
+		Item *struct {
+			ID string `json:"id"`
+		} `json:"item"`
 	}
 	_ = json.Unmarshal(cw6.Body.Bytes(), &claim6)
 	if claim6.Item != nil && claim6.Item.ID == qid {
 		t.Fatalf("expected item %s to stop after max_attempts=5 dead_letter", qid)
 	}
 }
-
 
 func TestBotDelegationA2A_PublicBotDelegationsReturnsCoordinatorAndChildSteps(t *testing.T) {
 	s := delegationTestServer(t)

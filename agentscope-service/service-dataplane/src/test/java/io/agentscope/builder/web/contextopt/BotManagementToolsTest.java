@@ -27,6 +27,19 @@ class BotManagementToolsTest {
         assertFalse(created.contains("{"));
         assertTrue(created.contains("答疑"));
         assertEquals(List.of("sess-1|答疑|回答问题|"), calls);
+        assertTrue(created.contains("Bot id：ag-1"), created);
+        assertTrue(created.endsWith("。"), created);
+    }
+
+    @Test
+    void omitsBotIdWhenControlPlaneReturnsNone() {
+        BotManagementTools tools =
+                new BotManagementTools(
+                        "sess-1",
+                        (sid, name, desc, prompt) -> "{\"ok\":true,\"bot\":{\"name\":\"答疑\"}}");
+        String created = tools.createBot("答疑", null, null);
+        assertFalse(created.contains("Bot id"), created);
+        assertTrue(created.contains("答疑"), created);
     }
 
     @Test
@@ -111,6 +124,17 @@ class BotManagementToolsTest {
         assertTrue(prompt.contains("## 创建新 Bot"));
         assertTrue(prompt.contains("直接调用 create_bot"));
         assertTrue(prompt.contains("不要推辞"));
+        assertTrue(prompt.contains("立即创建"));
+        assertTrue(prompt.contains("非空的 system_prompt"));
+        assertTrue(prompt.contains("才简短追问一次用途"));
+        assertTrue(prompt.contains("Bot id"));
+        assertTrue(prompt.contains("update_bot_rules"));
+        assertTrue(prompt.contains("add_bot_reference_link"));
+        assertTrue(prompt.contains("先调用 list_global_connectors"));
+        assertTrue(prompt.contains("绝不编造连接器 ID"));
+        assertTrue(prompt.contains("「参考资料」页上传文档"));
+        assertTrue(prompt.contains("「打开新 Bot」按钮"));
+        assertFalse(prompt.contains("默认创建空白 Bot"));
         String again = middleware.onSystemPrompt(null, null, prompt).block();
         assertEquals(prompt, again, "guidance must not be appended twice");
     }

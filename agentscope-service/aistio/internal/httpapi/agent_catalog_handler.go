@@ -168,6 +168,30 @@ func (s *Server) registerExternalAgent(c *gin.Context) {
 	c.JSON(status, response)
 }
 
+func (s *Server) consoleAgentOwnershipGuard() gin.HandlerFunc {
+	return func(c *gin.Context) {
+		console, _ := c.Get(ctxConsoleAuth)
+		if console != true || s.product == nil {
+			c.Next()
+			return
+		}
+		agentID := strings.TrimSpace(c.Param("agentId"))
+		if agentID != "" && s.product.PlazaBotHiddenFromUser(c.Request.Context(), agentID, c.GetString("userId")) {
+			c.AbortWithStatusJSON(http.StatusNotFound, ErrorResponse{Error: "not found"})
+			return
+		}
+		c.Next()
+	}
+}
+
+func (s *Server) consoleUserHidesBot(c *gin.Context, agentID string) bool {
+	console, _ := c.Get(ctxConsoleAuth)
+	if console != true || s.product == nil || strings.TrimSpace(agentID) == "" {
+		return false
+	}
+	return s.product.PlazaBotHiddenFromUser(c.Request.Context(), agentID, c.GetString("userId"))
+}
+
 func (s *Server) listCatalogAgents(c *gin.Context) {
 	limit, _ := strconv.Atoi(c.Query("limit"))
 	tenant, namespace := c.Query("tenant"), c.Query("namespace")
@@ -184,6 +208,18 @@ func (s *Server) listCatalogAgents(c *gin.Context) {
 	if err != nil {
 		s.writeControlPlaneError(c, err)
 		return
+	}
+	console, _ := c.Get(ctxConsoleAuth)
+	if console == true && s.product != nil {
+		uid := c.GetString("userId")
+		filtered := agents[:0]
+		for _, agent := range agents {
+			if s.product.PlazaBotHiddenFromUser(c.Request.Context(), agent.ID.String(), uid) {
+				continue
+			}
+			filtered = append(filtered, agent)
+		}
+		agents = filtered
 	}
 	if a := accessFrom(c); a != nil {
 		filtered := agents[:0]

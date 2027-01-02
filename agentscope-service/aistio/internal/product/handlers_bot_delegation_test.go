@@ -197,6 +197,10 @@ func TestBotDelegationCreateGuardsAndCancel(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	_, err = s.db.Pool.Exec(ctx, `UPDATE rt.agents SET labels='{"plaza.visibility":"private","plaza.owner_id":"user-deleg-1"}'::jsonb WHERE id::text IN ('11111111-1111-1111-1111-111111111111','22222222-2222-2222-2222-222222222222')`)
+	if err != nil {
+		t.Fatal(err)
+	}
 
 	w = delegationDo(t, s, http.MethodPost, "/api/internal/sessions/"+sid+"/delegations", map[string]any{
 		"title": "并行派活",
@@ -297,6 +301,10 @@ func TestBotDelegationWakeOnceAndToken(t *testing.T) {
 	_, _ = s.db.Pool.Exec(ctx, `INSERT INTO rt.agents (id, tenant, namespace, agent_key, display_name, status)
  VALUES ('33333333-3333-3333-3333-333333333333','default','default','deleg-c','协作丙','active')
  ON CONFLICT (id) DO NOTHING`)
+	_, err := s.db.Pool.Exec(ctx, `UPDATE rt.agents SET labels='{"plaza.visibility":"private","plaza.owner_id":"user-deleg-2"}'::jsonb WHERE id::text='33333333-3333-3333-3333-333333333333'`)
+	if err != nil {
+		t.Fatal(err)
+	}
 
 	w := delegationDo(t, s, http.MethodPost, "/api/internal/sessions/"+sid+"/delegations", map[string]any{
 		"targetBotId": "33333333-3333-3333-3333-333333333333",
