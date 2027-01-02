@@ -527,6 +527,10 @@ func TestBotTemplateCenterClonePG(t *testing.T) {
 	expect(http.StatusNotFound, "bob", member, http.MethodPost, "/api/plaza/schedules", map[string]any{
 		"agent_id": authorBot, "cron_expression": "0 9 * * *", "prompt": "越权定时任务",
 	})
+	expect(http.StatusForbidden, "bob", member, http.MethodGet, "/api/plaza/admin/enterprise-roles", nil)
+	expect(http.StatusForbidden, "bob", member, http.MethodPut, "/api/plaza/admin/enterprise-roles/bob", map[string]any{"roles": []string{"admin"}})
+	expect(http.StatusOK, "boss", admin, http.MethodGet, "/api/plaza/admin/enterprise-roles", nil)
+	expect(http.StatusOK, "boss", admin, http.MethodPut, "/api/plaza/admin/enterprise-roles/bob", map[string]any{"roles": []string{"member"}, "granted_by": "author"})
 	verifyLegacyInternalRoutes(t, srv)
 
 	// 7. 审核接口仅管理员/审核员
