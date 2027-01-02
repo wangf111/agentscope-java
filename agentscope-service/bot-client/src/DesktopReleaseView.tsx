@@ -140,109 +140,12 @@ export function DesktopReleaseView({ onBack }: { onBack: () => void }) {
     pickFile(e.dataTransfer.files?.[0] || null);
   }
 
-  async function handlePublish(e: FormEvent) {
+  // 桌面客户端发版的上传接口已随旧适配层下线，暂不提供上传发布。
+  function handlePublish(e: FormEvent) {
     e.preventDefault();
-    setError("");
-    setNotice("");
-
-    if (!selectedFile) {
-      setError("请先选择要发布的 Windows .exe 安装包");
-      return;
-    }
-    if (!normalizedVersion || !SEMVER_RE.test(normalizedVersion)) {
-      setError("请填写合法的 SemVer 版本号（例如 0.2.0）");
-      return;
-    }
-
-    setUploading(true);
-    setUploadPercent(0);
-
-    try {
-      const result = await new Promise<DesktopReleaseListResponse>((resolve, reject) => {
-        const xhr = new XMLHttpRequest();
-        xhr.open("POST", "/bot-plaza/desktop-releases", true);
-        const token = getToken();
-        if (token) xhr.setRequestHeader("Authorization", `Bearer ${token}`);
-        xhr.setRequestHeader("Content-Type", "application/octet-stream");
-        xhr.setRequestHeader("X-Release-Version", normalizedVersion);
-        xhr.setRequestHeader("X-Release-Filename", encodeURIComponent(selectedFile.name));
-        if (releaseNotes.trim()) {
-          xhr.setRequestHeader("X-Release-Notes-Base64", encodeUtf8Base64(releaseNotes.trim()));
-        }
-
-        xhr.upload.onprogress = (evt) => {
-          if (evt.lengthComputable && evt.total > 0) {
-            setUploadPercent(Math.min(100, Math.round((evt.loaded / evt.total) * 100)));
-          }
-        };
-
-        xhr.onload = () => {
-          if (xhr.status >= 200 && xhr.status < 300) {
-            setUploadPercent(100);
-            try {
-              resolve(JSON.parse(xhr.responseText) as DesktopReleaseListResponse);
-            } catch {
-              reject(new Error("服务端返回数据格式异常"));
-            }
-          } else {
-            reject(new Error(extractErrorMessage(xhr.responseText, `发布失败（HTTP ${xhr.status}）`)));
-          }
-        };
-
-        xhr.onerror = () => reject(new Error("上传中断，请检查网络连接后重试"));
-        xhr.onabort = () => reject(new Error("上传已取消"));
-        xhr.send(selectedFile);
-      });
-
-      setData({
-        currentVersion: result.currentVersion,
-        updateFeedPath: result.updateFeedPath,
-        latestYmlReady: result.latestYmlReady,
-        releases: result.releases,
-      });
-      setSelectedFile(null);
-      setVersion("");
-      setReleaseNotes("");
-      if (fileInputRef.current) fileInputRef.current.value = "";
-      setNotice(`版本 v${normalizedVersion} 发布成功，桌面端将自动检测到新版本`);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "上传发布失败");
-    } finally {
-      setUploading(false);
-    }
   }
 
-  async function handleDelete(targetVersion: string) {
-    setDeletingVersion(targetVersion);
-    setError("");
-    setNotice("");
-    try {
-      const headers = new Headers();
-      const token = getToken();
-      if (token) headers.set("Authorization", `Bearer ${token}`);
-      const res = await fetch(`/bot-plaza/desktop-releases/${encodeURIComponent(targetVersion)}`, {
-        method: "DELETE",
-        headers,
-      });
-      if (!res.ok) {
-        const text = await res.text();
-        throw new Error(extractErrorMessage(text, `删除失败（HTTP ${res.status}）`));
-      }
-      const next = (await res.json()) as DesktopReleaseListResponse;
-      setData({
-        currentVersion: next.currentVersion,
-        updateFeedPath: next.updateFeedPath,
-        latestYmlReady: next.latestYmlReady,
-        releases: next.releases,
-      });
-      setConfirmDeleteVersion("");
-      setNotice(`已删除历史版本 v${targetVersion}`);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "删除历史版本失败");
-    } finally {
-      setDeletingVersion("");
-    }
-  }
+  // 桌面客户端发版的删除接口已随旧适配层下线，暂不提供删除。
 
   const releases = data?.releases || [];
   const currentVersion = data?.currentVersion || "";
@@ -308,15 +211,11 @@ export function DesktopReleaseView({ onBack }: { onBack: () => void }) {
             <span className="dr-card-hint">仅支持标准 Windows NSIS 安装包（.exe）</span>
           </div>
 
+          <div className="dr-alert dr-alert-unavailable" role="note">桌面客户端发版的上传与删除暂不可用，当前仅可查看已发布版本。</div>
+
           <form className="dr-form" onSubmit={handlePublish}>
             <div
               className={`dr-dropzone${dragActive ? " dr-dropzone-active" : ""}${selectedFile ? " dr-dropzone-selected" : ""}`}
-              onDragOver={(e) => {
-                e.preventDefault();
-                setDragActive(true);
-              }}
-              onDragLeave={() => setDragActive(false)}
-              onDrop={handleDrop}
             >
               <input
                 ref={fileInputRef}
@@ -324,7 +223,7 @@ export function DesktopReleaseView({ onBack }: { onBack: () => void }) {
                 className="dr-file-input"
                 type="file"
                 accept=".exe"
-                disabled={uploading}
+                disabled
                 onChange={handleFileChange}
               />
               {selectedFile ? (
@@ -334,7 +233,7 @@ export function DesktopReleaseView({ onBack }: { onBack: () => void }) {
                   <button
                     type="button"
                     className="dr-btn dr-btn-ghost dr-btn-sm"
-                    disabled={uploading}
+                    disabled
                     onClick={() => {
                       setSelectedFile(null);
                       if (fileInputRef.current) fileInputRef.current.value = "";
@@ -361,7 +260,7 @@ export function DesktopReleaseView({ onBack }: { onBack: () => void }) {
                   className={`dr-input${!versionValid ? " dr-input-invalid" : ""}`}
                   type="text"
                   placeholder="例如 0.2.0"
-                  disabled={uploading}
+                  disabled
                   value={version}
                   onChange={(e) => setVersion(e.target.value)}
                 />
@@ -379,7 +278,7 @@ export function DesktopReleaseView({ onBack }: { onBack: () => void }) {
                   className="dr-textarea"
                   rows={2}
                   placeholder="向员工展示本次更新的亮点或修复内容"
-                  disabled={uploading}
+                  disabled
                   value={releaseNotes}
                   onChange={(e) => setReleaseNotes(e.target.value)}
                 />
@@ -400,7 +299,7 @@ export function DesktopReleaseView({ onBack }: { onBack: () => void }) {
               <button
                 type="submit"
                 className="dr-btn dr-btn-primary"
-                disabled={uploading || !selectedFile || !normalizedVersion || !versionValid}
+                disabled
               >
                 {uploading ? `正在发布 (${uploadPercent}%)…` : "上传并发布"}
               </button>
@@ -456,30 +355,12 @@ export function DesktopReleaseView({ onBack }: { onBack: () => void }) {
                         <td className="dr-cell-nowrap">
                           {item.isCurrent ? (
                             <span className="dr-protected-label">线上生效中</span>
-                          ) : isConfirming ? (
-                            <div className="dr-inline-confirm">
-                              <button
-                                type="button"
-                                className="dr-btn dr-btn-danger dr-btn-sm"
-                                disabled={isDeleting}
-                                onClick={() => handleDelete(item.version)}
-                              >
-                                {isDeleting ? "删除中…" : "确认删除"}
-                              </button>
-                              <button
-                                type="button"
-                                className="dr-btn dr-btn-ghost dr-btn-sm"
-                                disabled={isDeleting}
-                                onClick={() => setConfirmDeleteVersion("")}
-                              >
-                                取消
-                              </button>
-                            </div>
                           ) : (
                             <button
                               type="button"
                               className="dr-btn dr-btn-ghost dr-btn-sm dr-btn-danger-text"
-                              onClick={() => setConfirmDeleteVersion(item.version)}
+                              disabled
+                              title="删除暂不可用"
                             >
                               删除
                             </button>

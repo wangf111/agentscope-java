@@ -343,16 +343,16 @@ export const api = {
     }),
   scheduleRuns: (id: string) => request<any>(`/schedule/${id}/runs`),
   scheduleDeliveryTargets: (id: string) =>
-    request<any>(`/schedule/${encodeURIComponent(id)}/delivery-targets`),
+    request<any>(`/api/plaza/automations/${encodeURIComponent(id)}/delivery-targets`),
   putScheduleDeliveryTargets: (id: string, targetIds: string[]) =>
-    request<any>(`/schedule/${encodeURIComponent(id)}/delivery-targets`, {
+    request<any>(`/api/plaza/automations/${encodeURIComponent(id)}/delivery-targets`, {
       method: "PUT",
       body: JSON.stringify({ targetIds }),
     }),
   scheduleDeliveryLogs: (id: string) =>
-    request<any>(`/schedule/${encodeURIComponent(id)}/delivery-logs`),
+    request<any>(`/api/plaza/automations/${encodeURIComponent(id)}/delivery-logs`),
   deliverScheduleBriefing: (id: string, body: Record<string, unknown> = {}) =>
-    request<any>(`/schedule/${encodeURIComponent(id)}/deliver-briefing`, {
+    request<any>(`/api/plaza/automations/${encodeURIComponent(id)}/deliver-briefing`, {
       method: "POST",
       body: JSON.stringify(body),
     }),
@@ -399,28 +399,26 @@ export const api = {
       method: "DELETE",
     }),
   dingtalkGroupTargets: (scope = "") =>
-    request<any>(`/api/dingtalk-group-targets${scope ? `?scope=${encodeURIComponent(scope)}` : ""}`),
+    request<any>(`/api/plaza/dingtalk-group-targets${scope ? `?scope=${encodeURIComponent(scope)}` : ""}`),
   createDingtalkGroupTarget: (body: Record<string, unknown>) =>
-    request<any>("/api/dingtalk-group-targets", {
+    request<any>("/api/plaza/dingtalk-group-targets", {
       method: "POST",
       body: JSON.stringify(body),
     }),
   updateDingtalkGroupTarget: (id: string, body: Record<string, unknown>) =>
-    request<any>(`/api/dingtalk-group-targets/${encodeURIComponent(id)}`, {
+    request<any>(`/api/plaza/dingtalk-group-targets/${encodeURIComponent(id)}`, {
       method: "PUT",
       body: JSON.stringify(body),
     }),
   deleteDingtalkGroupTarget: (id: string) =>
-    request<any>(`/api/dingtalk-group-targets/${encodeURIComponent(id)}`, {
+    request<any>(`/api/plaza/dingtalk-group-targets/${encodeURIComponent(id)}`, {
       method: "DELETE",
     }),
   testDingtalkGroupTarget: (id: string, message = "") =>
-    request<any>(`/api/dingtalk-group-targets/${encodeURIComponent(id)}/test`, {
+    request<any>(`/api/plaza/dingtalk-group-targets/${encodeURIComponent(id)}/test`, {
       method: "POST",
       body: JSON.stringify(message ? { message } : {}),
     }),
-  scheduleRun: (id: string, runId: string) =>
-    request<any>(`/schedule/${id}/runs/${runId}`),
   connectorTemplates: (includeUnpublished = false) =>
     request<any>(`/bot-plaza/connectors/templates${includeUnpublished ? "?includeUnpublished=true" : ""}`),
   createConnectorTemplate: (body: Record<string, unknown>) =>
@@ -527,11 +525,6 @@ export const api = {
     request<any>(`/bot-plaza/bots/${agentId}/channels`, {
       method: "POST",
       body: JSON.stringify({ type: "dingtalk", ...body }),
-    }),
-  patchBotChannel: (agentId: string, channelId: string, body: Record<string, unknown>) =>
-    request<any>(`/bot-plaza/bots/${agentId}/channels/${encodeURIComponent(channelId)}`, {
-      method: "PATCH",
-      body: JSON.stringify(body),
     }),
   deleteBotChannel: (agentId: string, channelId: string) =>
     request(`/bot-plaza/bots/${agentId}/channels/${encodeURIComponent(channelId)}`, {
@@ -837,8 +830,6 @@ export const api = {
     request<any>(`/bot-plaza/shared-kb/${encodeURIComponent(kbId)}/documents`),
   uploadSharedKbDocument: (kbId: string, payload: { fileName: string; contentBase64?: string; content?: string }) =>
     request<any>(`/bot-plaza/shared-kb/${encodeURIComponent(kbId)}/documents`, { method: "POST", body: JSON.stringify(payload) }),
-  previewSharedKbDocument: (kbId: string, docId: string) =>
-    request<any>(`/bot-plaza/shared-kb/${encodeURIComponent(kbId)}/documents/${encodeURIComponent(docId)}/preview`),
   deleteSharedKbDocument: (kbId: string, docId: string) =>
     request<any>(`/bot-plaza/shared-kb/${encodeURIComponent(kbId)}/documents/${encodeURIComponent(docId)}`, { method: "DELETE" }),
   listBotSharedKbs: (agentId: string) =>
