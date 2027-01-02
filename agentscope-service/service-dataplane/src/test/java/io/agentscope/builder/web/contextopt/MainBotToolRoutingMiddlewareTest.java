@@ -67,4 +67,38 @@ class MainBotToolRoutingMiddlewareTest {
         assertTrue(MainBotToolClient.containsSuspectedSecret("sk-1234567890abcdef"));
         assertFalse(MainBotToolClient.containsSuspectedSecret("测试连接器名称"));
     }
+
+    @Test
+    void botCreationIntentExposesConnectorAndReferenceTools() {
+        Set<String> cats = MainBotToolRoutingMiddleware.detectCategories("帮我建个周报助手，挂上知识库连接器");
+        assertTrue(cats.contains("bot"));
+        assertTrue(cats.contains("connector"));
+        assertTrue(MainBotToolRoutingMiddleware.isBotCreationIntent("帮我建个周报助手"));
+        assertFalse(MainBotToolRoutingMiddleware.isBotCreationIntent("帮我删除那个测试 Bot"));
+        assertTrue(MainBotToolRoutingMiddleware.detectCategories("把这个链接作为参考资料").contains("bot"));
+
+        List<ToolSchema> all =
+                List.of(
+                        schema("create_bot"),
+                        schema("update_bot_rules"),
+                        schema("add_bot_reference_link"),
+                        schema("list_global_connectors"),
+                        schema("set_bot_connector_allowlist"),
+                        schema("update_enterprise_channel"));
+        List<String> names =
+                MainBotToolRoutingMiddleware.filterTools(
+                                all, MainBotToolRoutingMiddleware.detectCategories("帮我建个周报助手"))
+                        .stream()
+                        .map(ToolSchema::getName)
+                        .toList();
+        assertTrue(names.contains("create_bot"));
+        assertTrue(names.contains("update_bot_rules"));
+        assertTrue(names.contains("add_bot_reference_link"));
+        assertTrue(names.contains("list_global_connectors"));
+        assertTrue(names.contains("set_bot_connector_allowlist"));
+        assertFalse(names.contains("update_enterprise_channel"));
+        assertEquals(
+                "bot",
+                MainBotToolMetadata.lookup("add_bot_reference_link").orElseThrow().category());
+    }
 }

@@ -109,6 +109,7 @@ import {
 } from "./assistantBubbles";
 import { groupFaces } from "./groupAvatar";
 import { GroupAvatar, Sidebar, type View } from "./Sidebar";
+import { createdBotAvailability, createdBotsFromContent } from "./createdBot";
 import { BotAvatar } from "./BotFace";
 import { BotAvatarPicker } from "./BotFacePicker";
 import { encodeBotAvatar, resolveBotAvatar, type BotAvatarSpec } from "./botAvatarSpec";
@@ -1743,6 +1744,33 @@ function BotChat({
                       _meta={tool._meta}
                     />
                   ))}
+                  {!suppressBubble
+                    ? createdBotsFromContent(msg.content).map((created) => {
+                        const state = createdBotAvailability(created, home?.bots);
+                        const label = state.name || created.name || "新 Bot";
+                        return (
+                          <div className="created-bot-card" key={`${msg.id || index}-created-${created.id}`} data-testid="created-bot-card">
+                            <div className="created-bot-card-copy">
+                              <strong>{label}</strong>
+                              <span>{state.available ? "已创建，可立即开始对话" : "该 Bot 已删除，无法打开"}</span>
+                            </div>
+                            {state.available ? (
+                              <button
+                                type="button"
+                                className="created-bot-open"
+                                onClick={() => onOpenBot && onOpenBot(created.id)}
+                              >
+                                打开新 Bot
+                              </button>
+                            ) : (
+                              <button type="button" className="created-bot-open" disabled>
+                                打开新 Bot
+                              </button>
+                            )}
+                          </div>
+                        );
+                      })
+                    : null}
                 </div>
               )}
             </div>
