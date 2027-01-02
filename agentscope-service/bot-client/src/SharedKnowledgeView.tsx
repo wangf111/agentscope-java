@@ -23,7 +23,6 @@ export function SharedKnowledgeView({
   const [scopeFilter, setScopeFilter] = useState<"all" | SharedKbScope>("all");
   const [selectedId, setSelectedId] = useState("");
   const [docs, setDocs] = useState<SharedKnowledgeDocument[]>([]);
-  const [preview, setPreview] = useState<{ name: string; content: string; truncated?: boolean } | null>(null);
   const [loading, setLoading] = useState(true);
   const [uploading, setUploading] = useState(false);
   const [error, setError] = useState("");
@@ -71,7 +70,6 @@ export function SharedKnowledgeView({
   }, []);
 
   useEffect(() => {
-    setPreview(null);
     if (!selectedId) {
       setDocs([]);
       return;
@@ -170,17 +168,6 @@ export function SharedKnowledgeView({
     }
   };
 
-  const handlePreview = async (doc: SharedKnowledgeDocument) => {
-    if (!selectedKb) return;
-    setError("");
-    try {
-      const resp = await api.previewSharedKbDocument(selectedKb.id, doc.id);
-      setPreview({ name: resp.originalName || doc.originalName, content: resp.content || "", truncated: resp.truncated });
-    } catch (err: any) {
-      setError(err?.message || "预览文档失败");
-    }
-  };
-
   const handleConfirmDelete = async () => {
     if (!confirmDelete) return;
     setError("");
@@ -194,7 +181,6 @@ export function SharedKnowledgeView({
         await api.deleteSharedKbDocument(confirmDelete.kbId, confirmDelete.doc.id);
         setNotice(`已删除文档「${confirmDelete.doc.originalName}」`);
         setConfirmDelete(null);
-        if (preview?.name === confirmDelete.doc.originalName) setPreview(null);
         const resp = await api.listSharedKbDocuments(confirmDelete.kbId);
         setDocs(Array.isArray(resp?.items) ? resp.items : []);
         await loadKbs(confirmDelete.kbId);
@@ -312,6 +298,8 @@ export function SharedKnowledgeView({
                 {docs.length === 0 ? (
                   <div className="tk-empty">该资料库尚未上传文档。</div>
                 ) : (
+                  <>
+                  <div className="tk-preview-unavailable muted" role="note">文档预览暂不可用。</div>
                   <div className="tk-doc-list">
                     {docs.map((doc) => (
                       <div className="tk-doc-row" key={doc.id}>
@@ -322,7 +310,15 @@ export function SharedKnowledgeView({
                           </span>
                         </div>
                         <div className="tk-action-group">
-                          <button type="button" className="tk-btn-soft" onClick={() => handlePreview(doc)}>预览</button>
+                          <button
+                            type="button"
+                            className="tk-btn-soft"
+                            disabled
+                            title="文档预览暂不可用"
+                            aria-label={`预览 ${doc.originalName}（暂不可用）`}
+                          >
+                            预览
+                          </button>
                           {canManageSelected ? (
                             <button
                               type="button"
@@ -336,17 +332,8 @@ export function SharedKnowledgeView({
                       </div>
                     ))}
                   </div>
+                  </>
                 )}
-
-                {preview ? (
-                  <div className="tk-preview-box">
-                    <div className="tk-preview-head">
-                      <span>文档预览：{preview.name}{preview.truncated ? "（已截断显示）" : ""}</span>
-                      <button type="button" className="tk-btn-soft" onClick={() => setPreview(null)}>关闭预览</button>
-                    </div>
-                    <pre className="tk-preview-pre">{preview.content}</pre>
-                  </div>
-                ) : null}
               </section>
             ) : null}
           </div>

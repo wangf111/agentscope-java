@@ -418,7 +418,7 @@ export function BotPlazaPortalView({
     try {
       const token = getToken();
       const resp = await fetch(
-        `/bot-plaza/portal/listings/${encodeURIComponent(listing.listing_id)}/export`,
+        `/api/plaza/portal/listings/${encodeURIComponent(listing.listing_id)}/export`,
         {
           headers: token ? { Authorization: `Bearer ${token}` } : {},
         },
