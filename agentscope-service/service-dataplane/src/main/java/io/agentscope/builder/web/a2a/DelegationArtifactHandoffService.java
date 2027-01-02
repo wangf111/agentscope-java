@@ -234,6 +234,19 @@ public class DelegationArtifactHandoffService {
             String scopeSessionId,
             Map<String, String> beforeSnapshot,
             String botId) {
+        return collectAndUploadArtifacts(
+                delegationId, stepId, ownerId, scopeSessionId, beforeSnapshot, botId, "");
+    }
+
+    public List<String> collectAndUploadArtifacts(
+            String delegationId,
+            String stepId,
+            String ownerId,
+            String scopeSessionId,
+            Map<String, String> beforeSnapshot,
+            String botId,
+            String relPathPrefix) {
+        final String normalizedPrefix = normalizeRelPathPrefix(relPathPrefix);
         List<String> uploaded = new ArrayList<>();
         Path root = workspacePaths.resolveSessionDataPath(ownerId, scopeSessionId);
         if (!Files.isDirectory(root)) return uploaded;
@@ -270,20 +283,21 @@ public class DelegationArtifactHandoffService {
                             String b64 = Base64.getEncoder().encodeToString(bytes);
                             Map<String, Object> item = new LinkedHashMap<>();
                             item.put("filename", file.getFileName().toString());
-                            item.put("relPath", cleanRel);
+                            String targetRel = applyRelPathPrefix(normalizedPrefix, cleanRel);
+                            item.put("relPath", targetRel);
                             item.put(
                                     "contentType", guessContentType(file.getFileName().toString()));
                             item.put("contentBase64", b64);
                             item.put("sha256", sha);
                             items.add(item);
-                            uploaded.add(cleanRel);
+                            uploaded.add(targetRel);
                         } catch (IOException ignored) {
                             // Skip unreadable file
                         }
                     };
             walkFiles(root, sessionVisitor);
         }
-        collectExtraRootArtifacts(botId, beforeSnapshot, items, uploaded);
+        collectExtraRootArtifacts(botId, beforeSnapshot, normalizedPrefix, items, uploaded);
         if (items.isEmpty()) return uploaded;
         Map<String, Object> body = new LinkedHashMap<>();
         body.put("stepId", stepId);
@@ -323,6 +337,7 @@ public class DelegationArtifactHandoffService {
     private void collectExtraRootArtifacts(
             String botId,
             Map<String, String> beforeSnapshot,
+            String normalizedPrefix,
             List<Map<String, Object>> items,
             List<String> uploaded) {
         int idx = 0;
@@ -347,7 +362,10 @@ public class DelegationArtifactHandoffService {
                             if (beforeSnapshot != null && sig.equals(beforeSnapshot.get(key)))
                                 return;
                             byte[] bytes = Files.readAllBytes(normalized);
-                            String outRel = "deliverables/extra-" + rootIndex + "/" + relStr;
+                            String outRel =
+                                    applyRelPathPrefix(
+                                            normalizedPrefix,
+                                            "deliverables/extra-" + rootIndex + "/" + relStr);
                             Map<String, Object> item = new LinkedHashMap<>();
                             item.put("filename", normalized.getFileName().toString());
                             item.put("relPath", outRel);
@@ -445,5 +463,23 @@ public class DelegationArtifactHandoffService {
         if (lower.endsWith(".java")) return "text/x-java-source";
         if (lower.endsWith(".go")) return "text/x-go";
         return "application/octet-stream";
+    }
+
+    static String normalizeRelPathPrefix(String prefix) {
+        if (prefix == null) return "";
+        String cleaned = prefix.trim().replace('\\', '/').replaceAll("^/+|/+$", "");
+        if (cleaned.isEmpty() || cleaned.contains("..")) {
+            return "";
+        }
+        return cleaned;
+    }
+
+    static String applyRelPathPrefix(String normalizedPrefix, String relPath) {
+        if (relPath == null || relPath.isBlank()) return "";
+        if (normalizedPrefix == null || normalizedPrefix.isBlank()) return relPath;
+        if (relPath.equals(normalizedPrefix) || relPath.startsWith(normalizedPrefix + "/")) {
+            return relPath;
+        }
+        return normalizedPrefix + "/" + relPath;
     }
 }

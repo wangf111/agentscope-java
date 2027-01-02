@@ -75,6 +75,7 @@ func (s *Server) registerPlazaPublic(r gin.IRouter) {
 		p.POST("/bots/:agentId/evolution/rollback", s.plazaRollbackEvolutionVersion)
 		p.GET("/bots/:agentId/delegations", s.plazaPublicBotDelegations)
 		p.POST("/delegations/:id/cancel", s.plazaPublicCancelDelegation)
+		p.POST("/delegations/:id/resume", s.plazaPublicResumeDelegation)
 		p.GET("/admin/enterprise-roles", s.plazaPublicListEnterpriseUsers)
 		p.PUT("/admin/enterprise-roles/:userId", s.plazaPublicPutEnterpriseRoles)
 		p.GET("/schedules", s.plazaPublicListSchedules)

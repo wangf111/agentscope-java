@@ -238,6 +238,8 @@ export const api = {
     ),
   cancelDelegation: (delegationId: string) =>
     request<any>(`/bot-plaza/delegations/${encodeURIComponent(delegationId)}/cancel`, { method: "POST", body: "{}" }),
+  resumeDelegation: (delegationId: string) =>
+    request<any>(`/bot-plaza/delegations/${encodeURIComponent(delegationId)}/resume`, { method: "POST", body: "{}" }),
   messages: async (sessionId: string, _agentId: string) => {
     const events = await loadAllSessionEvents(sessionId, (path) => request<any>(path));
     let lastSeq = 0;

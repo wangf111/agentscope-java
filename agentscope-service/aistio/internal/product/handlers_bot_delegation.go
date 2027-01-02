@@ -80,6 +80,8 @@ func (s *Server) registerBotDelegations(r gin.IRouter) {
 	p.POST("/delegations/:id/maybe-wake", s.plazaMaybeWakeDelegation)
 	p.PATCH("/delegation-steps/:id", s.plazaPatchDelegationStep)
 	p.POST("/delegations/:id/cancel", s.plazaCancelDelegationByID)
+	p.POST("/delegations/:id/resume", s.plazaResumeDelegationByID)
+	p.POST("/delegations/recover-orphans", s.plazaRecoverOrphanDelegationSteps)
 	s.registerBotDelegationA2A(r)
 }
 
@@ -133,6 +135,7 @@ type delegationRow struct {
 	CreatedAt        time.Time  `json:"createdAt"`
 	UpdatedAt        time.Time  `json:"updatedAt"`
 	CompletedAt      *time.Time `json:"completedAt,omitempty"`
+	Resumable        bool       `json:"resumable"`
 	Steps            []stepRow  `json:"steps"`
 }
 
@@ -193,6 +196,7 @@ func (s *Server) loadDelegation(ctx context.Context, id string) (delegationRow, 
 		return d, err
 	}
 	d.Steps = steps
+	d.Resumable = isDelegationResumable(d)
 	return d, nil
 }
 
@@ -561,7 +565,7 @@ func (s *Server) internalCreateDelegation(c *gin.Context) {
 		qid := "q_" + plazaNewID()[:16]
 		_, err = tx.Exec(ctx, `INSERT INTO cp.plaza_dispatch_queue
  (id, kind, partition_key, user_id, target_bot_id, payload_json, status, attempts, max_attempts, next_run_at)
- VALUES ($1,'delegation_step',$2,$3,$4,$5::jsonb,'pending',0,8,NOW())`,
+ VALUES ($1,'delegation_step',$2,$3,$4,$5::jsonb,'pending',0,3,NOW())`,
 			qid, "deleg-step:"+stepID, userID, t.botID(), string(payload))
 		if err != nil {
 			writeErr(c, http.StatusInternalServerError, err.Error())
@@ -604,6 +608,7 @@ func (s *Server) listDelegations(ctx context.Context, where string, args ...any)
 			return nil, err
 		}
 		out[i].Steps = steps
+		out[i].Resumable = isDelegationResumable(out[i])
 	}
 	return out, nil
 }
@@ -917,4 +922,232 @@ func (s *Server) plazaCancelDelegationByID(c *gin.Context) {
 		return
 	}
 	c.JSON(http.StatusOK, gin.H{"delegation": d, "scopeSessionIds": scopes})
+}
+
+var errNotResumable = errors.New("delegation not resumable")
+
+func isDelegationResumable(d delegationRow) bool {
+	if d.CancelRequested || d.Status == "cancelled" {
+		return false
+	}
+	if d.Status == "queued" || d.Status == "running" || d.Status == "waking" || d.Status == "completed" {
+		return false
+	}
+	if d.Status == "failed" || d.Status == "interrupted" {
+		return true
+	}
+	for _, st := range d.Steps {
+		if st.Status == "failed" || st.Status == "interrupted" {
+			return true
+		}
+	}
+	return false
+}
+
+func (s *Server) resumeDelegation(ctx context.Context, id, expectUser string) (delegationRow, []string, error) {
+	id = strings.TrimSpace(id)
+	tx, err := s.db.Pool.Begin(ctx)
+	if err != nil {
+		return delegationRow{}, nil, err
+	}
+	defer tx.Rollback(ctx)
+
+	var d delegationRow
+	err = tx.QueryRow(ctx, delegationSelect+` WHERE id=$1 FOR UPDATE`, id).Scan(
+		&d.ID, &d.ChainID, &d.UserID, &d.CoordinatorBotID, &d.OriginSessionID, &d.OriginChatID, &d.Title,
+		&d.Status, &d.Stage, &d.RoundNo, &d.MaxRounds, &d.CancelRequested, &d.WakeState, &d.ErrorMessage, &d.Summary,
+		&d.CreatedAt, &d.UpdatedAt, &d.CompletedAt,
+	)
+	if err != nil {
+		return delegationRow{}, nil, err
+	}
+	if expectUser != "" && strings.TrimSpace(d.UserID) != strings.TrimSpace(expectUser) {
+		return delegationRow{}, nil, errForbidden
+	}
+	if d.CancelRequested || d.Status == "cancelled" || d.Status == "queued" || d.Status == "running" || d.Status == "waking" || d.Status == "completed" {
+		return delegationRow{}, nil, errNotResumable
+	}
+
+	rows, err := tx.Query(ctx, `SELECT id, seq, target_bot_id, status, scope_session_id
+ FROM cp.bot_delegation_steps WHERE delegation_id=$1 ORDER BY seq`, id)
+	if err != nil {
+		return delegationRow{}, nil, err
+	}
+	type stepResumeInfo struct {
+		id, targetBotID, status, scopeSessionID string
+		seq                                     int
+	}
+	var allSteps []stepResumeInfo
+	for rows.Next() {
+		var st stepResumeInfo
+		if err := rows.Scan(&st.id, &st.seq, &st.targetBotID, &st.status, &st.scopeSessionID); err != nil {
+			rows.Close()
+			return delegationRow{}, nil, err
+		}
+		allSteps = append(allSteps, st)
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return delegationRow{}, nil, err
+	}
+
+	resumedStepIDs := []string{}
+	for _, st := range allSteps {
+		if st.status == "completed" {
+			continue
+		}
+		if _, err := tx.Exec(ctx, `UPDATE cp.bot_delegation_steps
+ SET status='queued', error_message='', ended_at=NULL, updated_at=NOW()
+ WHERE id=$1`, st.id); err != nil {
+			return delegationRow{}, nil, err
+		}
+		_, _ = tx.Exec(ctx, `UPDATE cp.plaza_dispatch_queue
+ SET status='canceled', updated_at=NOW()
+ WHERE kind='delegation_step' AND status IN ('pending','running') AND payload_json->>'step_id'=$1`, st.id)
+
+		payload, _ := json.Marshal(map[string]any{
+			"delegation_id": id,
+			"step_id":       st.id,
+			"user_id":       d.UserID,
+			"target_bot_id": st.targetBotID,
+			"seq":           st.seq,
+			"resume":        true,
+		})
+		qid := "q_" + plazaNewID()[:16]
+		if _, err := tx.Exec(ctx, `INSERT INTO cp.plaza_dispatch_queue
+ (id, kind, partition_key, user_id, target_bot_id, payload_json, status, attempts, max_attempts, next_run_at)
+ VALUES ($1,'delegation_step',$2,$3,$4,$5::jsonb,'pending',0,3,NOW())`,
+			qid, "deleg-step:"+st.id, d.UserID, st.targetBotID, string(payload)); err != nil {
+			return delegationRow{}, nil, err
+		}
+		resumedStepIDs = append(resumedStepIDs, st.id)
+	}
+
+	if len(resumedStepIDs) > 0 {
+		if _, err := tx.Exec(ctx, `UPDATE cp.bot_delegations
+ SET status='queued', wake_state='none', error_message='', completed_at=NULL, updated_at=NOW()
+ WHERE id=$1`, id); err != nil {
+			return delegationRow{}, nil, err
+		}
+	} else {
+		// All steps already completed; re-enqueue coordinator wake so results are consolidated.
+		_, _ = tx.Exec(ctx, `UPDATE cp.plaza_dispatch_queue
+ SET status='canceled', updated_at=NOW()
+ WHERE kind='delegation_wake' AND status IN ('pending','running') AND payload_json->>'delegation_id'=$1`, id)
+		payload, _ := json.Marshal(map[string]any{
+			"delegation_id":     id,
+			"user_id":           d.UserID,
+			"origin_session_id": d.OriginSessionID,
+		})
+		qid := "q_" + plazaNewID()[:16]
+		if _, err := tx.Exec(ctx, `INSERT INTO cp.plaza_dispatch_queue
+ (id, kind, partition_key, user_id, payload_json, status, attempts, max_attempts, next_run_at)
+ VALUES ($1,'delegation_wake',$2,$3,$4::jsonb,'pending',0,5,NOW())`,
+			qid, "deleg-wake:"+d.OriginSessionID, d.UserID, string(payload)); err != nil {
+			return delegationRow{}, nil, err
+		}
+		if _, err := tx.Exec(ctx, `UPDATE cp.bot_delegations
+ SET status='waking', wake_state='pending', error_message='', completed_at=NULL, updated_at=NOW()
+ WHERE id=$1`, id); err != nil {
+			return delegationRow{}, nil, err
+		}
+	}
+
+	if err := tx.Commit(ctx); err != nil {
+		return delegationRow{}, nil, err
+	}
+	reloaded, err := s.loadDelegation(ctx, id)
+	return reloaded, resumedStepIDs, err
+}
+
+func (s *Server) plazaResumeDelegationByID(c *gin.Context) {
+	var body struct {
+		UserID string `json:"user_id"`
+	}
+	_ = c.ShouldBindJSON(&body)
+	d, resumed, err := s.resumeDelegation(c.Request.Context(), c.Param("id"), strings.TrimSpace(body.UserID))
+	if errors.Is(err, errForbidden) {
+		writeErr(c, http.StatusForbidden, "无权续跑该派活")
+		return
+	}
+	if errors.Is(err, errNotResumable) {
+		writeErr(c, http.StatusConflict, "当前状态不支持续跑")
+		return
+	}
+	if errors.Is(err, pgx.ErrNoRows) {
+		writeErr(c, http.StatusNotFound, "delegation not found")
+		return
+	}
+	if err != nil {
+		writeErr(c, http.StatusInternalServerError, err.Error())
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"delegation": d, "resumedStepIds": resumed})
+}
+
+// plazaRecoverOrphanDelegationSteps marks any step stuck in 'running' whose queue job has
+// already finished/dead-lettered/disappeared as 'interrupted' so it never hangs forever.
+func (s *Server) plazaRecoverOrphanDelegationSteps(c *gin.Context) {
+	ctx := c.Request.Context()
+	rows, err := s.db.Pool.Query(ctx, `
+SELECT st.id, st.delegation_id
+FROM cp.bot_delegation_steps st
+JOIN cp.bot_delegations d ON d.id = st.delegation_id
+WHERE st.status = 'running'
+  AND d.cancel_requested = FALSE
+  AND d.status NOT IN ('cancelled', 'completed')
+  AND NOT EXISTS (
+    SELECT 1 FROM cp.plaza_dispatch_queue q
+    WHERE q.kind = 'delegation_step'
+      AND q.payload_json->>'step_id' = st.id
+      AND q.status IN ('pending', 'running')
+  )`)
+	if err != nil {
+		writeErr(c, http.StatusInternalServerError, err.Error())
+		return
+	}
+	type orphanRow struct{ stepID, delegID string }
+	var orphans []orphanRow
+	for rows.Next() {
+		var o orphanRow
+		if err := rows.Scan(&o.stepID, &o.delegID); err == nil {
+			orphans = append(orphans, o)
+		}
+	}
+	rows.Close()
+
+	recoveredSteps := make([]string, 0, len(orphans))
+	affectedDelegs := map[string]struct{}{}
+	for _, o := range orphans {
+		tag, err := s.db.Pool.Exec(ctx, `UPDATE cp.bot_delegation_steps
+ SET status='interrupted',
+     error_message=CASE WHEN error_message='' THEN '执行进程异常中断，已保留进度，可点击续跑继续' ELSE error_message END,
+     ended_at=COALESCE(ended_at, NOW()),
+     updated_at=NOW()
+ WHERE id=$1 AND status='running'`, o.stepID)
+		if err == nil && tag.RowsAffected() > 0 {
+			recoveredSteps = append(recoveredSteps, o.stepID)
+			affectedDelegs[o.delegID] = struct{}{}
+		}
+	}
+
+	recoveredDelegs := make([]string, 0, len(affectedDelegs))
+	for delegID := range affectedDelegs {
+		var active int
+		if err := s.db.Pool.QueryRow(ctx, `SELECT COUNT(*) FROM cp.bot_delegation_steps
+ WHERE delegation_id=$1 AND status IN ('queued','running')`, delegID).Scan(&active); err == nil && active == 0 {
+			tag, err := s.db.Pool.Exec(ctx, `UPDATE cp.bot_delegations
+ SET status='interrupted',
+     error_message=CASE WHEN error_message='' THEN '部分子任务因服务中断未完成，可点击续跑继续' ELSE error_message END,
+     updated_at=NOW()
+ WHERE id=$1 AND status IN ('queued','running') AND cancel_requested=FALSE`, delegID)
+			if err == nil && tag.RowsAffected() > 0 {
+				recoveredDelegs = append(recoveredDelegs, delegID)
+			}
+		}
+	}
+	c.JSON(http.StatusOK, gin.H{
+		"recoveredSteps":       recoveredSteps,
+		"recoveredDelegations": recoveredDelegs,
+	})
 }
