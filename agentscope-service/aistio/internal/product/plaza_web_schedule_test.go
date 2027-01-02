@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"strings"
 	"sync"
@@ -14,7 +15,10 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 	controlmodel "github.com/spring-ai-alibaba/aistio/internal/controlplane/model"
+	"github.com/spring-ai-alibaba/aistio/internal/store"
+	_ "github.com/spring-ai-alibaba/aistio/internal/store/postgres"
 )
 
 type mockAutomationServer struct {
@@ -477,54 +481,117 @@ func TestWriteAutomationRunToWebSessionPG(t *testing.T) {
 		t.Skip("AISTIO_TEST_POSTGRES_DSN not set")
 	}
 	ctx := context.Background()
-	srv, err := Open(ctx, Config{DSN: dsn, JWTSecret: "test-jwt-secret-for-isolated-pg-unit-test-0001", WorkspaceRoot: t.TempDir()})
+	u, err := url.Parse(dsn)
+	if err != nil || (u.Scheme != "postgres" && u.Scheme != "postgresql") {
+		t.Fatal("test DSN must be a PostgreSQL URL")
+	}
+	admin, err := pgx.Connect(ctx, dsn)
+	if err != nil {
+		t.Fatalf("connect test postgres: %v", err)
+	}
+	t.Cleanup(func() { _ = admin.Close(context.Background()) })
+
+	// Other product tests install partial runtime fixtures in the shared database.
+	// A dedicated database keeps this test on the real migrated schema and isolated.
+	dbName := "schedule_writeback_" + strings.ReplaceAll(uuid.NewString(), "-", "")
+	quotedDB := pgx.Identifier{dbName}.Sanitize()
+	if _, err := admin.Exec(ctx, "CREATE DATABASE "+quotedDB); err != nil {
+		t.Fatalf("create isolated test database: %v", err)
+	}
+	t.Cleanup(func() {
+		if _, err := admin.Exec(context.Background(), "DROP DATABASE "+quotedDB+" WITH (FORCE)"); err != nil {
+			t.Errorf("drop isolated test database: %v", err)
+		}
+	})
+	u.Path = "/" + dbName
+	q := u.Query()
+	q.Set("search_path", "public")
+	u.RawQuery = q.Encode()
+	productDSN := u.String()
+
+	initConn, err := pgx.Connect(ctx, productDSN)
+	if err != nil {
+		t.Fatalf("connect isolated test database: %v", err)
+	}
+	_, err = initConn.Exec(ctx, "CREATE SCHEMA rt")
+	_ = initConn.Close(ctx)
+	if err != nil {
+		t.Fatalf("create runtime schema: %v", err)
+	}
+
+	q.Set("search_path", "rt")
+	u.RawQuery = q.Encode()
+	runtimeDSN := u.String()
+	st, err := store.Open(ctx, store.Config{Driver: store.DriverPostgres, PostgresDSN: runtimeDSN})
+	if err != nil {
+		t.Fatalf("migrate runtime store: %v", err)
+	}
+	t.Cleanup(func() { _ = st.Close() })
+
+	srv, err := Open(ctx, Config{DSN: productDSN, JWTSecret: "test-jwt-secret-for-isolated-pg-unit-test-0001", WorkspaceRoot: t.TempDir()})
 	if err != nil {
 		t.Fatalf("open product server: %v", err)
 	}
-	defer srv.Close()
+	t.Cleanup(srv.Close)
 
-	// Ensure minimal rt schema tables exist for isolated PG test
-	ddl := []string{
-		"CREATE SCHEMA IF NOT EXISTS rt",
-		"CREATE TABLE IF NOT EXISTS rt.sessions (id UUID PRIMARY KEY, tenant TEXT NOT NULL DEFAULT 'default', session_id TEXT NOT NULL DEFAULT '', agent_name TEXT NOT NULL DEFAULT '', namespace TEXT NOT NULL DEFAULT 'default', created_at TIMESTAMPTZ NOT NULL DEFAULT now(), updated_at TIMESTAMPTZ NOT NULL DEFAULT now())",
-		"CREATE TABLE IF NOT EXISTS rt.chat_conversations (id UUID PRIMARY KEY, tenant TEXT NOT NULL, namespace TEXT NOT NULL, creator_ref TEXT NOT NULL, agent_id UUID NOT NULL, agent_name TEXT NOT NULL, session_fk UUID NOT NULL REFERENCES rt.sessions(id) ON DELETE CASCADE, runtime_session_id TEXT NOT NULL DEFAULT '', title TEXT NOT NULL DEFAULT '', status TEXT NOT NULL DEFAULT 'active', created_at TIMESTAMPTZ NOT NULL DEFAULT now(), updated_at TIMESTAMPTZ NOT NULL DEFAULT now())",
-		"CREATE TABLE IF NOT EXISTS rt.session_events (id UUID PRIMARY KEY DEFAULT gen_random_uuid(), session_fk UUID NOT NULL REFERENCES rt.sessions(id) ON DELETE CASCADE, seq INT NOT NULL, event_type TEXT NOT NULL, role TEXT, content TEXT, tool_name TEXT, tool_input JSONB, tool_output TEXT, tokens_in INT, tokens_out INT, duration_ms INT, framework_meta JSONB, occurred_at TIMESTAMPTZ NOT NULL DEFAULT now(), UNIQUE (session_fk, seq))",
+	var idType string
+	if err := srv.db.Pool.QueryRow(ctx,
+		"SELECT data_type FROM information_schema.columns WHERE table_schema='rt' AND table_name='session_events' AND column_name='id'",
+	).Scan(&idType); err != nil {
+		t.Fatalf("inspect migrated session_events: %v", err)
 	}
-	for _, q := range ddl {
-		if _, err := srv.db.Pool.Exec(ctx, q); err != nil {
-			t.Fatalf("seed ddl %s: %v", q, err)
-		}
+	if idType != "bigint" {
+		t.Fatalf("expected rt.session_events.id to be bigint, got %s", idType)
 	}
 
 	bot1 := uuid.New()
 	bot2 := uuid.New()
-	sessUserABot1 := uuid.New()
-	sessUserBBot1 := uuid.New()
-	sessUserABot2 := uuid.New()
 	userA := "user-pg-a-" + uuid.NewString()[:8]
 	userB := "user-pg-b-" + uuid.NewString()[:8]
 
-	for _, sid := range []uuid.UUID{sessUserABot1, sessUserBBot1, sessUserABot2} {
-		_, err := srv.db.Pool.Exec(ctx, "INSERT INTO rt.sessions (id, session_id) VALUES ($1, $2)", sid, sid.String())
-		if err != nil {
+	seedChat := func(creator string, bot uuid.UUID, tenant, namespace string, status controlmodel.ChatStatus) uuid.UUID {
+		t.Helper()
+		sess := uuid.New()
+		if _, err := srv.db.Pool.Exec(ctx,
+			"INSERT INTO rt.sessions (id, tenant, namespace, session_id, agent_id, agent_name) VALUES ($1,$2,$3,$4,$5,'Bot')",
+			sess, tenant, namespace, sess.String(), bot); err != nil {
 			t.Fatalf("insert session: %v", err)
 		}
-	}
-	t.Cleanup(func() {
-		_, _ = srv.db.Pool.Exec(context.Background(), "DELETE FROM rt.sessions WHERE id = ANY($1)", []uuid.UUID{sessUserABot1, sessUserBBot1, sessUserABot2})
-	})
-
-	seedChat := func(creator string, bot uuid.UUID, sess uuid.UUID) {
-		_, err := srv.db.Pool.Exec(ctx,
-			"INSERT INTO rt.chat_conversations (id, tenant, namespace, creator_ref, agent_id, agent_name, session_fk, status) VALUES ($1,'default','default',$2,$3,'Bot',$4,'active')",
-			uuid.New(), creator, bot, sess)
-		if err != nil {
+		if _, err := st.Chats().Create(ctx, &controlmodel.Chat{
+			Tenant: tenant, Namespace: namespace, CreatorRef: creator,
+			AgentID: bot, AgentName: "Bot", SessionID: sess,
+			RuntimeSession: sess.String(), Title: "Bot", Status: status,
+		}); err != nil {
 			t.Fatalf("insert chat_conversation: %v", err)
 		}
+		return sess
 	}
-	seedChat(userA, bot1, sessUserABot1)
-	seedChat(userB, bot1, sessUserBBot1)
-	seedChat(userA, bot2, sessUserABot2)
+	sessUserABot1 := seedChat(userA, bot1, "default", "default", controlmodel.ChatActive)
+	otherSessions := []uuid.UUID{
+		seedChat(userB, bot1, "default", "default", controlmodel.ChatActive),
+		seedChat(userA, bot2, "default", "default", controlmodel.ChatActive),
+		seedChat(userA, bot1, "other-tenant", "default", controlmodel.ChatActive),
+		seedChat(userA, bot1, "default", "other-namespace", controlmodel.ChatActive),
+		seedChat(userA, bot1, "default", "default", controlmodel.ChatArchived),
+		seedChat(userA, bot1, "default", "default", controlmodel.ChatDeleted),
+	}
+	executedAt := time.Date(2027, 1, 2, 1, 0, 12, 0, time.UTC)
+	prior := &store.SessionEvent{
+		SessionFK: sessUserABot1, Seq: 1, EventType: "user.message",
+		Role: "user", Content: "创建定时任务", OccurredAt: executedAt.Add(-time.Minute),
+	}
+	if err := st.Events().Append(ctx, prior); err != nil {
+		t.Fatalf("append prior event: %v", err)
+	}
+
+	listener, err := pgx.Connect(ctx, runtimeDSN)
+	if err != nil {
+		t.Fatalf("connect event listener: %v", err)
+	}
+	t.Cleanup(func() { _ = listener.Close(context.Background()) })
+	if _, err := listener.Exec(ctx, "LISTEN aistio_session_events"); err != nil {
+		t.Fatalf("listen for session events: %v", err)
+	}
 
 	runID := uuid.New()
 	autoID := uuid.New()
@@ -544,40 +611,65 @@ func TestWriteAutomationRunToWebSessionPG(t *testing.T) {
 		},
 	}
 
-	written, err := srv.WriteAutomationRunToWebSession(ctx, run, "每日研发早报", "今日重点：定时任务闭环验收通过。", time.Date(2027, 1, 2, 1, 0, 12, 0, time.UTC))
+	written, err := srv.WriteAutomationRunToWebSession(ctx, run, "每日研发早报", "今日重点：定时任务闭环验收通过。", executedAt)
 	if err != nil || !written {
 		t.Fatalf("expected writeback=true, got written=%v err=%v", written, err)
 	}
+	notifyCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	notification, err := listener.WaitForNotification(notifyCtx)
+	cancel()
+	if err != nil {
+		t.Fatalf("wait for session event notification: %v", err)
+	}
+	if notification.Channel != "aistio_session_events" || notification.Payload != sessUserABot1.String() {
+		t.Fatalf("unexpected notification: channel=%s payload=%s", notification.Channel, notification.Payload)
+	}
+	waitCtx, cancelWait := context.WithTimeout(ctx, 5*time.Second)
+	err = st.Events().WaitForNew(waitCtx, sessUserABot1, 1)
+	cancelWait()
+	if err != nil {
+		t.Fatalf("runtime event store did not observe writeback: %v", err)
+	}
 
-	// Idempotent second call must NOT duplicate
-	writtenAgain, err := srv.WriteAutomationRunToWebSession(ctx, run, "每日研发早报", "今日重点：定时任务闭环验收通过。", time.Date(2027, 1, 2, 1, 0, 12, 0, time.UTC))
+	writtenAgain, err := srv.WriteAutomationRunToWebSession(ctx, run, "每日研发早报", "今日重点：定时任务闭环验收通过。", executedAt)
 	if err != nil || writtenAgain {
 		t.Fatalf("expected idempotent second writeback=false, got written=%v err=%v", writtenAgain, err)
 	}
 
-	countEvents := func(sess uuid.UUID) int {
-		var n int
-		_ = srv.db.Pool.QueryRow(ctx, "SELECT COUNT(*) FROM rt.session_events WHERE session_fk = $1", sess).Scan(&n)
-		return n
-	}
-	if countEvents(sessUserABot1) != 1 {
-		t.Fatalf("expected 1 event in userA+bot1 session, got %d", countEvents(sessUserABot1))
-	}
-	if countEvents(sessUserBBot1) != 0 {
-		t.Fatalf("cross-user leak! userB+bot1 session got %d events", countEvents(sessUserBBot1))
-	}
-	if countEvents(sessUserABot2) != 0 {
-		t.Fatalf("cross-bot leak! userA+bot2 session got %d events", countEvents(sessUserABot2))
-	}
-
-	var evType, role, content, metaRunID string
-	err = srv.db.Pool.QueryRow(ctx,
-		"SELECT event_type, role, content, framework_meta->>'automationRunId' FROM rt.session_events WHERE session_fk = $1",
-		sessUserABot1).Scan(&evType, &role, &content, &metaRunID)
+	events, err := st.Events().List(ctx, sessUserABot1)
 	if err != nil {
-		t.Fatalf("query event: %v", err)
+		t.Fatalf("list runtime session events: %v", err)
 	}
-	if evType != "agent.message" || role != "assistant" || metaRunID != runID.String() || !strings.Contains(content, "【定时任务回传 · 每日研发早报】") {
-		t.Fatalf("unexpected event row: type=%s role=%s meta=%s content=%s", evType, role, metaRunID, content)
+	if len(events) != 2 {
+		t.Fatalf("expected prior event and one writeback in userA+bot1 session, got %d", len(events))
+	}
+	var writtenEvent *store.SessionEvent
+	for _, e := range events {
+		if e.Seq == 2 {
+			writtenEvent = e
+		}
+	}
+	if writtenEvent == nil || writtenEvent.ID <= prior.ID {
+		t.Fatalf("expected writeback with bigint id after prior event, got %+v", writtenEvent)
+	}
+	var meta map[string]any
+	if err := json.Unmarshal(writtenEvent.FrameworkMeta, &meta); err != nil {
+		t.Fatalf("decode event metadata: %v", err)
+	}
+	if writtenEvent.EventType != "agent.message" || writtenEvent.Role != "assistant" ||
+		meta["automationRunId"] != runID.String() ||
+		!strings.Contains(writtenEvent.Content, "【定时任务回传 · 每日研发早报】") ||
+		!strings.Contains(writtenEvent.Content, "今日重点：定时任务闭环验收通过。") ||
+		!writtenEvent.OccurredAt.Equal(executedAt) {
+		t.Fatalf("unexpected event row: %+v", writtenEvent)
+	}
+	for _, sess := range otherSessions {
+		other, err := st.Events().List(ctx, sess)
+		if err != nil {
+			t.Fatalf("list other session events: %v", err)
+		}
+		if len(other) != 0 {
+			t.Fatalf("session isolation failed: unrelated session got %d events", len(other))
+		}
 	}
 }

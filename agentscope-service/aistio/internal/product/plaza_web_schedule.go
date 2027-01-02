@@ -1064,16 +1064,20 @@ func (s *Server) WriteAutomationRunToWebSession(ctx context.Context, run *contro
 	tenant := firstNonEmpty(strings.TrimSpace(run.Tenant), plazaTenant)
 	ns := firstNonEmpty(strings.TrimSpace(run.Namespace), plazaNamespace)
 
-	var sessionFK uuid.UUID
+	agentUUID, parseErr := uuid.Parse(agentID)
+	if parseErr != nil {
+		return false, nil
+	}
+	var chatID, sessionFK uuid.UUID
 	err := s.db.Pool.QueryRow(ctx, `
-		SELECT session_fk
+		SELECT id, session_fk
 		FROM rt.chat_conversations
 		WHERE tenant = $1 AND namespace = $2
-		  AND creator_ref = $3 AND agent_id::text = $4
+		  AND creator_ref = $3 AND agent_id = $4
 		  AND status = 'active'
 		ORDER BY updated_at DESC, created_at DESC
 		LIMIT 1
-	`, tenant, ns, creatorID, agentID).Scan(&sessionFK)
+	`, tenant, ns, creatorID, agentUUID).Scan(&chatID, &sessionFK)
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return false, nil
@@ -1093,6 +1097,16 @@ func (s *Server) WriteAutomationRunToWebSession(ctx context.Context, run *contro
 		tx, txErr := s.db.Pool.Begin(ctx)
 		if txErr != nil {
 			return false, txErr
+		}
+		// Serialize writebacks and recheck that this conversation remains active and owned by the creator.
+		var lockedChat uuid.UUID
+		if lockErr := tx.QueryRow(ctx, "SELECT id FROM rt.chat_conversations WHERE id=$1 AND session_fk=$2 AND tenant=$3 AND namespace=$4 AND creator_ref=$5 AND agent_id=$6 AND status='active' FOR UPDATE",
+			chatID, sessionFK, tenant, ns, creatorID, agentUUID).Scan(&lockedChat); lockErr != nil {
+			_ = tx.Rollback(ctx)
+			if errors.Is(lockErr, pgx.ErrNoRows) {
+				return false, nil
+			}
+			return false, lockErr
 		}
 		var exists bool
 		if err := tx.QueryRow(ctx, `
@@ -1119,7 +1133,7 @@ func (s *Server) WriteAutomationRunToWebSession(ctx context.Context, run *contro
 			return false, err
 		}
 
-		var insertedID uuid.UUID
+		var insertedID int64
 		insertErr := tx.QueryRow(ctx, `
 			INSERT INTO rt.session_events (
 				session_fk, seq, event_type, role, content, framework_meta, occurred_at
@@ -1134,7 +1148,10 @@ func (s *Server) WriteAutomationRunToWebSession(ctx context.Context, run *contro
 			}
 			return false, insertErr
 		}
-		_, _ = tx.Exec(ctx, "SELECT pg_notify('aistio_session_events', $1)", sessionFK.String())
+		if _, err := tx.Exec(ctx, "SELECT pg_notify('aistio_session_events', $1)", sessionFK.String()); err != nil {
+			_ = tx.Rollback(ctx)
+			return false, fmt.Errorf("postgres events notify: %w", err)
+		}
 		if err := tx.Commit(ctx); err != nil {
 			return false, err
 		}
