@@ -232,13 +232,20 @@ export const api = {
       method: "POST",
       body: JSON.stringify({ content }),
     }),
-  botDelegations: (agentId: string) =>
-    request<any>(`/bot-plaza/bots/${encodeURIComponent(agentId)}/delegations`),
+  botDelegations: (agentId: string, options?: { includeEvents?: boolean }) =>
+    request<any>(
+      `/bot-plaza/bots/${encodeURIComponent(agentId)}/delegations${options?.includeEvents ? "?include_events=1" : ""}`,
+    ),
   cancelDelegation: (delegationId: string) =>
     request<any>(`/bot-plaza/delegations/${encodeURIComponent(delegationId)}/cancel`, { method: "POST", body: "{}" }),
   messages: async (sessionId: string, _agentId: string) => {
     const events = await loadAllSessionEvents(sessionId, (path) => request<any>(path));
-    return { messages: eventsToMessages(events), is_running: isRunning(events) };
+    let lastSeq = 0;
+    for (const ev of events) {
+      const seq = Number(ev?.seq);
+      if (Number.isFinite(seq) && seq > lastSeq) lastSeq = seq;
+    }
+    return { messages: eventsToMessages(events), is_running: isRunning(events), last_seq: lastSeq };
   },
   confirmTool: (
     agentId: string,
@@ -263,20 +270,25 @@ export const api = {
     sessionId: string,
     _agentId: string,
     signal?: AbortSignal,
+    afterSeq = 0,
   ): AsyncGenerator<any> {
     const headers = new Headers();
     const token = getToken();
     if (token) headers.set("Authorization", `Bearer ${token}`);
     headers.set("x-agentscope-tenant", "default");
     headers.set("x-agentscope-namespace", "default");
+    const safeAfter = Number.isFinite(afterSeq) && afterSeq > 0 ? Math.floor(afterSeq) : 0;
+    const query = safeAfter > 0 ? `?after=${safeAfter}` : "";
     const response = await fetch(
-      `/api/v1/sessions/${encodeURIComponent(sessionId)}/events/stream`,
+      `/api/v1/sessions/${encodeURIComponent(sessionId)}/events/stream${query}`,
       { headers, signal },
     );
     if (!response.ok || !response.body) {
       const text = await response.text();
       throw new Error(readErrorMessage(text) || `HTTP ${response.status}`);
     }
+    // 每个会话流独立维护翻译器，避免跨 Bot 切换或重连污染状态。
+    const translator = createStreamTranslator();
     const reader = response.body.getReader();
     const decoder = new TextDecoder();
     let buffer = "";
@@ -293,11 +305,9 @@ export const api = {
           if (!json) continue;
           const raw = JSON.parse(json);
           const event = raw.event || raw;
-          if (!((window as any).__plazaStreamTranslator)) {
-            (window as any).__plazaStreamTranslator = createStreamTranslator();
-          }
-          for (const item of (window as any).__plazaStreamTranslator.translate(event)) {
-            yield item;
+          const seq = Number(event?.seq);
+          for (const item of translator.translate(event)) {
+            yield Number.isFinite(seq) && seq > 0 ? { ...item, _seq: seq } : item;
           }
         }
       }
@@ -306,7 +316,6 @@ export const api = {
     }
   },
   chat: async (agentId: string, sessionId: string, text: string): Promise<{ ok: boolean; quotaWarning?: string }> => {
-    (window as any).__plazaStreamTranslator = createStreamTranslator();
     const listed = await request<any>("/api/v1/chats?tenant=default&namespace=default");
     const chats = listed.items || [];
     let chat = chats.find((item: any) => item.sessionId === sessionId || item.id === sessionId);

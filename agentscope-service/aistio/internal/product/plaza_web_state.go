@@ -1,9 +1,13 @@
 package product
 
 import (
+	"context"
+	"encoding/json"
 	"fmt"
 	"net/http"
+	"strconv"
 	"strings"
+	"time"
 
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
@@ -255,7 +259,105 @@ func (s *Server) plazaPublicBotDelegations(c *gin.Context) {
 		writeErr(c, http.StatusInternalServerError, err.Error())
 		return
 	}
+	if includeDelegationEvents(c) && len(items) > 0 {
+		s.attachDelegationToolEvents(c.Request.Context(), items)
+	}
 	c.JSON(http.StatusOK, gin.H{"items": items})
+}
+
+func includeDelegationEvents(c *gin.Context) bool {
+	for _, key := range []string{"include_events", "include_tool_events"} {
+		v := strings.ToLower(strings.TrimSpace(c.Query(key)))
+		if v == "1" || v == "true" {
+			return true
+		}
+	}
+	return false
+}
+
+const (
+	maxDelegationsWithEvents = 10
+	maxToolEventsPerStep     = 200
+)
+
+// attachDelegationToolEvents batch-loads read-only tool_use/tool_result events from
+// rt.session_events for the already-authorized delegation rows (strictly scoped by user_id).
+func (s *Server) attachDelegationToolEvents(ctx context.Context, items []delegationRow) {
+	if s.db == nil || s.db.Pool == nil || len(items) == 0 {
+		return
+	}
+	if !s.pgTableExists(ctx, "rt.sessions") || !s.pgTableExists(ctx, "rt.session_events") {
+		return
+	}
+	limit := len(items)
+	if limit > maxDelegationsWithEvents {
+		limit = maxDelegationsWithEvents
+	}
+	seen := map[string]struct{}{}
+	scopeIDs := make([]string, 0, limit*2)
+	for i := 0; i < limit; i++ {
+		for _, st := range items[i].Steps {
+			sid := strings.TrimSpace(st.ScopeSessionID)
+			if sid == "" {
+				continue
+			}
+			if _, ok := seen[sid]; !ok {
+				seen[sid] = struct{}{}
+				scopeIDs = append(scopeIDs, sid)
+			}
+		}
+	}
+	if len(scopeIDs) == 0 {
+		return
+	}
+	rows, err := s.db.Pool.Query(ctx, `
+SELECT s.session_id, e.id, e.seq, e.event_type, COALESCE(e.tool_name, ''),
+       e.tool_input, COALESCE(e.tool_output, ''), e.duration_ms, e.framework_meta, e.occurred_at
+FROM rt.sessions s
+JOIN rt.session_events e ON e.session_fk = s.id
+WHERE s.session_id = ANY($1)
+  AND e.event_type IN ('agent.tool_use', 'agent.tool_result')
+ORDER BY s.session_id, e.seq ASC`, scopeIDs)
+	if err != nil {
+		return
+	}
+	defer rows.Close()
+
+	byScope := map[string][]delegationToolEvent{}
+	for rows.Next() {
+		var scopeSID string
+		var evID int64
+		var ev delegationToolEvent
+		var toolInput, fwMeta []byte
+		var dur *int
+		var occurredAt time.Time
+		if err := rows.Scan(&scopeSID, &evID, &ev.Seq, &ev.EventType, &ev.ToolName,
+			&toolInput, &ev.ToolOutput, &dur, &fwMeta, &occurredAt); err != nil {
+			continue
+		}
+		if len(byScope[scopeSID]) >= maxToolEventsPerStep {
+			continue
+		}
+		ev.ID = strconv.FormatInt(evID, 10)
+		if len(toolInput) > 0 {
+			ev.ToolInput = json.RawMessage(toolInput)
+		}
+		if len(fwMeta) > 0 {
+			ev.FrameworkMeta = json.RawMessage(fwMeta)
+		}
+		ev.DurationMs = dur
+		ev.OccurredAt = occurredAt
+		byScope[scopeSID] = append(byScope[scopeSID], ev)
+	}
+
+	for i := 0; i < limit; i++ {
+		for j := range items[i].Steps {
+			sid := strings.TrimSpace(items[i].Steps[j].ScopeSessionID)
+			if evs := byScope[sid]; len(evs) > 0 {
+				items[i].Steps[j].ToolEvents = evs
+			}
+		}
+	}
 }
 
 func (s *Server) plazaPublicCancelDelegation(c *gin.Context) {

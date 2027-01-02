@@ -44,7 +44,20 @@ import { api, clearToken, getToken, listCredentialForms, type CredentialFormBloc
 import bgiSsoLogo from "./assets/bgi-sso-logo.png";
 import { claimSsoTicket, sharedSsoBoot } from "./ssoBoot";
 import { startSerialPolling } from "./polling";
-import { DelegationPanel } from "./DelegationPanel";
+import {
+  DELEGATION_STATUS_LABEL,
+  DelegationPanel,
+  delegationStatusClass,
+  subscribeBotDelegations,
+  type DelegationRecord,
+} from "./DelegationPanel";
+import { formatDelegationRole } from "./delegationRole";
+import {
+  deriveTurnPhaseLabel,
+  filterChildDelegations,
+  shouldShowOptimisticUserMessage,
+  type OptimisticUserMessage,
+} from "./chatTurnState";
 import { InlineMarkdown } from "./InlineMarkdown";
 import { ForkMcpAppHost, toolBlocks } from "./ForkMcpAppHost";
 import { loadForkMcpAppCatalog } from "./forkMcpApps";
@@ -60,7 +73,9 @@ import {
   applyToolCallStart,
   applyToolResultEnd,
   markRunningStepsFailed,
+  mergeToolSteps,
   toolStepsFromContent,
+  toolStepsFromDelegationEvents,
   type ToolStep,
 } from "./toolSteps";
 import {
@@ -196,6 +211,7 @@ function BotBubble({
   liveToolSteps,
   hideToolSteps,
   running,
+  phaseLabel,
   durationMs,
   onRetry,
   onOpenFile,
@@ -208,6 +224,7 @@ function BotBubble({
   liveToolSteps?: ToolStep[];
   hideToolSteps?: boolean;
   running?: boolean;
+  phaseLabel?: string;
   durationMs?: number | null;
   onRetry?: () => void;
   onOpenFile?: (filename: string) => void;
@@ -219,11 +236,17 @@ function BotBubble({
   const text = naturalizeAssistantText(liveText ?? textOf(content));
   const turnErrors = running ? [] : errorBlocksOf(content);
   const durationText = turnDurationLabel(durationMs, Boolean(running));
-  const [open, setOpen] = useState(Boolean(running));
+  const [open, setOpen] = useState(Boolean(running && thinking));
+  const [userToggledThink, setUserToggledThink] = useState(false);
 
   useEffect(() => {
-    if (running) setOpen(true);
-  }, [running]);
+    if (userToggledThink) return;
+    if (running && thinking) setOpen(true);
+    else if (!running) setOpen(false);
+  }, [running, thinking, userToggledThink]);
+
+  const statusText = running ? (phaseLabel || "思考中…") : "思考过程";
+  const canToggleThink = Boolean(thinking);
 
   return (
     <div className={`bubble bot${running ? " live" : ""}`}>
@@ -234,19 +257,22 @@ function BotBubble({
               <button
                 type="button"
                 className="think-toggle"
-                onClick={() => setOpen((value) => !value)}
+                disabled={!canToggleThink}
+                onClick={() => {
+                  if (!canToggleThink) return;
+                  setUserToggledThink(true);
+                  setOpen((value) => !value);
+                }}
               >
                 <span className="think-dot" />
-                <span>{running ? "正在思考" : "思考过程"}</span>
-                <span className="think-caret">{open ? "▾" : "▸"}</span>
+                <span>{statusText}</span>
+                {canToggleThink ? <span className="think-caret">{open ? "▾" : "▸"}</span> : null}
               </button>
             ) : null}
             {durationText ? <span className="turn-duration">{durationText}</span> : null}
           </div>
-          {open && (thinking || running) ? (
-            <div className="think-body">
-              {thinking || (running ? "正在组织回复…" : "")}
-            </div>
+          {open && thinking ? (
+            <div className="think-body">{thinking}</div>
           ) : null}
         </div>
       ) : null}
@@ -979,6 +1005,9 @@ function BotChat({
   const [messages, setMessages] = useState<any[]>([]);
   const [text, setText] = useState("");
   const [sending, setSending] = useState(false);
+  const [optimisticUserMsg, setOptimisticUserMsg] = useState<OptimisticUserMessage | null>(null);
+  const [botDelegations, setBotDelegations] = useState<DelegationRecord[]>([]);
+  const [historyReady, setHistoryReady] = useState(false);
   const [compressNotices, setCompressNotices] = useState<Array<CompressFeedback & { id: string }>>([]);
   const [quotaWarning, setQuotaWarning] = useState("");
   const [memoryNotices, setMemoryNotices] = useState<{
@@ -1052,6 +1081,9 @@ function BotChat({
   const sessionRef = useRef("");
   const runtimeSessionRef = useRef("");
   const runningRef = useRef(false);
+  const loadSeqRef = useRef(0);
+  const lastEventSeqRef = useRef(0);
+  const mountedRef = useRef(true);
   const abortedToolUseIdsRef = useRef<Set<string>>(new Set());
   const seenPendingConfirmIdsRef = useRef<Set<string>>(new Set());
   const fileRef = useRef<HTMLInputElement>(null);
@@ -1093,17 +1125,24 @@ function BotChat({
   }
 
   async function load(full = true) {
+    const reqId = ++loadSeqRef.current;
     let bot = detail;
     if (full || !sessionRef.current || runningRef.current) {
       bot = await api.bot(agentId);
+      if (!mountedRef.current || reqId !== loadSeqRef.current) return [];
       setDetail(bot);
       sessionRef.current = bot.session_id || "";
       runtimeSessionRef.current = String(bot.runtime_session_id || "").trim();
     }
     if (sessionRef.current) {
       const data = await api.messages(sessionRef.current, agentId);
+      if (!mountedRef.current || reqId !== loadSeqRef.current) return [];
+      if (typeof data.last_seq === "number" && data.last_seq > lastEventSeqRef.current) {
+        lastEventSeqRef.current = data.last_seq;
+      }
       const runtimeId = String(bot?.runtime_session_id || runtimeSessionRef.current || "").trim();
       const catalog = runtimeId ? await loadForkMcpAppCatalog(runtimeId) : null;
+      if (!mountedRef.current || reqId !== loadSeqRef.current) return [];
       const next = enrichMessagesWithMcpApps(
         mergeConsecutiveAssistantMessages(
           applyAbortedConfirmationIdsToMessages<any>(data.messages || [], abortedToolUseIdsRef.current),
@@ -1111,6 +1150,10 @@ function BotChat({
         catalog,
       );
       setMessages(next);
+      setHistoryReady(true);
+      if (!shouldShowOptimisticUserMessage(optimisticUserMsg, next, turnBaselineIdsRef.current)) {
+        setOptimisticUserMsg(null);
+      }
       if (typeof data.is_running === "boolean") setBusy(data.is_running);
       const last = next[next.length - 1];
       if (last && last.role === "assistant" && !data.is_running) {
@@ -1123,6 +1166,7 @@ function BotChat({
       }
       return next;
     }
+    setHistoryReady(true);
     void refreshMemoryNotices("");
     return [];
   }
@@ -1135,9 +1179,15 @@ function BotChat({
   }, [running]);
 
   useEffect(() => {
+    mountedRef.current = true;
+    loadSeqRef.current += 1;
+    lastEventSeqRef.current = 0;
     sessionRef.current = "";
     abortedToolUseIdsRef.current.clear();
     seenPendingConfirmIdsRef.current.clear();
+    setHistoryReady(false);
+    setOptimisticUserMsg(null);
+    setBotDelegations([]);
     setLiveThinking("");
     setLiveText("");
     setLiveToolSteps([]);
@@ -1150,8 +1200,14 @@ function BotChat({
     setConfirmNoticeDismissed(false);
     void refreshMemoryNotices("");
     api.readInbox("bot", agentId).catch(() => undefined);
+    const unsubDeleg = subscribeBotDelegations(agentId, setBotDelegations);
     load(true).catch((err) => onError(String(err)));
-    return startSerialPolling(() => load(false).then(() => undefined, () => undefined), 4000);
+    const stopPoll = startSerialPolling(() => load(false).then(() => undefined, () => undefined), 4000);
+    return () => {
+      mountedRef.current = false;
+      unsubDeleg();
+      stopPoll();
+    };
   }, [agentId]);
 
   const pendingConfirmKey = pendingConfirmations.map((item) => item.toolUseId).join(",");
@@ -1174,14 +1230,17 @@ function BotChat({
 
   useEffect(() => {
     const sessionId = detail?.session_id;
-    if (!sessionId) return;
+    if (!sessionId || !historyReady) return;
     const controller = new AbortController();
     let stopped = false;
 
     async function listen() {
       while (!stopped) {
         try {
-          for await (const event of api.streamEvents(sessionId, agentId, controller.signal)) {
+          for await (const event of api.streamEvents(sessionId, agentId, controller.signal, lastEventSeqRef.current)) {
+            if (typeof event?._seq === "number" && event._seq > lastEventSeqRef.current) {
+              lastEventSeqRef.current = event._seq;
+            }
             const type = event?.type;
             if (type === "REPLY_START") {
               setBusy(true);
@@ -1293,7 +1352,7 @@ function BotChat({
       stopped = true;
       controller.abort();
     };
-  }, [agentId, detail?.session_id]);
+  }, [agentId, detail?.session_id, historyReady]);
 
   function pushCompressNotice(feedback: CompressFeedback) {
     setCompressNotices((prev) => [...prev, { ...feedback, id: String(Date.now()) + "-" + String(prev.length) }]);
@@ -1381,8 +1440,18 @@ function BotChat({
       onError("请先保存模型凭证，再发送消息。");
       return;
     }
+    const draftText = text.trim();
+    const draftUploads = [...uploads];
     setSending(true);
     turnBaselineIdsRef.current = new Set(messages.map((msg) => String(msg?.id ?? "")));
+    setOptimisticUserMsg({
+      id: "opt-" + Date.now(),
+      text: draftText,
+      files: draftUploads.map((item) => item.name),
+      created_at: new Date().toISOString(),
+    });
+    setText("");
+    setUploads([]);
     setBusy(true);
     setTurnStartedAt(new Date().toISOString());
     setNowMs(Date.now());
@@ -1390,25 +1459,27 @@ function BotChat({
     setLiveText("");
     setLiveToolSteps([]);
     setLiveConfirmations([]);
+    stick.stickNow();
     try {
-      const fileHint = buildFileHint(uploads.map((item) => item.path));
-      const chatRes = await api.chat(agentId, detail.session_id, `${text.trim()}${fileHint}`.trim());
+      const fileHint = buildFileHint(draftUploads.map((item) => item.path));
+      const chatRes = await api.chat(agentId, detail.session_id, `${draftText}${fileHint}`.trim());
       if (chatRes?.quotaWarning) {
         setQuotaWarning(chatRes.quotaWarning);
       }
       if ((chatRes as any)?.command === "compress") {
         // 适配层双保险拦截：返回压缩结果而非 LLM 回复，展示本地提示并结束等待。
         pushCompressNotice(formatCompressFeedback(chatRes));
-        setText("");
+        setOptimisticUserMsg(null);
         setBusy(false);
         return;
       }
-      setText("");
-      setUploads([]);
       stick.stickNow();
       await load(true);
       stick.stickNow();
     } catch (err) {
+      setOptimisticUserMsg(null);
+      setText(draftText);
+      setUploads(draftUploads);
       setBusy(false);
       onError(err instanceof Error ? err.message : "发送失败");
     } finally {
@@ -1509,14 +1580,24 @@ function BotChat({
   // live 内容为空（例如运行中刷新页面、流从最新事件开始）时，用本轮已落库内容兜底，避免思考/工具步骤丢失。
   const liveThinkingShown = liveThinking || (currentTurnSuppressed.size ? persistedTurn.thinking : "");
   const liveTextShown = liveText || (currentTurnSuppressed.size ? persistedTurn.text : "");
-  const liveToolStepsShown =
-    liveToolSteps.length || !currentTurnSuppressed.size
-      ? liveToolSteps
-      : toolStepsFromContent(persistedTurn.tools.map((tool) => ({ ...tool, type: "tool" })));
+  const persistedTurnSteps = currentTurnSuppressed.size
+    ? toolStepsFromContent(persistedTurn.tools.map((tool) => ({ ...tool, type: "tool" })))
+    : [];
+  const liveToolStepsShown = mergeToolSteps(persistedTurnSteps, liveToolSteps);
   const liveStartedAt = turnStartedAt || lastUserStartedAt(messages);
-  const liveDurationMs = running || liveThinking || liveText || liveToolSteps.length
+  const liveDurationMs = running || liveThinking || liveText || liveToolStepsShown.length
     ? liveTurnDurationMs(liveStartedAt, nowMs)
     : null;
+  const showOptimisticUser = shouldShowOptimisticUserMessage(optimisticUserMsg, messages, turnBaselineIdsRef.current);
+  const livePhaseLabel = deriveTurnPhaseLabel({
+    sending,
+    running,
+    hasPendingConfirmation: pendingConfirmations.length > 0,
+    hasRunningTool: liveToolStepsShown.some((step) => step.status === "running"),
+    hasText: Boolean(liveTextShown),
+    hasThinking: Boolean(liveThinkingShown),
+  });
+  const childDelegations = filterChildDelegations(botDelegations, agentId);
   return (
     <>
       <div className="chat-top bot-chat-top">
@@ -1629,7 +1710,53 @@ function BotChat({
             </div>
           );
         });
-        })() : (
+        })() : childDelegations.length > 0 ? (
+          <div className="child-delegation-feed" data-testid="child-delegation-feed">
+            <div className="child-delegation-feed-head">
+              <strong>委派执行记录</strong>
+              <span className="child-delegation-feed-sub">以下为该 Bot 承接的后台委派任务（只读），如需直接对话请在下方输入消息</span>
+            </div>
+            {childDelegations.map(({ delegation, steps }) => (
+              <div className="child-delegation-card" key={delegation.id}>
+                <div className="process-item-head">
+                  <strong>{delegation.title || `第 ${delegation.roundNo} 轮协作`}</strong>
+                  <span className={delegationStatusClass(delegation.status)}>
+                    {DELEGATION_STATUS_LABEL[delegation.status] || delegation.status}
+                  </span>
+                  <span className="process-time">第 {delegation.roundNo}/{delegation.maxRounds} 轮</span>
+                </div>
+                {steps.map((step) => {
+                  const stepTools = toolStepsFromDelegationEvents(step.toolEvents);
+                  return (
+                    <div className="child-delegation-step" key={step.id}>
+                      <div className="process-item-head">
+                        <span className={delegationStatusClass(step.status)}>
+                          {DELEGATION_STATUS_LABEL[step.status] || step.status}
+                        </span>
+                        <span className="process-time">{formatDelegationRole(step.role)}</span>
+                        {typeof step.durationMs === "number" && step.durationMs > 0 ? (
+                          <span className="process-time">{(step.durationMs / 1000).toFixed(1)} 秒</span>
+                        ) : null}
+                      </div>
+                      {step.taskText ? <div className="process-task">委派任务：{step.taskText}</div> : null}
+                      {stepTools.length ? (
+                        <div className="delegation-step-tools">
+                          <ToolStepsCard steps={stepTools} />
+                        </div>
+                      ) : null}
+                      {step.outputSummary ? (
+                        <div className="process-content"><InlineMarkdown text={step.outputSummary} /></div>
+                      ) : null}
+                      {step.errorMessage ? (
+                        <div className="deleg-error-note">失败原因：{step.errorMessage}</div>
+                      ) : null}
+                    </div>
+                  );
+                })}
+              </div>
+            ))}
+          </div>
+        ) : showOptimisticUser ? null : (
           <div className="empty-starter-wrap">
             <div className="empty-starter-title">给 {detail?.name || "Bot"} 发一条消息开始对话</div>
             <div className="empty-starter-sub">点击下方常用场景快速开始，或直接在底部输入框提问</div>
@@ -1741,7 +1868,17 @@ function BotChat({
               </button>
             );
           })}
-        {running || liveThinking || liveText || liveConfirmations.length ? (() => {
+        {showOptimisticUser && optimisticUserMsg ? (
+          <div className="row me" key={optimisticUserMsg.id} data-testid="optimistic-user-row">
+            <div className="bubble me">
+              {optimisticUserMsg.text ? <InlineMarkdown text={optimisticUserMsg.text} /> : null}
+              {optimisticUserMsg.files.length ? (
+                <div className="bubble-files">附件：{optimisticUserMsg.files.join("、")}</div>
+              ) : null}
+            </div>
+          </div>
+        ) : null}
+        {running || liveThinking || liveText || liveToolStepsShown.length || liveConfirmations.length ? (() => {
           const persistedIds = new Set(
             messages.flatMap((m) => confirmationBlocks(m.content).map((c) => c.toolUseId)),
           );
@@ -1756,6 +1893,7 @@ function BotChat({
                     liveText={liveTextShown}
                     liveToolSteps={liveToolStepsShown}
                     running={running}
+                    phaseLabel={livePhaseLabel}
                     durationMs={liveDurationMs}
                     onOpenFile={(filename) => void openWorkspaceFile(filename)}
                     busyFile={busyFile}

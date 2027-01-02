@@ -517,7 +517,7 @@ img { display: block; }
 .handoff-title .avatar { width: 22px; height: 22px; font-size: 11px; }
 .handoff-reply { margin-top: 8px; white-space: pre-wrap; color: var(--text); }
 .mention-menu { bottom: 48px; }
-.composer-dock { margin: 0 24px 20px; }
+.composer-dock { margin: 0 24px 20px; flex: none; }
 .upload-chips { display: flex; flex-wrap: wrap; gap: 6px; padding: 0 4px 8px; }
 .upload-chips .chip {
   max-width: min(240px, 100%);
@@ -1064,6 +1064,7 @@ img { display: block; }
   }
   .app.nav-open .sidebar { transform: none; }
   .cred-bar, .plaza, .messages { padding-left: 14px; padding-right: 14px; }
+  .delegation-wrap { padding-left: 14px; padding-right: 14px; }
   .composer-dock { margin-left: 12px; margin-right: 12px; margin-bottom: 12px; }
   .cred-bar .row-actions { display: grid; grid-template-columns: 1fr; }
   .cred-bar input, .cred-bar select, .cred-bar .chip { width: 100%; flex: none; }
@@ -1851,7 +1852,8 @@ img { display: block; }
 }
 
 .delegation-wrap {
-  padding: 0 28px 8px;
+  padding: 8px 28px 8px;
+  flex: none;
 }
 .delegation-bar {
   display: flex;
@@ -1873,8 +1875,52 @@ img { display: block; }
 }
 .delegation-panel {
   margin-top: 8px;
-  max-height: 280px;
-  overflow: auto;
+  max-height: min(32vh, 220px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+.delegation-step-tools {
+  margin: 6px 0;
+}
+.child-delegation-feed {
+  max-width: 780px;
+  margin: 12px auto 24px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.child-delegation-feed-head {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 2px 2px 4px;
+}
+.child-delegation-feed-head strong {
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--text);
+}
+.child-delegation-feed-sub {
+  font-size: 12.5px;
+  color: var(--text-2);
+}
+.child-delegation-card {
+  background: var(--surface-2);
+  border: 1px solid var(--line);
+  border-radius: var(--r-card);
+  padding: 12px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.child-delegation-step {
+  background: var(--surface);
+  border: 1px solid var(--line-subtle);
+  border-radius: var(--r-card-sm);
+  padding: 10px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
 }
 .delegation-round + .delegation-round {
   margin-top: 10px;
@@ -2308,6 +2354,16 @@ img { display: block; }
   max-height: 160px;
   overflow: auto;
   max-width: 100%;
+}
+.tool-step-output-pre {
+  max-height: 360px;
+  white-space: pre-wrap;
+  tab-size: 2;
+}
+.tool-step-truncated-note {
+  margin-left: 6px;
+  font-size: 11px;
+  color: var(--text-3);
 }
 
 /* 运行中抑制本轮重复气泡：若该消息下没有可见的确认卡或 MCP App，整行（含头像）不占位。 */
