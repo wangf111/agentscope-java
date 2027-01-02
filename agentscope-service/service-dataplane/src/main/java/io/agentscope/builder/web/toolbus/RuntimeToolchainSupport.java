@@ -251,6 +251,16 @@ public final class RuntimeToolchainSupport {
      */
     public static String envPrefix(
             List<Detected> detected, Path localSessionRoot, boolean local, String sharedRoot) {
+        return envPrefix(detected, localSessionRoot, local, sharedRoot, null);
+    }
+
+    /** Builds the execute environment, honoring a Maven settings option already in the command. */
+    public static String envPrefix(
+            List<Detected> detected,
+            Path localSessionRoot,
+            boolean local,
+            String sharedRoot,
+            String command) {
         if (detected == null || detected.isEmpty()) {
             return "";
         }
@@ -309,6 +319,17 @@ public final class RuntimeToolchainSupport {
             sb.append("export JAVA_HOME=").append(quote(jdk.home())).append("; ");
         }
         if (maven != null) {
+            String settingsShell =
+                    commandSpecifiesMavenSettings(command)
+                            ? ""
+                            : "if [ -f \"${HOME:-}/.m2/settings.xml\" ]; then __tc_explicit=0; case"
+                                  + " $- in *f*) __tc_noglob=1 ;; *) __tc_noglob=0 ;; esac; set -f;"
+                                  + " for __tc_arg in ${MAVEN_ARGS:-}; do case \"$__tc_arg\" in"
+                                  + " -s|--settings|--settings=*|-s/*|-s.*) __tc_explicit=1 ;;"
+                                  + " esac; done; if [ \"$__tc_noglob\" = 0 ]; then set +f; fi; if"
+                                  + " [ \"$__tc_explicit\" = 0 ]; then export MAVEN_ARGS=\"-s"
+                                  + " $HOME/.m2/settings.xml${MAVEN_ARGS:+ $MAVEN_ARGS}\"; fi;"
+                                  + " unset __tc_explicit __tc_noglob __tc_arg; fi; ";
             sb.append("export M2_HOME=")
                     .append(quote(maven.home()))
                     .append(" MAVEN_HOME=")
@@ -320,12 +341,8 @@ public final class RuntimeToolchainSupport {
                     .append(" -Djava.io.tmpdir=$__tc_cache/tmp\"; ")
                     .append("mkdir -p \"$__tc_cache/java-home\" \"$__tc_cache/m2/repository\"")
                     .append(" \"$__tc_cache/tmp\" 2>/dev/null || true; ")
-                    .append("case \" ${MAVEN_OPTS:-} ${MAVEN_ARGS:-} \" in ")
-                    .append("*\" -s \"*|*\" --settings \"*|*\" -s\"*|*\"--settings=\"*) ;; ")
-                    .append("*) if [ -f \"${HOME:-}/.m2/settings.xml\" ]; then ")
-                    .append("__tc_m2=\"$__tc_m2 -s \\\"$HOME/.m2/settings.xml\\\"\"; ")
-                    .append("fi ;; esac; ")
                     .append("export MAVEN_OPTS=\"__MAVEN_KEEP__$__tc_m2\"; ")
+                    .append(settingsShell)
                     .append("fi; ");
         }
         if (go != null) {
@@ -346,6 +363,26 @@ public final class RuntimeToolchainSupport {
         }
         sb.append("unset __tc_cache __tc_m2; ");
         return sb.toString().replace("__MAVEN_KEEP__", "${MAVEN_OPTS:+$MAVEN_OPTS }");
+    }
+
+    private static final Pattern MAVEN_COMMAND =
+            Pattern.compile("(?:^|[\\s/])(?:mvn|mvnw)(?:$|\\s)");
+    private static final Pattern MAVEN_SETTINGS_OPTION =
+            Pattern.compile(
+                    "(?:^|\\s)['\"]?(?:--settings(?:=|\\s|['\"]|$)|-s(?:$|\\s|['\"]|/|\\./|\\.\\./))");
+
+    /** Whether a Maven invocation in the user command already selects a settings file. */
+    static boolean commandSpecifiesMavenSettings(String command) {
+        if (command == null || command.isBlank()) {
+            return false;
+        }
+        for (String segment : command.split("[;&|\\n]+")) {
+            if (MAVEN_COMMAND.matcher(segment).find()
+                    && MAVEN_SETTINGS_OPTION.matcher(segment).find()) {
+                return true;
+            }
+        }
+        return false;
     }
 
     /** Prompt section listing only verified toolchains; empty when none verified. */

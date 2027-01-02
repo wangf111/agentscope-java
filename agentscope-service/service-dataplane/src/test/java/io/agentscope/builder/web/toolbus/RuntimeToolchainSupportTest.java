@@ -163,4 +163,131 @@ class RuntimeToolchainSupportTest {
                 ExecuteTimeoutGuardMiddleware.resolveToolchainBinDirs("", py.toString());
         assertEquals(List.of(py.toAbsolutePath().normalize().toString()), resolved);
     }
+
+    private Path mavenOnlyBin() throws Exception {
+        Path maven = bin("maven");
+        exe(maven.resolve("mvn"), "#!/bin/sh\n");
+        Files.createDirectories(maven.getParent().resolve("lib"));
+        Files.writeString(maven.getParent().resolve("lib/maven-core-3.9.9.jar"), "x");
+        return maven;
+    }
+
+    private java.util.Map<String, String> runMavenPrefix(boolean withSettings, String externalArgs)
+            throws Exception {
+        Path maven = mavenOnlyBin();
+        List<RuntimeToolchainSupport.Detected> detected =
+                RuntimeToolchainSupport.probe(List.of(maven.toString()));
+        Path home = Files.createDirectories(tmp.resolve("home"));
+        if (withSettings) {
+            Path settings = home.resolve(".m2/settings.xml");
+            Files.createDirectories(settings.getParent());
+            Files.writeString(settings, "<settings/>");
+        }
+        Path session = Files.createDirectories(tmp.resolve("session"));
+        String prefix =
+                RuntimeToolchainSupport.envPrefix(detected, session, true, null, "mvn -o validate");
+        Path opts = tmp.resolve("opts.out");
+        Path args = tmp.resolve("args.out");
+        String script =
+                prefix
+                        + "printf '%s' \"$MAVEN_OPTS\" > "
+                        + RuntimeToolchainSupport.quote(opts.toString())
+                        + "; printf '%s' \"${MAVEN_ARGS:-}\" > "
+                        + RuntimeToolchainSupport.quote(args.toString());
+        ProcessBuilder pb = new ProcessBuilder("/bin/sh", "-c", script).redirectErrorStream(true);
+        pb.environment().put("HOME", home.toString());
+        pb.environment().put("MAVEN_OPTS", "-Xmx256m");
+        if (externalArgs == null) {
+            pb.environment().remove("MAVEN_ARGS");
+        } else {
+            pb.environment().put("MAVEN_ARGS", externalArgs);
+        }
+        Process p = pb.start();
+        String output =
+                new String(
+                        p.getInputStream().readAllBytes(), java.nio.charset.StandardCharsets.UTF_8);
+        assertEquals(0, p.waitFor(), output);
+        return java.util.Map.of("opts", Files.readString(opts), "args", Files.readString(args));
+    }
+
+    private void assertJvmOnlyOptions(String opts) {
+        assertTrue(opts.startsWith("-Xmx256m "), opts);
+        assertTrue(opts.contains("-Dmaven.repo.local="), opts);
+        assertTrue(opts.contains("-Duser.home="), opts);
+        for (String token : opts.trim().split("\\s+")) {
+            assertTrue(token.startsWith("-D") || token.startsWith("-X"), opts);
+        }
+        assertFalse(opts.contains("-s "), opts);
+        assertFalse(opts.contains("--settings"), opts);
+    }
+
+    @Test
+    void mavenUserSettingsArePassedThroughMavenArgs() throws Exception {
+        var env = runMavenPrefix(true, null);
+        assertEquals("-s " + tmp.resolve("home/.m2/settings.xml"), env.get("args"));
+        assertJvmOnlyOptions(env.get("opts"));
+    }
+
+    @Test
+    void mavenPreservesExternalArgsWithoutSettings() throws Exception {
+        var env = runMavenPrefix(true, "--batch-mode -Dfoo=bar");
+        assertEquals(
+                "-s " + tmp.resolve("home/.m2/settings.xml") + " --batch-mode -Dfoo=bar",
+                env.get("args"));
+        assertJvmOnlyOptions(env.get("opts"));
+    }
+
+    @Test
+    void mavenDoesNotDuplicateSettingsFromExternalArgs() throws Exception {
+        var env = runMavenPrefix(true, "-s /etc/maven/private.xml --batch-mode");
+        assertEquals("-s /etc/maven/private.xml --batch-mode", env.get("args"));
+        assertJvmOnlyOptions(env.get("opts"));
+    }
+
+    @Test
+    void mavenDoesNotDuplicateLongSettingsFromExternalArgs() throws Exception {
+        var env = runMavenPrefix(true, "--settings=/etc/maven/private.xml");
+        assertEquals("--settings=/etc/maven/private.xml", env.get("args"));
+        assertJvmOnlyOptions(env.get("opts"));
+    }
+
+    @Test
+    void mavenDoesNotDuplicateSettingsFromCommand() throws Exception {
+        Path maven = mavenOnlyBin();
+        ExecuteTimeoutGuardMiddleware mw =
+                new ExecuteTimeoutGuardMiddleware(
+                        true, 600, 3600, true, List.of(maven.toString()), java.util.Map.of());
+        mw.configureSessionPathsForTests(
+                new SharedWorkspacePaths(tmp.resolve("workspaces")), false);
+        RuntimeContext ctx = RuntimeContext.builder().userId("owner-a").sessionId("sess-a").build();
+        for (String command :
+                List.of(
+                        "mvn -s /custom/settings.xml -o validate",
+                        "mvn --settings /custom/settings.xml -o validate",
+                        "./mvnw --settings=/custom/settings.xml validate")) {
+            var call =
+                    io.agentscope.core.message.ToolUseBlock.builder()
+                            .id("c1")
+                            .name("execute")
+                            .input(java.util.Map.of("command", command))
+                            .build();
+            String wrapped =
+                    String.valueOf(
+                            mw.guardExecuteCall(call, mw.globalBounds(), ctx)
+                                    .getInput()
+                                    .get("command"));
+            assertFalse(wrapped.contains("export MAVEN_ARGS"), wrapped);
+            assertTrue(wrapped.contains(command), wrapped);
+        }
+        assertFalse(RuntimeToolchainSupport.commandSpecifiesMavenSettings("mvn -o validate"));
+        assertFalse(
+                RuntimeToolchainSupport.commandSpecifiesMavenSettings("ls -s && mvn -o validate"));
+    }
+
+    @Test
+    void mavenLeavesExternalArgsUntouchedWhenNoUserSettings() throws Exception {
+        var env = runMavenPrefix(false, "--batch-mode");
+        assertEquals("--batch-mode", env.get("args"));
+        assertJvmOnlyOptions(env.get("opts"));
+    }
 }

@@ -250,7 +250,7 @@ public class ExecuteTimeoutGuardMiddleware implements MiddlewareBase {
                 updated.put(
                         "command",
                         wrapPosixCommand(
-                                cmd, effectiveTimeout, toolchainBinDirs, envPrefixFor(ctx)));
+                                cmd, effectiveTimeout, toolchainBinDirs, envPrefixFor(ctx, cmd)));
                 updated.put("timeout", effectiveTimeout + OUTER_GRACE_SECONDS);
             } else {
                 updated.put("timeout", effectiveTimeout);
@@ -338,7 +338,7 @@ public class ExecuteTimeoutGuardMiddleware implements MiddlewareBase {
                 + quoted;
     }
 
-    private String envPrefixFor(RuntimeContext ctx) {
+    private String envPrefixFor(RuntimeContext ctx, String command) {
         List<RuntimeToolchainSupport.Detected> detected =
                 RuntimeToolchainSupport.probe(toolchainBinDirs);
         if (detected.isEmpty()) {
@@ -354,7 +354,7 @@ public class ExecuteTimeoutGuardMiddleware implements MiddlewareBase {
         if (local && bwrapAvailable && workspacePaths != null) {
             shared = workspacePaths.workspaceRoot().toAbsolutePath().normalize().toString();
         }
-        return RuntimeToolchainSupport.envPrefix(detected, session, local, shared);
+        return RuntimeToolchainSupport.envPrefix(detected, session, local, shared, command);
     }
 
     private Path sessionRoot(RuntimeContext ctx) {
