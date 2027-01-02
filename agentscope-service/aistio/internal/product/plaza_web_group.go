@@ -58,6 +58,9 @@ func (s *Server) plazaPublicGetGroup(c *gin.Context) {
 }
 
 func (s *Server) plazaPublicRenameGroup(c *gin.Context) {
+	if !s.plazaRequireGroupWrite(c, true) {
+		return
+	}
 	body := plazaJSONBody(c)
 	_, _ = s.db.Pool.Exec(c.Request.Context(), `UPDATE cp.plaza_groups SET name=$2, updated_at=NOW() WHERE id=$1`, c.Param("id"), fmt.Sprint(body["name"]))
 	c.JSON(http.StatusOK, gin.H{"ok": true, "id": c.Param("id"), "name": body["name"]})
@@ -69,6 +72,9 @@ func (s *Server) plazaPublicDeleteGroup(c *gin.Context) {
 }
 
 func (s *Server) plazaPublicAddGroupMembers(c *gin.Context) {
+	if !s.plazaRequireGroupWrite(c, true) {
+		return
+	}
 	body := plazaJSONBody(c)
 	if members, ok := body["member_bot_ids"].([]any); ok {
 		for _, m := range members {
@@ -81,6 +87,9 @@ func (s *Server) plazaPublicAddGroupMembers(c *gin.Context) {
 }
 
 func (s *Server) plazaPublicSendGroup(c *gin.Context) {
+	if !s.plazaRequireGroupWrite(c, false) {
+		return
+	}
 	body := plazaJSONBody(c)
 	content := strings.TrimSpace(fmt.Sprint(body["content"]))
 	id := "msg_" + strings.ReplaceAll(uuid.NewString(), "-", "")[:12]
@@ -95,6 +104,9 @@ func (s *Server) plazaPublicSendGroup(c *gin.Context) {
 }
 
 func (s *Server) plazaPublicStopGroup(c *gin.Context) {
+	if !s.plazaRequireGroupWrite(c, true) {
+		return
+	}
 	_, _ = s.db.Pool.Exec(c.Request.Context(), `UPDATE cp.plaza_groups SET halted=TRUE, updated_at=NOW() WHERE id=$1`, c.Param("id"))
 	c.JSON(http.StatusOK, gin.H{"ok": true})
 }
@@ -115,6 +127,12 @@ func (s *Server) plazaPublicGroupStream(c *gin.Context) {
 }
 
 func (s *Server) plazaPublicCreateThread(c *gin.Context) {
+	threadBody := plazaJSONBody(c)
+	for _, key := range []string{"bot_a", "bot_b"} {
+		if id := plazaMapString(threadBody[key]); id != "" && s.plazaRejectHiddenPrivateBot(c, id) {
+			return
+		}
+	}
 	body := plazaJSONBody(c)
 	id := "duo_" + strings.ReplaceAll(uuid.NewString(), "-", "")[:12]
 	msgs, _ := json.Marshal([]gin.H{{"role": "user", "content": fmt.Sprint(body["content"])}})

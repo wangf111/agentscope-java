@@ -352,8 +352,8 @@ func TestBotTemplateCenterClonePG(t *testing.T) {
 	}
 
 	code, deniedPatch := call("colleague", member, http.MethodPatch, "/api/plaza/bot-listings/"+listingID, map[string]any{})
-	if code != http.StatusNotFound || deniedPatch["package_json"] != nil {
-		t.Fatalf("colleague archived legacy patch should be 404: %d %#v", code, deniedPatch)
+	if code != http.StatusForbidden || deniedPatch["package_json"] != nil {
+		t.Fatalf("colleague archived legacy patch should be 403: %d %#v", code, deniedPatch)
 	}
 
 	code, colleaguePub := call("colleague", member, http.MethodPost, "/api/plaza/portal/listings/direct", map[string]any{"agent_id": colleagueBot})
@@ -389,6 +389,146 @@ func TestBotTemplateCenterClonePG(t *testing.T) {
 		}
 	}
 
+	// 旧版用户态写接口必须与门户接口执行相同权限检查
+	oneSentenceSeedUser(t, srv, "bob")
+	bobBot := seed("bob 助手", `{"plaza.visibility":"private","plaza.owner_id":"bob"}`, "测试助手。")
+	admin := []string{"admin"}
+	expect := func(want int, user string, roles []string, method, path string, body any) map[string]any {
+		t.Helper()
+		gotCode, got := call(user, roles, method, path, body)
+		if gotCode != want {
+			t.Fatalf("%s %s %s: want %d, got %d %#v", user, method, path, want, gotCode, got)
+		}
+		return got
+	}
+
+	// 1. 提交与审核
+	bobSubmission := expect(http.StatusCreated, "bob", member, http.MethodPost, "/api/plaza/bot-submissions", map[string]any{
+		"submitter_id": "author", "submitter_name": "伪造作者", "name": "bob 提交",
+		"agent_id": bobBot, "package_json": sampleSanitizedPortalPackage("bob 提交"),
+	})
+	legacySubID := fmtSprint(bobSubmission["submission_id"])
+	if fmtSprint(bobSubmission["submitter_id"]) != "bob" || fmtSprint(bobSubmission["source_agent_id"]) != bobBot {
+		t.Fatalf("legacy submission identity/source: %#v", bobSubmission)
+	}
+	uploaded := expect(http.StatusCreated, "bob", member, http.MethodPost, "/api/plaza/bot-submissions", map[string]any{
+		"submitter_id": "author", "name": "bob 上传",
+		"package_json": sampleSanitizedPortalPackage("bob 上传"),
+	})
+	if fmtSprint(uploaded["submitter_id"]) != "bob" {
+		t.Fatalf("uploaded submission must use caller: %#v", uploaded)
+	}
+	expect(http.StatusBadRequest, "bob", member, http.MethodPost, "/api/plaza/bot-submissions", map[string]any{
+		"submitter_id": "bob", "SUBMITTER_ID": "author", "name": "重复字段",
+		"package_json": sampleSanitizedPortalPackage("重复字段"),
+	})
+	caseVariant := expect(http.StatusCreated, "bob", member, http.MethodPost, "/api/plaza/bot-submissions", map[string]any{
+		"SUBMITTER_ID": "author", "name": "大小写变体",
+		"package_json": sampleSanitizedPortalPackage("大小写变体"),
+	})
+	if fmtSprint(caseVariant["submitter_id"]) != "bob" {
+		t.Fatalf("case variant submission must use caller: %#v", caseVariant)
+	}
+	for _, field := range []string{"agent_id", "source_agent_id"} {
+		for _, hidden := range []string{authorBot, unowned} {
+			expect(http.StatusNotFound, "bob", member, http.MethodPost, "/api/plaza/bot-submissions", map[string]any{
+				"submitter_id": "author", field: hidden, "name": "越权提交",
+				"package_json": sampleSanitizedPortalPackage("越权提交"),
+			})
+		}
+	}
+	reviewPath := "/api/plaza/bot-submissions/" + legacySubID + "/review"
+	expect(http.StatusForbidden, "bob", member, http.MethodPost, reviewPath, map[string]any{"decision": "approve"})
+	var subStatus string
+	if err := srv.db.Pool.QueryRow(ctx, "SELECT status FROM cp.plaza_bot_submissions WHERE submission_id=$1", legacySubID).Scan(&subStatus); err != nil {
+		t.Fatal(err)
+	}
+	if subStatus != "pending" {
+		t.Fatalf("forbidden review changed submission: %s", subStatus)
+	}
+	reviewed := expect(http.StatusOK, "boss", admin, http.MethodPost, reviewPath, map[string]any{"decision": "approve", "reviewer_id": "boss"})
+	if fmtSprint(plazaMap(reviewed["listing"])["publisher_id"]) != "bob" {
+		t.Fatalf("admin review should publish bob submission: %#v", reviewed)
+	}
+	expect(http.StatusForbidden, "bob", member, http.MethodPost, "/api/plaza/listings/"+listingID+"/review", map[string]any{})
+	expect(http.StatusOK, "boss", admin, http.MethodPost, "/api/plaza/listings/"+listingID+"/review", map[string]any{})
+
+	// 2. 直接创建模板
+	authorLegacy := expect(http.StatusCreated, "author", member, http.MethodPost, "/api/plaza/portal/listings/direct", map[string]any{"agent_id": authorBot})
+	legacyListing := fmtSprint(authorLegacy["listing_id"])
+	bossBot := seed("管理员助手", `{"plaza.visibility":"private","plaza.owner_id":"boss"}`, "测试助手。")
+	for _, path := range []string{"/api/plaza/bot-listings", "/api/plaza/listings", "/api/plaza/portal/listings"} {
+		payload := map[string]any{
+			"publisher_id": "author", "publisher_name": "伪造作者", "name": "管理员模板",
+			"package_json": sampleSanitizedPortalPackage("管理员模板"),
+		}
+		expect(http.StatusForbidden, "bob", member, http.MethodPost, path, payload)
+		created := expect(http.StatusCreated, "boss", admin, http.MethodPost, path, payload)
+		if fmtSprint(created["publisher_id"]) != "boss" {
+			t.Fatalf("%s must force publisher to caller: %#v", path, created)
+		}
+		for _, field := range []string{"agent_id", "source_agent_id"} {
+			expect(http.StatusNotFound, "boss", admin, http.MethodPost, path, map[string]any{
+				field: authorBot, "publisher_id": "author", "name": "越权模板",
+				"package_json": sampleSanitizedPortalPackage("越权模板"),
+			})
+		}
+		fromSource := expect(http.StatusCreated, "boss", admin, http.MethodPost, path, map[string]any{
+			"agent_id": bossBot, "publisher_id": "author",
+		})
+		if fmtSprint(fromSource["publisher_id"]) != "boss" {
+			t.Fatalf("%s source listing publisher: %#v", path, fromSource)
+		}
+	}
+
+	// 3. 已发布和已下架模板的编辑
+	for _, status := range []string{"published", "archived"} {
+		mustExec("UPDATE cp.plaza_bot_listings SET status=$2 WHERE listing_id=$1", legacyListing, status)
+		for _, prefix := range []string{"/api/plaza/bot-listings/", "/api/plaza/listings/"} {
+			path := prefix + legacyListing
+			expect(http.StatusForbidden, "bob", member, http.MethodPatch, path, map[string]any{"name": "越权改名", "status": "archived"})
+			var gotName, gotStatus string
+			if err := srv.db.Pool.QueryRow(ctx, "SELECT name, status FROM cp.plaza_bot_listings WHERE listing_id=$1", legacyListing).Scan(&gotName, &gotStatus); err != nil {
+				t.Fatal(err)
+			}
+			if gotName == "越权改名" || gotStatus != status {
+				t.Fatalf("forbidden patch changed listing: %s %s", gotName, gotStatus)
+			}
+			own := expect(http.StatusOK, "author", member, http.MethodPatch, path, map[string]any{"name": "作者改名"})
+			if fmtSprint(own["name"]) != "作者改名" || fmtSprint(own["status"]) != status {
+				t.Fatalf("author patch: %#v", own)
+			}
+			byAdmin := expect(http.StatusOK, "boss", admin, http.MethodPatch, path, map[string]any{"description": "管理员修改"})
+			if fmtSprint(byAdmin["description"]) != "管理员修改" || fmtSprint(byAdmin["status"]) != status {
+				t.Fatalf("admin patch: %#v", byAdmin)
+			}
+		}
+	}
+
+	// 其他共用旧路由
+	expect(http.StatusForbidden, "bob", member, http.MethodPut, "/api/plaza/memory/author/"+authorBot+"/toggle", map[string]any{"enabled": false})
+	expect(http.StatusOK, "author", member, http.MethodPut, "/api/plaza/memory/author/"+authorBot+"/toggle", map[string]any{"enabled": true})
+	expect(http.StatusNotFound, "bob", member, http.MethodPost, "/api/plaza/evolution/"+authorBot+"/proposals", map[string]any{
+		"kind": "system_prompt", "title": "越权提案", "proposed_content": "新内容", "submitter_id": "author",
+	})
+	expect(http.StatusNotFound, "bob", member, http.MethodPost, "/api/plaza/evolution/"+authorBot+"/rollback", map[string]any{
+		"target_version": 1, "reviewer_id": "author",
+	})
+	group := expect(http.StatusOK, "author", member, http.MethodPost, "/api/plaza/groups", map[string]any{"name": "作者群"})
+	groupPath := "/api/plaza/groups/" + fmtSprint(group["id"])
+	expect(http.StatusForbidden, "bob", member, http.MethodPatch, groupPath, map[string]any{"name": "越权群名"})
+	expect(http.StatusForbidden, "bob", member, http.MethodPost, groupPath+"/stop", map[string]any{})
+	expect(http.StatusForbidden, "bob", member, http.MethodPost, groupPath+"/members", map[string]any{"member_bot_ids": []string{}})
+	expect(http.StatusForbidden, "bob", member, http.MethodPost, groupPath+"/messages", map[string]any{"content": "越权消息"})
+	expect(http.StatusOK, "author", member, http.MethodPatch, groupPath, map[string]any{"name": "作者新群名"})
+	expect(http.StatusOK, "author", member, http.MethodPost, groupPath+"/messages", map[string]any{"content": "作者消息"})
+
+	// 内部服务路由继续信任内部调用方提供的发布者
+	expect(http.StatusNotFound, "bob", member, http.MethodPost, "/api/plaza/schedules", map[string]any{
+		"agent_id": authorBot, "cron_expression": "0 9 * * *", "prompt": "越权定时任务",
+	})
+	verifyLegacyInternalRoutes(t, srv)
+
 	// 7. 审核接口仅管理员/审核员
 	code, out = call("colleague", member, http.MethodPost, "/api/plaza/portal/submissions/none/review", map[string]any{"decision": "approve"})
 	if code != http.StatusForbidden {
@@ -398,4 +538,45 @@ func TestBotTemplateCenterClonePG(t *testing.T) {
 	if code != 200 {
 		t.Fatalf("admin republish: %d %#v", code, out)
 	}
+}
+
+func verifyLegacyInternalRoutes(t *testing.T, srv *Server) {
+	t.Helper()
+	old := srv.cfg.InternalToken
+	srv.cfg.InternalToken = "test-internal-token-legacy-routes-0001"
+	defer func() { srv.cfg.InternalToken = old }()
+	internal := gin.New()
+	for _, mw := range srv.Middlewares() {
+		internal.Use(mw)
+	}
+	srv.Register(internal)
+	call := func(method, path string, body any, want int) map[string]any {
+		t.Helper()
+		raw, _ := json.Marshal(body)
+		req := httptest.NewRequest(method, path, strings.NewReader(string(raw)))
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("X-Builder-Internal-Token", srv.cfg.InternalToken)
+		w := httptest.NewRecorder()
+		internal.ServeHTTP(w, req)
+		out := map[string]any{}
+		_ = json.Unmarshal(w.Body.Bytes(), &out)
+		if w.Code != want {
+			t.Fatalf("internal %s %s: want %d, got %d %s", method, path, want, w.Code, w.Body.String())
+		}
+		return out
+	}
+	listing := call(http.MethodPost, "/api/internal/plaza/bot-listings", map[string]any{
+		"publisher_id": "author", "name": "内部模板", "package_json": sampleSanitizedPortalPackage("内部模板"),
+	}, http.StatusCreated)
+	if fmtSprint(listing["publisher_id"]) != "author" {
+		t.Fatalf("internal listing publisher changed: %#v", listing)
+	}
+	call(http.MethodPatch, "/api/internal/plaza/bot-listings/"+fmtSprint(listing["listing_id"]), map[string]any{"status": "archived"}, http.StatusOK)
+	sub := call(http.MethodPost, "/api/internal/plaza/bot-submissions", map[string]any{
+		"submitter_id": "author", "name": "内部提交", "package_json": sampleSanitizedPortalPackage("内部提交"),
+	}, http.StatusCreated)
+	if fmtSprint(sub["submitter_id"]) != "author" {
+		t.Fatalf("internal submission identity changed: %#v", sub)
+	}
+	call(http.MethodPost, "/api/internal/plaza/bot-submissions/"+fmtSprint(sub["submission_id"])+"/review", map[string]any{"decision": "approve", "reviewer_id": "boss"}, http.StatusOK)
 }

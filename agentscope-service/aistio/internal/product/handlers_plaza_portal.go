@@ -764,13 +764,10 @@ func (s *Server) plazaPortalPatchListing(c *gin.Context) {
 		    package_json = COALESCE($8::jsonb, package_json),
 		    updated_at = NOW()
 		WHERE listing_id = $1
-		  AND ($9 OR status = 'published' OR ($10::text <> '' AND btrim(publisher_id) = $10::text))
 		RETURNING listing_id, public_agent_id, publisher_id, publisher_name, reviewer_id,
 		          name, description, category, version, package_json,
 		          download_count, install_count, status, created_at, updated_at`,
 		listingID, body.Status, body.Name, body.Description, body.Category, body.Version, body.PublicAgentID, pkgStr,
-		c.FullPath() != "/api/plaza/bot-listings/:id" || s.plazaPortalUnrestrictedListingRead(c),
-		strings.TrimSpace(currentUserID(c)),
 	))
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {

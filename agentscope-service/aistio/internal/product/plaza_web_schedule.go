@@ -388,6 +388,9 @@ func (s *Server) plazaPublicListSchedules(c *gin.Context) {
 func (s *Server) plazaPublicCreateSchedule(c *gin.Context) {
 	body := plazaJSONBody(c)
 	agentID := firstNonEmpty(plazaMapString(body["agent_id"]), plazaMapString(body["agentId"]))
+	if agentID != "" && s.plazaRejectHiddenPrivateBot(c, agentID) {
+		return
+	}
 	cronExpr := firstNonEmpty(plazaMapString(body["cron_expression"]), plazaMapString(body["schedule"]))
 	if agentID == "" {
 		plazaFail(c, http.StatusBadRequest, "缺少 agent_id")

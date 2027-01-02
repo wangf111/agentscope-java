@@ -18,7 +18,7 @@ func (s *Server) registerPlazaPortalPublic(p *gin.RouterGroup) {
 	p.PATCH("/portal/listings/:id", s.plazaPublicPortalPatchListing)
 	p.GET("/portal/listings/:id/export", s.plazaPublicPortalExportListing)
 	p.GET("/portal/submissions", s.plazaPublicPortalSubmissions)
-	p.POST("/portal/submissions", s.plazaPublicPortalCreateSubmission)
+	p.POST("/portal/submissions", s.plazaPublicCreateSubmission)
 	p.POST("/portal/submissions/:id/review", s.plazaPublicPortalReviewSubmission)
 	p.POST("/portal/preview-export", s.plazaPublicPortalPreviewExport)
 	p.POST("/portal/import", s.plazaPublicPortalImport)
@@ -113,6 +113,25 @@ func (s *Server) plazaPublicPortalAdminCreateListing(c *gin.Context) {
 		plazaFail(c, http.StatusForbidden, "仅管理员或审核员可直接创建模板")
 		return
 	}
+	body, ok := plazaUserWriteBody(c)
+	if !ok || !s.plazaCheckUserSources(c, body) {
+		return
+	}
+	if source := plazaPortalSourceAgent(c, body); source != "" {
+		pkg, err := s.plazaBuildPortalPackage(c, source, body)
+		if err != nil {
+			plazaFail(c, http.StatusBadRequest, err.Error())
+			return
+		}
+		body["package_json"] = pkg
+		if plazaMapString(body["name"]) == "" {
+			body["name"] = plazaMapString(plazaMap(pkg["metadata"])["name"])
+		}
+	}
+	body["publisher_id"] = currentUserID(c)
+	body["publisher_name"] = currentUsername(c)
+	body["reviewer_id"] = ""
+	plazaRewriteBody(c, body)
 	s.plazaPortalCreateListing(c)
 }
 

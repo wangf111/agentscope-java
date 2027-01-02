@@ -209,7 +209,7 @@ func (s *Server) plazaPublicListings(c *gin.Context) {
 }
 
 func (s *Server) plazaPublicCreateListing(c *gin.Context) {
-	s.plazaPortalCreateListing(c)
+	s.plazaPublicPortalAdminCreateListing(c)
 }
 
 func (s *Server) plazaPublicSubscribe(c *gin.Context) {
@@ -225,6 +225,10 @@ func (s *Server) plazaPublicRate(c *gin.Context) {
 }
 
 func (s *Server) plazaPublicReview(c *gin.Context) {
+	if !s.plazaPortalAdmin(c) {
+		plazaFail(c, http.StatusForbidden, "仅管理员或审核员可审核模板")
+		return
+	}
 	c.JSON(http.StatusOK, gin.H{"ok": true})
 }
 
@@ -363,6 +367,13 @@ ORDER BY s.session_id, e.seq ASC`, scopeIDs)
 }
 
 func (s *Server) plazaPublicCancelDelegation(c *gin.Context) {
+	uid := strings.TrimSpace(currentUserID(c))
+	if uid == "" {
+		plazaFail(c, http.StatusUnauthorized, "未登录")
+		return
+	}
+	plazaRewriteBody(c, map[string]any{"user_id": uid})
+
 	s.plazaCancelDelegationByID(c)
 }
 
