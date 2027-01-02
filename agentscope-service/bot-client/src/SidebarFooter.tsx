@@ -26,7 +26,7 @@ export type SidebarApp = {
 };
 
 const MODULES: Array<{ id: SidebarAppId; label: string; group: SidebarApp["group"] }> = [
-  { id: "plaza", label: "Bot 广场", group: "common" },
+  { id: "plaza", label: "模板中心", group: "common" },
   { id: "connectors", label: "连接器中心", group: "common" },
   { id: "channel-center", label: "通道中心", group: "common" },
   { id: "user-memory", label: "我的记忆", group: "common" },

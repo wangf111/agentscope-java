@@ -70,10 +70,10 @@ func (s *Server) registerPlazaPublic(r gin.IRouter) {
 		p.GET("/bots/:agentId/memory/versions", s.plazaPublicBotMemoryVersions)
 		p.POST("/bots/:agentId/memory/rollback", s.plazaPublicBotMemoryRollback)
 		p.GET("/bots/:agentId/evolution/proposals", s.plazaListEvolutionProposals)
-		p.POST("/bots/:agentId/evolution/proposals", s.plazaCreateEvolutionProposal)
-		p.POST("/bots/:agentId/evolution/proposals/:proposalId/review", s.plazaPublicReviewEvolution)
+		p.POST("/bots/:agentId/evolution/proposals", s.plazaUserMemoryGuard("proposal", s.plazaCreateEvolutionProposal))
+		p.POST("/bots/:agentId/evolution/proposals/:proposalId/review", s.plazaUserMemoryGuard("review", s.plazaPublicReviewEvolution))
 		p.GET("/bots/:agentId/evolution/versions", s.plazaListEvolutionVersions)
-		p.POST("/bots/:agentId/evolution/rollback", s.plazaRollbackEvolutionVersion)
+		p.POST("/bots/:agentId/evolution/rollback", s.plazaUserMemoryGuard("rollback", s.plazaRollbackEvolutionVersion))
 		p.GET("/bots/:agentId/delegations", s.plazaPublicBotDelegations)
 		p.POST("/delegations/:id/cancel", s.plazaPublicCancelDelegation)
 		p.POST("/delegations/:id/resume", s.plazaPublicResumeDelegation)
@@ -110,7 +110,7 @@ func (s *Server) registerPlazaPublic(r gin.IRouter) {
 		p.POST("/user-memory/notices/dismiss", s.plazaPublicUserMemoryDismissNotices)
 		p.GET("/user-memory/bot-memories", s.plazaPublicUserBotMemories)
 
-		s.registerPlazaMemory(p)
+		s.registerPlazaUserMemory(p)
 		s.registerModelConfigRoutes(p)
 		s.registerTokenUsage(p)
 		s.registerQuotaAuditRoutes(p)
@@ -118,7 +118,7 @@ func (s *Server) registerPlazaPublic(r gin.IRouter) {
 		s.registerLibraryReferencesRoutes(p)
 		s.registerDingTalkBriefingRoutes(p)
 		s.registerDWSAvatarRoutes(p)
-		s.registerPlazaPortal(p)
+		s.registerPlazaPortalLegacyUser(p)
 		s.registerPlazaPortalPublic(p)
 	}
 

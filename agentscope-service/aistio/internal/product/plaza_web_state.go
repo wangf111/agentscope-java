@@ -199,7 +199,6 @@ func (s *Server) plazaPublicMoveFolderItem(c *gin.Context) {
 	c.JSON(http.StatusOK, gin.H{"ok": true})
 }
 
-
 func (s *Server) plazaPublicTemplates(c *gin.Context) {
 	c.JSON(http.StatusOK, gin.H{"items": []any{}})
 }
@@ -209,7 +208,7 @@ func (s *Server) plazaPublicListings(c *gin.Context) {
 }
 
 func (s *Server) plazaPublicCreateListing(c *gin.Context) {
-	s.plazaPortalCreateListing(c)
+	s.plazaPublicPortalAdminCreateListing(c)
 }
 
 func (s *Server) plazaPublicSubscribe(c *gin.Context) {
@@ -225,6 +224,10 @@ func (s *Server) plazaPublicRate(c *gin.Context) {
 }
 
 func (s *Server) plazaPublicReview(c *gin.Context) {
+	if !s.plazaPortalAdmin(c) {
+		plazaFail(c, http.StatusForbidden, "仅管理员或审核员可审核模板")
+		return
+	}
 	c.JSON(http.StatusOK, gin.H{"ok": true})
 }
 
@@ -233,10 +236,48 @@ func (s *Server) plazaPublicReviews(c *gin.Context) {
 }
 
 func (s *Server) plazaPublicListEnterpriseUsers(c *gin.Context) {
+	uid := strings.TrimSpace(currentUserID(c))
+	admin := hasRole(currentRoles(c), "admin")
+	if !admin && uid != "" {
+		var err error
+		admin, err = s.isEnterpriseAdmin(c.Request.Context(), uid)
+		if err != nil {
+			plazaFail(c, http.StatusInternalServerError, "读取管理员权限失败")
+			return
+		}
+	}
+	if uid == "" || !admin {
+		plazaFail(c, http.StatusForbidden, "仅管理员可管理企业角色")
+		return
+	}
 	s.enterpriseListUsers(c)
 }
 
 func (s *Server) plazaPublicPutEnterpriseRoles(c *gin.Context) {
+	uid := strings.TrimSpace(currentUserID(c))
+	admin := hasRole(currentRoles(c), "admin")
+	if !admin && uid != "" {
+		var err error
+		admin, err = s.isEnterpriseAdmin(c.Request.Context(), uid)
+		if err != nil {
+			plazaFail(c, http.StatusInternalServerError, "读取管理员权限失败")
+			return
+		}
+	}
+	if uid == "" || !admin {
+		plazaFail(c, http.StatusForbidden, "仅管理员可管理企业角色")
+		return
+	}
+	body := plazaJSONBody(c)
+	if body != nil {
+		for key := range body {
+			if strings.EqualFold(key, "granted_by") {
+				delete(body, key)
+			}
+		}
+		body["granted_by"] = uid
+		plazaRewriteBody(c, body)
+	}
 	s.enterprisePutUserRoles(c)
 }
 
@@ -363,6 +404,13 @@ ORDER BY s.session_id, e.seq ASC`, scopeIDs)
 }
 
 func (s *Server) plazaPublicCancelDelegation(c *gin.Context) {
+	uid := strings.TrimSpace(currentUserID(c))
+	if uid == "" {
+		plazaFail(c, http.StatusUnauthorized, "未登录")
+		return
+	}
+	plazaRewriteBody(c, map[string]any{"user_id": uid})
+
 	s.plazaCancelDelegationByID(c)
 }
 

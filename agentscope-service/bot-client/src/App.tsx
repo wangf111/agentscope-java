@@ -2510,6 +2510,8 @@ function Detail({
   onClose?: () => void;
 }) {
   const [tab, setTab] = useState("动态");
+  const [savingTemplate, setSavingTemplate] = useState(false);
+  const [templateNotice, setTemplateNotice] = useState("");
   const [detail, setDetail] = useState<any>(null);
   const [group, setGroup] = useState<any>(null);
   const [avatarSpec, setAvatarSpec] = useState<BotAvatarSpec>(() => ({ shape: "hex", color: "#8b5cf6" }));
@@ -2659,7 +2661,7 @@ function Detail({
     );
   }, [view]);
 
-  const title = view.kind === "bot" ? detail?.name : view.kind === "group" ? group?.group?.name : "Bot 广场";
+  const title = view.kind === "bot" ? detail?.name : view.kind === "group" ? group?.group?.name : "模板中心";
 
   async function saveAvatar(next: BotAvatarSpec) {
     if (view.kind !== "bot") return;
@@ -2837,6 +2839,34 @@ function Detail({
               <h3>关于</h3>
               <div className="muted">{detail?.profile?.summary || detail?.system_prompt || "选择左侧会话查看详情。"}</div>
             </div>
+            {view.kind === "bot" && view.agentId ? (
+              <div className="block">
+                <h3>模板</h3>
+                <div className="muted">把当前 Bot 的人设、沟通规则、参考链接和头像保存为脱敏模板，同事可在模板中心一键复制。不会包含记忆、聊天记录、上传文档或密钥。</div>
+                <div className="row-actions">
+                  <button
+                    type="button"
+                    className="soft-btn"
+                    disabled={savingTemplate}
+                    onClick={async () => {
+                      setTemplateNotice("");
+                      setSavingTemplate(true);
+                      try {
+                        await api.portalDirectPublish({ agent_id: view.agentId });
+                        setTemplateNotice("已保存为模板，同事可在模板中心一键复制。");
+                      } catch (err: any) {
+                        setTemplateNotice(err?.message || "保存为模板失败");
+                      } finally {
+                        setSavingTemplate(false);
+                      }
+                    }}
+                  >
+                    {savingTemplate ? "保存中…" : "保存为模板"}
+                  </button>
+                </div>
+                {templateNotice ? <div className="muted" role="status">{templateNotice}</div> : null}
+              </div>
+            ) : null}
             {view.kind === "bot" ? (
               <div className="block">
                 <h3>沟通规则</h3>
