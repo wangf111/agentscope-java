@@ -313,6 +313,7 @@ func scanListingRow(row pgx.Row) (plazaBotListing, error) {
 func (s *Server) plazaPortalListSubmissions(c *gin.Context) {
 	status := strings.TrimSpace(c.Query("status"))
 	submitterID := strings.TrimSpace(c.Query("submitterId"))
+	restrictToOwn := c.FullPath() == "/api/plaza/bot-submissions" && !s.plazaPortalUnrestrictedListingRead(c)
 
 	rows, err := s.db.Pool.Query(c.Request.Context(), `
 		SELECT submission_id, source_agent_id, submitter_id, submitter_name,
@@ -322,8 +323,9 @@ func (s *Server) plazaPortalListSubmissions(c *gin.Context) {
 		FROM cp.plaza_bot_submissions
 		WHERE ($1 = '' OR status = $1)
 		  AND ($2 = '' OR submitter_id = $2)
+		  AND (NOT $3 OR ($4::text <> '' AND submitter_id = $4::text))
 		ORDER BY updated_at DESC, submission_id DESC
-		LIMIT 200`, status, submitterID)
+		LIMIT 200`, status, submitterID, restrictToOwn, currentUserID(c))
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 		return
@@ -532,6 +534,22 @@ func (s *Server) plazaPortalReviewSubmission(c *gin.Context) {
 	c.JSON(http.StatusOK, resp)
 }
 
+// 内部服务通过内部令牌访问的存储接口保留原有行为；用户态路由不享有此权限。
+func (s *Server) plazaPortalUnrestrictedListingRead(c *gin.Context) bool {
+	internal := strings.HasPrefix(c.FullPath(), "/api/internal/plaza/") &&
+		s.cfg.InternalToken != "" &&
+		c.GetHeader("X-Builder-Internal-Token") == s.cfg.InternalToken
+	return s.plazaPortalAdmin(c) || internal
+}
+
+func (s *Server) plazaPortalCanReadListing(c *gin.Context, status, publisher string) bool {
+	if status == "published" || s.plazaPortalUnrestrictedListingRead(c) {
+		return true
+	}
+	uid := strings.TrimSpace(currentUserID(c))
+	return uid != "" && strings.TrimSpace(publisher) == uid
+}
+
 func (s *Server) plazaPortalListListings(c *gin.Context) {
 	q := strings.TrimSpace(c.Query("q"))
 	category := strings.TrimSpace(c.Query("category"))
@@ -542,11 +560,12 @@ func (s *Server) plazaPortalListListings(c *gin.Context) {
 		       name, description, category, version, package_json,
 		       download_count, install_count, status, created_at, updated_at
 		FROM cp.plaza_bot_listings
-		WHERE ($1 OR status = 'published')
+		WHERE (status = 'published'
+		       OR ($1 AND ($4 OR (status = 'archived' AND $5::text <> '' AND btrim(publisher_id) = $5::text))))
 		  AND ($2 = '' OR category = $2)
 		  AND ($3 = '' OR name ILIKE '%' || $3 || '%' OR description ILIKE '%' || $3 || '%')
 		ORDER BY updated_at DESC, listing_id DESC
-		LIMIT 200`, includeArchived, category, q)
+		LIMIT 200`, includeArchived, category, q, s.plazaPortalUnrestrictedListingRead(c), strings.TrimSpace(currentUserID(c)))
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 		return
@@ -648,6 +667,10 @@ func (s *Server) plazaPortalGetListing(c *gin.Context) {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 		return
 	}
+	if !s.plazaPortalCanReadListing(c, item.Status, item.PublisherID) {
+		c.JSON(http.StatusNotFound, gin.H{"error": "listing not found"})
+		return
+	}
 	c.JSON(http.StatusOK, item)
 }
 
@@ -667,7 +690,7 @@ func (s *Server) plazaPortalIncrementListingCounter(c *gin.Context) {
 		query = `
 			UPDATE cp.plaza_bot_listings
 			SET download_count = download_count + 1, updated_at = NOW()
-			WHERE listing_id = $1
+			WHERE listing_id = $1 AND (status = 'published' OR $2 OR ($3::text <> '' AND btrim(publisher_id) = $3::text))
 			RETURNING listing_id, public_agent_id, publisher_id, publisher_name, reviewer_id,
 			          name, description, category, version, package_json,
 			          download_count, install_count, status, created_at, updated_at`
@@ -675,7 +698,7 @@ func (s *Server) plazaPortalIncrementListingCounter(c *gin.Context) {
 		query = `
 			UPDATE cp.plaza_bot_listings
 			SET install_count = install_count + 1, updated_at = NOW()
-			WHERE listing_id = $1
+			WHERE listing_id = $1 AND (status = 'published' OR $2 OR ($3::text <> '' AND btrim(publisher_id) = $3::text))
 			RETURNING listing_id, public_agent_id, publisher_id, publisher_name, reviewer_id,
 			          name, description, category, version, package_json,
 			          download_count, install_count, status, created_at, updated_at`
@@ -683,7 +706,7 @@ func (s *Server) plazaPortalIncrementListingCounter(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "kind must be download or install"})
 		return
 	}
-	item, err := scanListingRow(s.db.Pool.QueryRow(c.Request.Context(), query, listingID))
+	item, err := scanListingRow(s.db.Pool.QueryRow(c.Request.Context(), query, listingID, s.plazaPortalUnrestrictedListingRead(c), strings.TrimSpace(currentUserID(c))))
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			c.JSON(http.StatusNotFound, gin.H{"error": "listing not found"})
@@ -741,10 +764,13 @@ func (s *Server) plazaPortalPatchListing(c *gin.Context) {
 		    package_json = COALESCE($8::jsonb, package_json),
 		    updated_at = NOW()
 		WHERE listing_id = $1
+		  AND ($9 OR status = 'published' OR ($10::text <> '' AND btrim(publisher_id) = $10::text))
 		RETURNING listing_id, public_agent_id, publisher_id, publisher_name, reviewer_id,
 		          name, description, category, version, package_json,
 		          download_count, install_count, status, created_at, updated_at`,
 		listingID, body.Status, body.Name, body.Description, body.Category, body.Version, body.PublicAgentID, pkgStr,
+		c.FullPath() != "/api/plaza/bot-listings/:id" || s.plazaPortalUnrestrictedListingRead(c),
+		strings.TrimSpace(currentUserID(c)),
 	))
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {

@@ -293,6 +293,102 @@ func TestBotTemplateCenterClonePG(t *testing.T) {
 		t.Fatalf("import missing should be 404, got %d %#v", code, out)
 	}
 
+	// 下架后，只有作者和管理员可以读取、导出或列出该模板
+	hasListing := func(list map[string]any, id string) bool {
+		items, _ := list["items"].([]any)
+		for _, item := range items {
+			if plazaMapString(plazaMap(item)["listing_id"]) == id {
+				return true
+			}
+		}
+		return false
+	}
+	archivedReaders := []struct {
+		user    string
+		roles   []string
+		allowed bool
+	}{
+		{"colleague", member, false},
+		{"author", member, true},
+		{"boss", []string{"admin"}, true},
+	}
+	for _, reader := range archivedReaders {
+		for _, path := range []string{
+			"/api/plaza/portal/listings/" + listingID,
+			"/api/plaza/portal/listings/" + listingID + "/export",
+			"/api/plaza/bot-listings/" + listingID,
+		} {
+			code, got := call(reader.user, reader.roles, http.MethodGet, path, nil)
+			if reader.allowed {
+				if code != http.StatusOK || fmtSprint(got["listing_id"]) != listingID || got["package_json"] == nil {
+					t.Fatalf("%s archived GET %s should return package: %d %#v", reader.user, path, code, got)
+				}
+			} else if code != http.StatusNotFound || got["package_json"] != nil {
+				t.Fatalf("%s archived GET %s should be 404 without package: %d %#v", reader.user, path, code, got)
+			}
+		}
+		for _, path := range []string{
+			"/api/plaza/portal/listings?includeArchived=true",
+			"/api/plaza/bot-listings?includeArchived=true",
+			"/api/plaza/listings?includeArchived=true",
+		} {
+			code, archivedList := call(reader.user, reader.roles, http.MethodGet, path, nil)
+			if code != http.StatusOK || hasListing(archivedList, listingID) != reader.allowed {
+				t.Fatalf("%s %s allowed=%v: %d %#v", reader.user, path, reader.allowed, code, archivedList)
+			}
+		}
+		code, defaultList := call(reader.user, reader.roles, http.MethodGet, "/api/plaza/portal/listings", nil)
+		if code != http.StatusOK || hasListing(defaultList, listingID) {
+			t.Fatalf("%s default list should exclude archived: %d %#v", reader.user, code, defaultList)
+		}
+		code, counter := call(reader.user, reader.roles, http.MethodPost, "/api/plaza/bot-listings/"+listingID+"/counter", map[string]any{"kind": "download"})
+		if reader.allowed {
+			if code != http.StatusOK {
+				t.Fatalf("%s archived counter: %d %#v", reader.user, code, counter)
+			}
+		} else if code != http.StatusNotFound || counter["package_json"] != nil {
+			t.Fatalf("%s archived counter should be 404: %d %#v", reader.user, code, counter)
+		}
+	}
+
+	code, deniedPatch := call("colleague", member, http.MethodPatch, "/api/plaza/bot-listings/"+listingID, map[string]any{})
+	if code != http.StatusNotFound || deniedPatch["package_json"] != nil {
+		t.Fatalf("colleague archived legacy patch should be 404: %d %#v", code, deniedPatch)
+	}
+
+	code, colleaguePub := call("colleague", member, http.MethodPost, "/api/plaza/portal/listings/direct", map[string]any{"agent_id": colleagueBot})
+	if code != http.StatusCreated {
+		t.Fatalf("colleague publish: %d %#v", code, colleaguePub)
+	}
+	colleagueListing := fmtSprint(colleaguePub["listing_id"])
+	code, visiblePublished := call("author", member, http.MethodGet, "/api/plaza/portal/listings?includeArchived=true", nil)
+	if code != http.StatusOK || !hasListing(visiblePublished, listingID) || !hasListing(visiblePublished, colleagueListing) {
+		t.Fatalf("author list should include own archived and others published: %d %#v", code, visiblePublished)
+	}
+	for _, suffix := range []string{"", "/export"} {
+		code, got := call("author", member, http.MethodGet, "/api/plaza/portal/listings/"+colleagueListing+suffix, nil)
+		if code != http.StatusOK {
+			t.Fatalf("published listing %s should remain readable: %d %#v", suffix, code, got)
+		}
+	}
+	code, ownArchived := call("colleague", member, http.MethodPatch, "/api/plaza/portal/listings/"+colleagueListing, map[string]any{"status": "archived"})
+	if code != http.StatusOK {
+		t.Fatalf("colleague archive own listing: %d %#v", code, ownArchived)
+	}
+	code, ownList := call("colleague", member, http.MethodGet, "/api/plaza/portal/listings?includeArchived=true", nil)
+	if code != http.StatusOK || !hasListing(ownList, colleagueListing) || hasListing(ownList, listingID) {
+		t.Fatalf("colleague list should contain only own archived listing: %d %#v", code, ownList)
+	}
+
+	submissionID := "sub-" + uuid.NewString()[:8]
+	mustExec("INSERT INTO cp.plaza_bot_submissions(submission_id, source_agent_id, submitter_id, name, package_json, status, published_listing_id) SELECT $1,$2,publisher_id,name,package_json,'approved',listing_id FROM cp.plaza_bot_listings WHERE listing_id=$3", submissionID, authorBot, listingID)
+	for _, reader := range archivedReaders {
+		code, subs := call(reader.user, reader.roles, http.MethodGet, "/api/plaza/bot-submissions?submitterId=author", nil)
+		if code != http.StatusOK || strings.Contains(toJSON(subs), submissionID) != reader.allowed {
+			t.Fatalf("%s legacy submissions allowed=%v: %d %#v", reader.user, reader.allowed, code, subs)
+		}
+	}
+
 	// 7. 审核接口仅管理员/审核员
 	code, out = call("colleague", member, http.MethodPost, "/api/plaza/portal/submissions/none/review", map[string]any{"decision": "approve"})
 	if code != http.StatusForbidden {
