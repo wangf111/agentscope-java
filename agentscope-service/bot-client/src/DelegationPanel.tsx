@@ -68,7 +68,6 @@ export const DELEGATION_STATUS_LABEL: Record<string, string> = {
   queued: "排队中",
   running: "进行中",
   waking: "汇总中",
-  interrupted: "已中断",
   completed: "已完成",
   failed: "失败",
   cancelled: "已取消",
@@ -76,14 +75,13 @@ export const DELEGATION_STATUS_LABEL: Record<string, string> = {
 
 export function delegationStatusClass(status: string): string {
   if (status === "completed") return "deleg-badge deleg-badge-ok";
-  if (status === "interrupted") return "deleg-badge deleg-badge-warn";
   if (status === "failed" || status === "cancelled") return "deleg-badge deleg-badge-err";
   return "deleg-badge deleg-badge-run";
 }
 
 export function isDelegationResumable(item: DelegationRecord): boolean {
   if (typeof item.resumable === "boolean") return item.resumable;
-  return item.status === "failed" || item.status === "interrupted";
+  return item.status === "failed";
 }
 
 function activeOf(items: DelegationRecord[]) {

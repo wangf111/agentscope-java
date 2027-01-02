@@ -40,7 +40,6 @@ public class DelegationQueuePoller {
     public static final int DEFAULT_CONCURRENCY = 8;
     public static final long DEFAULT_HEARTBEAT_LEASE_MS = 120_000L;
     public static final long DEFAULT_HEARTBEAT_INTERVAL_MS = 30_000L;
-    private static final long ORPHAN_SWEEP_INTERVAL_MS = 60_000L;
 
     @FunctionalInterface
     interface ControlPlaneApi {
@@ -188,8 +187,6 @@ public class DelegationQueuePoller {
                 heartbeatIntervalMs,
                 heartbeatIntervalMs,
                 TimeUnit.MILLISECONDS);
-        this.scheduler.scheduleWithFixedDelay(
-                this::recoverOrphansSafe, 2_000L, ORPHAN_SWEEP_INTERVAL_MS, TimeUnit.MILLISECONDS);
         log.info(
                 "DelegationQueuePoller started (intervalMs={}, concurrency={}, leaseMs={},"
                         + " heartbeatMs={})",
@@ -226,15 +223,6 @@ public class DelegationQueuePoller {
             renewInFlightLeases();
         } catch (Exception ex) {
             log.debug("DelegationQueuePoller lease renew error: {}", ex.getMessage());
-        }
-    }
-
-    private void recoverOrphansSafe() {
-        if (!running.get() || api == null) return;
-        try {
-            api.call("POST", "/api/internal/plaza/delegations/recover-orphans", Map.of());
-        } catch (Exception ex) {
-            log.debug("DelegationQueuePoller orphan recovery error: {}", ex.getMessage());
         }
     }
 
@@ -418,21 +406,6 @@ public class DelegationQueuePoller {
                         "/api/internal/plaza/queue/" + qid + "/dead-letter",
                         Map.of("error", fatal.getMessage() == null ? "fatal" : fatal.getMessage()));
             }
-        } catch (RetryableStepResumeException resumeLater) {
-            log.warn(
-                    "Delegation step queue item {} interrupted, scheduling bounded checkpoint"
-                            + " resume: {}",
-                    qid,
-                    resumeLater.getMessage());
-            if (!qid.isBlank()) {
-                Map<String, Object> retryBody = new LinkedHashMap<>();
-                retryBody.put("delay_ms", 3000);
-                retryBody.put("error", resumeLater.getMessage());
-                if (!executionToken.isBlank()) {
-                    retryBody.put("execution_token", executionToken);
-                }
-                api.call("POST", "/api/internal/plaza/queue/" + qid + "/retry", retryBody);
-            }
         } catch (RetryableBusyException busy) {
             if (!qid.isBlank()) {
                 Map<String, Object> retryBody = new LinkedHashMap<>();
@@ -517,11 +490,7 @@ public class DelegationQueuePoller {
         String targetBotId = step.path("targetBotId").asText("").trim();
         String taskText = step.path("taskText").asText("").trim();
         String existingScopeSessionId = step.path("scopeSessionId").asText("").trim();
-        boolean isResume =
-                payload.path("resume").asBoolean(false)
-                        || attempts > 1
-                        || "running".equals(stepStatus)
-                        || "interrupted".equals(stepStatus);
+        boolean isResume = payload.path("resume").asBoolean(false);
 
         int totalSteps = deleg.path("steps").isArray() ? deleg.path("steps").size() : 1;
         int stepSeq = step.path("seq").asInt(payload.path("seq").asInt(1));
@@ -568,7 +537,6 @@ public class DelegationQueuePoller {
         long startMs = System.currentTimeMillis();
         String reply = "";
         String failed = "";
-        Throwable caught = null;
         String a2aTaskId = "";
         String a2aContextId = "";
 
@@ -588,7 +556,6 @@ public class DelegationQueuePoller {
             a2aTaskId = res.a2aTaskId() == null ? "" : res.a2aTaskId();
             a2aContextId = res.a2aContextId() == null ? "" : res.a2aContextId();
         } catch (Exception ex) {
-            caught = ex;
             failed = ex.getMessage() == null ? ex.getClass().getSimpleName() : ex.getMessage();
         }
 
@@ -614,21 +581,6 @@ public class DelegationQueuePoller {
             summary = summary.substring(0, 3500) + "...";
         }
 
-        if (!failed.isBlank() && attempts < maxAttempts && isRetryableStepFailure(failed, caught)) {
-            Map<String, Object> patch = new LinkedHashMap<>();
-            patch.put("status", "interrupted");
-            patch.put("scopeSessionId", scopeSessionId);
-            if (!summary.isBlank()) patch.put("outputSummary", summary);
-            patch.put(
-                    "errorMessage",
-                    "步骤执行中断/超时，系统将自动沿原会话续跑（第 " + attempts + "/" + maxAttempts + " 次）：" + failed);
-            patch.put("durationMs", durationMs);
-            if (!a2aTaskId.isBlank()) patch.put("a2aTaskId", a2aTaskId);
-            if (!a2aContextId.isBlank()) patch.put("a2aContextId", a2aContextId);
-            patchStep(stepId, patch);
-            throw new RetryableStepResumeException(failed);
-        }
-
         Map<String, Object> patch = new LinkedHashMap<>();
         patch.put("status", failed.isBlank() ? "completed" : "failed");
         patch.put("scopeSessionId", scopeSessionId);
@@ -644,28 +596,6 @@ public class DelegationQueuePoller {
                 "POST",
                 "/api/internal/plaza/delegations/" + delegationId + "/maybe-wake",
                 Map.of());
-    }
-
-    static boolean isRetryableStepFailure(String failed, Throwable caught) {
-        if (caught instanceof DataplaneBotTurnBridge.BotTurnTimeoutException) {
-            return true;
-        }
-        String text = failed == null ? "" : failed;
-        if (text.contains("403")
-                || text.contains("不可见")
-                || text.contains("无访问权限")
-                || text.contains("禁止")) {
-            return false;
-        }
-        String lower = text.toLowerCase();
-        return text.contains("超时")
-                || text.contains("中断")
-                || lower.contains("timeout")
-                || lower.contains("interrupted")
-                || lower.contains("connection")
-                || lower.contains("503")
-                || lower.contains("502")
-                || lower.contains("504");
     }
 
     void handleWake(JsonNode payload) {
@@ -878,12 +808,6 @@ public class DelegationQueuePoller {
 
     static final class RetryableBusyException extends RuntimeException {
         RetryableBusyException(String message) {
-            super(message);
-        }
-    }
-
-    static final class RetryableStepResumeException extends RuntimeException {
-        RetryableStepResumeException(String message) {
             super(message);
         }
     }

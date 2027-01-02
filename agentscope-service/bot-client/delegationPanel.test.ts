@@ -28,7 +28,6 @@ test("delegation panel supports parallel layout and restrained resume button", (
   assert.match(panel, /delegation-steps-grid/);
   assert.match(panel, /delegation-resume-btn/);
   assert.match(panel, /续跑/);
-  assert.match(panel, /interrupted:\s*"已中断"/);
   assert.match(panel, /isDelegationResumable/);
   assert.match(apiSrc, /resumeDelegation/);
   assert.match(apiSrc, /\/delegations\/\$\{encodeURIComponent\(delegationId\)\}\/resume/);

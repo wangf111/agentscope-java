@@ -81,7 +81,6 @@ func (s *Server) registerBotDelegations(r gin.IRouter) {
 	p.PATCH("/delegation-steps/:id", s.plazaPatchDelegationStep)
 	p.POST("/delegations/:id/cancel", s.plazaCancelDelegationByID)
 	p.POST("/delegations/:id/resume", s.plazaResumeDelegationByID)
-	p.POST("/delegations/recover-orphans", s.plazaRecoverOrphanDelegationSteps)
 	s.registerBotDelegationA2A(r)
 }
 
@@ -933,11 +932,11 @@ func isDelegationResumable(d delegationRow) bool {
 	if d.Status == "queued" || d.Status == "running" || d.Status == "waking" || d.Status == "completed" {
 		return false
 	}
-	if d.Status == "failed" || d.Status == "interrupted" {
+	if d.Status == "failed" {
 		return true
 	}
 	for _, st := range d.Steps {
-		if st.Status == "failed" || st.Status == "interrupted" {
+		if st.Status == "failed" {
 			return true
 		}
 	}
@@ -1085,69 +1084,3 @@ func (s *Server) plazaResumeDelegationByID(c *gin.Context) {
 	c.JSON(http.StatusOK, gin.H{"delegation": d, "resumedStepIds": resumed})
 }
 
-// plazaRecoverOrphanDelegationSteps marks any step stuck in 'running' whose queue job has
-// already finished/dead-lettered/disappeared as 'interrupted' so it never hangs forever.
-func (s *Server) plazaRecoverOrphanDelegationSteps(c *gin.Context) {
-	ctx := c.Request.Context()
-	rows, err := s.db.Pool.Query(ctx, `
-SELECT st.id, st.delegation_id
-FROM cp.bot_delegation_steps st
-JOIN cp.bot_delegations d ON d.id = st.delegation_id
-WHERE st.status = 'running'
-  AND d.cancel_requested = FALSE
-  AND d.status NOT IN ('cancelled', 'completed')
-  AND NOT EXISTS (
-    SELECT 1 FROM cp.plaza_dispatch_queue q
-    WHERE q.kind = 'delegation_step'
-      AND q.payload_json->>'step_id' = st.id
-      AND q.status IN ('pending', 'running')
-  )`)
-	if err != nil {
-		writeErr(c, http.StatusInternalServerError, err.Error())
-		return
-	}
-	type orphanRow struct{ stepID, delegID string }
-	var orphans []orphanRow
-	for rows.Next() {
-		var o orphanRow
-		if err := rows.Scan(&o.stepID, &o.delegID); err == nil {
-			orphans = append(orphans, o)
-		}
-	}
-	rows.Close()
-
-	recoveredSteps := make([]string, 0, len(orphans))
-	affectedDelegs := map[string]struct{}{}
-	for _, o := range orphans {
-		tag, err := s.db.Pool.Exec(ctx, `UPDATE cp.bot_delegation_steps
- SET status='interrupted',
-     error_message=CASE WHEN error_message='' THEN '执行进程异常中断，已保留进度，可点击续跑继续' ELSE error_message END,
-     ended_at=COALESCE(ended_at, NOW()),
-     updated_at=NOW()
- WHERE id=$1 AND status='running'`, o.stepID)
-		if err == nil && tag.RowsAffected() > 0 {
-			recoveredSteps = append(recoveredSteps, o.stepID)
-			affectedDelegs[o.delegID] = struct{}{}
-		}
-	}
-
-	recoveredDelegs := make([]string, 0, len(affectedDelegs))
-	for delegID := range affectedDelegs {
-		var active int
-		if err := s.db.Pool.QueryRow(ctx, `SELECT COUNT(*) FROM cp.bot_delegation_steps
- WHERE delegation_id=$1 AND status IN ('queued','running')`, delegID).Scan(&active); err == nil && active == 0 {
-			tag, err := s.db.Pool.Exec(ctx, `UPDATE cp.bot_delegations
- SET status='interrupted',
-     error_message=CASE WHEN error_message='' THEN '部分子任务因服务中断未完成，可点击续跑继续' ELSE error_message END,
-     updated_at=NOW()
- WHERE id=$1 AND status IN ('queued','running') AND cancel_requested=FALSE`, delegID)
-			if err == nil && tag.RowsAffected() > 0 {
-				recoveredDelegs = append(recoveredDelegs, delegID)
-			}
-		}
-	}
-	c.JSON(http.StatusOK, gin.H{
-		"recoveredSteps":       recoveredSteps,
-		"recoveredDelegations": recoveredDelegs,
-	})
-}

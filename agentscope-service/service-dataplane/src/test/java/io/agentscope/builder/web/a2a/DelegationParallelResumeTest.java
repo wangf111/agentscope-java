@@ -1,7 +1,6 @@
 package io.agentscope.builder.web.a2a;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -277,24 +276,17 @@ class DelegationParallelResumeTest {
     }
 
     @Test
-    void boundedAutoResumeUsesCheckpointPromptAlongOriginalScopeSession() throws Exception {
+    void explicitResumeUsesCheckpointPromptAlongOriginalScopeSession() throws Exception {
         List<String> calls = new CopyOnWriteArrayList<>();
         AtomicReference<String> capturedPrompt = new AtomicReference<>("");
         AtomicReference<String> capturedScope = new AtomicReference<>("");
-        AtomicInteger invokeCount = new AtomicInteger(0);
 
         DelegationQueuePoller.ControlPlaneApi fakeApi =
                 (method, path, body) -> {
                     calls.add(method + " " + path + " " + String.valueOf(body));
                     if ("GET".equals(method) && path.endsWith("/delegations/dlg-res")) {
-                        String existingScope = invokeCount.get() == 0 ? "" : "scope-persisted-1";
-                        String st = invokeCount.get() == 0 ? "queued" : "interrupted";
-                        return "{\"delegation\":{\"id\":\"dlg-res\",\"chainId\":\"dlg-res\",\"userId\":\"u1\",\"originSessionId\":\"orig-1\",\"status\":\"running\","
-                                   + "\"steps\":[{\"id\":\"st-res\",\"seq\":1,\"targetBotId\":\"bot-a\",\"status\":\""
-                                + st
-                                + "\",\"scopeSessionId\":\""
-                                + existingScope
-                                + "\",\"taskText\":\"生成完整报告\"}]}}";
+                        return "{\"delegation\":{\"id\":\"dlg-res\",\"chainId\":\"dlg-res\",\"userId\":\"u1\",\"originSessionId\":\"orig-1\",\"status\":\"queued\","
+                                   + "\"steps\":[{\"id\":\"st-res\",\"seq\":1,\"targetBotId\":\"bot-a\",\"status\":\"queued\",\"scopeSessionId\":\"scope-persisted-1\",\"taskText\":\"生成完整报告\"}]}}";
                     }
                     if ("POST".equals(method) && path.endsWith("/ensure-session")) {
                         return "{\"sessionId\":\"scope-persisted-1\",\"ownerId\":\"u1\"}";
@@ -314,9 +306,6 @@ class DelegationParallelResumeTest {
                             Duration timeout) {
                         capturedScope.set(scopeSessionId);
                         capturedPrompt.set(taskPrompt);
-                        if (invokeCount.incrementAndGet() == 1) {
-                            throw new DataplaneBotTurnBridge.BotTurnTimeoutException("子 Bot 执行超时");
-                        }
                         return new InvocationResult("续跑已完成", "t2", "c2", true);
                     }
                 };
@@ -332,29 +321,9 @@ class DelegationParallelResumeTest {
                         120_000L,
                         Duration.ofSeconds(30));
 
-        // Attempt 1/3 hits timeout -> step marked interrupted, queue retried (no wake yet).
         poller.processQueueItem(
                 MAPPER.readTree(
-                        "{\"id\":\"q-res\",\"kind\":\"delegation_step\",\"attempts\":1,\"max_attempts\":3,\"execution_token\":\"tok-1\",\"payload\":{\"delegation_id\":\"dlg-res\",\"step_id\":\"st-res\"}}"));
-        assertTrue(
-                calls.stream()
-                        .anyMatch(
-                                c ->
-                                        c.startsWith(
-                                                        "PATCH"
-                                                            + " /api/internal/plaza/delegation-steps/st-res")
-                                                && c.contains("status=interrupted")));
-        assertTrue(
-                calls.stream()
-                        .anyMatch(c -> c.startsWith("POST /api/internal/plaza/queue/q-res/retry")));
-        assertFalse(
-                calls.stream().anyMatch(c -> c.contains("/maybe-wake")),
-                "Should not wake coordinator while automatic resume attempts remain");
-
-        // Attempt 2/3 resumes along original scope_session_id with checkpoint-resume prompt.
-        poller.processQueueItem(
-                MAPPER.readTree(
-                        "{\"id\":\"q-res\",\"kind\":\"delegation_step\",\"attempts\":2,\"max_attempts\":3,\"execution_token\":\"tok-2\",\"payload\":{\"delegation_id\":\"dlg-res\",\"step_id\":\"st-res\"}}"));
+                        "{\"id\":\"q-res\",\"kind\":\"delegation_step\",\"attempts\":1,\"max_attempts\":3,\"execution_token\":\"tok-2\",\"payload\":{\"delegation_id\":\"dlg-res\",\"step_id\":\"st-res\",\"resume\":true}}"));
         assertEquals("scope-persisted-1", capturedScope.get());
         assertTrue(
                 capturedPrompt.get().contains("[断点续跑]"),
@@ -373,6 +342,18 @@ class DelegationParallelResumeTest {
         assertTrue(
                 calls.stream().anyMatch(c -> c.contains("/maybe-wake")),
                 "Completed resumed step must trigger maybe-wake");
+    }
+
+    @Test
+    void harnessAgentBuildServiceEnablesNativePendingToolRecovery() throws Exception {
+        Path buildServiceSrc =
+                Path.of(
+                        "src/main/java/io/agentscope/builder/web/catalog/HarnessAgentBuildService.java");
+        String src = Files.readString(buildServiceSrc);
+        assertTrue(
+                src.contains("b.enablePendingToolRecovery(true);"),
+                "HarnessAgentBuildService must enable native agentscope-core pending-tool crash"
+                        + " recovery");
     }
 
     @Test

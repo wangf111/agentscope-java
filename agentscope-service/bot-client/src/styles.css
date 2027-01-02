@@ -1966,10 +1966,6 @@ img { display: block; }
   background: rgba(40, 167, 69, 0.12);
   color: #1b7f37;
 }
-.deleg-badge-warn {
-  background: rgba(255, 149, 0, 0.14);
-  color: #9a5700;
-}
 .deleg-parallel-tag {
   display: inline-flex;
   align-items: center;
