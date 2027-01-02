@@ -37,7 +37,7 @@ function renderInline(
   onOpenFile?: OpenWorkspaceFile,
   busyFile?: string,
 ): ReactNode[] {
-  return tokenizeInlineMarkdown(text).flatMap((tok, i) => {
+  return tokenizeInlineMarkdown(text).flatMap<ReactNode>((tok, i) => {
     const key = keyPrefix + "-" + i;
     if (tok.type === "strong") return [<strong key={key}>{tok.text}</strong>];
     if (tok.type === "em") return [<em key={key}>{tok.text}</em>];

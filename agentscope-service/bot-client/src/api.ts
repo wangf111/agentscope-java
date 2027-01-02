@@ -305,7 +305,7 @@ export const api = {
       reader.releaseLock();
     }
   },
-  chat: async (agentId: string, sessionId: string, text: string) => {
+  chat: async (agentId: string, sessionId: string, text: string): Promise<{ ok: boolean; quotaWarning?: string }> => {
     (window as any).__plazaStreamTranslator = createStreamTranslator();
     const listed = await request<any>("/api/v1/chats?tenant=default&namespace=default");
     const chats = listed.items || [];
