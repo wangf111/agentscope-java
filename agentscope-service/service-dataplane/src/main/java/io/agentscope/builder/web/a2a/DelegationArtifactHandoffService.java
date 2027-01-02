@@ -40,6 +40,7 @@ public class DelegationArtifactHandoffService {
                     "agents",
                     "default",
                     ".git",
+                    ".toolchain-cache",
                     "__pycache__",
                     "node_modules",
                     ".venv",

@@ -128,4 +128,42 @@ class ForkDockerSandboxSupportTest {
                                         "tok"))
                 .isInstanceOf(IllegalStateException.class);
     }
+
+    @Test
+    void dockerSandboxMountsConfiguredToolchainsReadOnly(@org.junit.jupiter.api.io.TempDir Path tmp)
+            throws Exception {
+        DockerFilesystemSpec spec =
+                ForkDockerSandboxSupport.buildSpec(
+                        Path.of("/data/workspaces/sessions/owner/session"),
+                        Map.of("backend", "docker", "network", "test-sandbox-net"),
+                        "agentscope-python-sandbox:local",
+                        "agentscope-service_data-workspaces");
+        ForkDockerSandboxSupport.attachToolchainMounts(
+                spec,
+                "/workspace/agentscope-toolchains",
+                "/opt/toolchains/python/bin:/opt/toolchains/jdk/bin,/opt/toolchains/go/bin;/opt/toolchains/node/bin:/opt/toolchains/maven/bin");
+        assertThat(ForkDockerSandboxSupport.runArgsOf(spec))
+                .contains(
+                        "-v",
+                        "/workspace/agentscope-toolchains/python:/opt/toolchains/python:ro",
+                        "/workspace/agentscope-toolchains/jdk:/opt/toolchains/jdk:ro",
+                        "/workspace/agentscope-toolchains/go:/opt/toolchains/go:ro",
+                        "/workspace/agentscope-toolchains/node:/opt/toolchains/node:ro",
+                        "/workspace/agentscope-toolchains/maven:/opt/toolchains/maven:ro");
+        assertThat(ForkDockerSandboxSupport.runArgsOf(spec)).allMatch(arg -> !arg.endsWith(":rw"));
+    }
+
+    @Test
+    void dockerSandboxSkipsToolchainMountsWhenNoneConfigured() {
+        DockerFilesystemSpec spec =
+                ForkDockerSandboxSupport.buildSpec(
+                        Path.of("/data/workspaces/sessions/owner/session"),
+                        Map.of("backend", "docker", "network", "test-sandbox-net"),
+                        "agentscope-python-sandbox:local",
+                        "agentscope-service_data-workspaces");
+        ForkDockerSandboxSupport.attachToolchainMounts(
+                spec, "/workspace/agentscope-toolchains", "");
+        assertThat(ForkDockerSandboxSupport.runArgsOf(spec))
+                .noneMatch(arg -> arg.contains("/opt/toolchains/"));
+    }
 }

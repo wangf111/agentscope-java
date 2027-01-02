@@ -23,9 +23,11 @@ import io.agentscope.harness.agent.sandbox.impl.docker.DockerSandboxClientOption
 import io.agentscope.harness.agent.sandbox.snapshot.LocalSnapshotSpec;
 import java.lang.reflect.Field;
 import java.nio.file.Path;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 
 /**
  * Fork-only Docker sandbox wiring for local development. Managed {@code type=sandbox} stays on E2B
@@ -117,6 +119,7 @@ public final class ForkDockerSandboxSupport {
                         volume,
                         scope);
         attachToolProxy(spec, proxyUrl, sandboxToolToken);
+        attachToolchainMounts(spec);
         builder.filesystem(spec);
     }
 
@@ -161,6 +164,72 @@ public final class ForkDockerSandboxSupport {
                                 System.getenv("BUILDER_DOCKER_SANDBOX_NETWORK")));
         spec.network(network);
         return spec;
+    }
+
+    static final String DEFAULT_TOOLCHAIN_HOST_ROOT = "/workspace/agentscope-toolchains";
+    static final String CONTAINER_TOOLCHAIN_ROOT = "/opt/toolchains";
+    private static final List<String> TOOLCHAIN_LANGS =
+            List.of("python", "jdk", "maven", "go", "node");
+
+    /**
+     * Passes configured read-only toolchain mounts into the sibling Docker sandbox. Host paths are
+     * required because the Docker daemon resolves bind sources on the host.
+     */
+    static void attachToolchainMounts(DockerFilesystemSpec spec) {
+        if (spec == null) {
+            return;
+        }
+        String configured =
+                firstNonBlank(
+                        System.getenv("BUILDER_RUNTIME_TOOLCHAIN_DIRS"),
+                        System.getenv("BUILDER_PYTHON_BIN_DIR"));
+        String hostRoot =
+                firstNonBlank(
+                        System.getenv("BUILDER_RUNTIME_TOOLCHAIN_HOST_ROOT"),
+                        DEFAULT_TOOLCHAIN_HOST_ROOT);
+        attachToolchainMounts(spec, hostRoot, configured);
+    }
+
+    static void attachToolchainMounts(
+            DockerFilesystemSpec spec, String hostRoot, String configuredDirs) {
+        if (spec == null || hostRoot == null || hostRoot.isBlank()) {
+            return;
+        }
+        if (configuredDirs == null || configuredDirs.isBlank()) {
+            return;
+        }
+        Set<String> langs = new LinkedHashSet<>();
+        for (String token : configuredDirs.split("[:,;]+")) {
+            String lang = languageOf(token.trim());
+            if (lang != null) {
+                langs.add(lang);
+            }
+        }
+        String root = hostRoot.trim();
+        while (root.endsWith("/") && root.length() > 1) {
+            root = root.substring(0, root.length() - 1);
+        }
+        for (String lang : langs) {
+            spec.additionalRunArgs(
+                    "-v", root + "/" + lang + ":" + CONTAINER_TOOLCHAIN_ROOT + "/" + lang + ":ro");
+        }
+    }
+
+    static String languageOf(String binDir) {
+        if (binDir == null || binDir.isBlank()) {
+            return null;
+        }
+        Path p = Path.of(binDir).normalize();
+        Path name = p.getFileName();
+        if (name != null && "bin".equals(name.toString())) {
+            p = p.getParent();
+            name = p == null ? null : p.getFileName();
+        }
+        if (name == null) {
+            return null;
+        }
+        String lang = name.toString();
+        return TOOLCHAIN_LANGS.contains(lang) ? lang : null;
     }
 
     public static void attachToolProxy(DockerFilesystemSpec spec, String proxyUrl, String token) {

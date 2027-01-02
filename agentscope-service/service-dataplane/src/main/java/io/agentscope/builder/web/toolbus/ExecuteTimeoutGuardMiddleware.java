@@ -16,6 +16,7 @@
 package io.agentscope.builder.web.toolbus;
 
 import io.agentscope.builder.web.managed.ManagedTurnContext;
+import io.agentscope.builder.web.workspace.SharedWorkspacePaths;
 import io.agentscope.core.agent.Agent;
 import io.agentscope.core.agent.RuntimeContext;
 import io.agentscope.core.event.AgentEvent;
@@ -39,6 +40,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
 import reactor.core.publisher.Flux;
+import reactor.core.publisher.Mono;
 
 /**
  * Enforces configurable global and per-Bot command timeout caps on {@code execute} tool calls in
@@ -75,6 +77,8 @@ public class ExecuteTimeoutGuardMiddleware implements MiddlewareBase {
     private final Map<String, TimeoutBounds> perBotBounds;
     private final boolean posixHost;
     private final List<String> toolchainBinDirs;
+    private SharedWorkspacePaths workspacePaths;
+    private boolean bwrapAvailable;
 
     public ExecuteTimeoutGuardMiddleware() {
         this(
@@ -155,6 +159,18 @@ public class ExecuteTimeoutGuardMiddleware implements MiddlewareBase {
         }
     }
 
+    @Autowired(required = false)
+    public void setWorkspacePaths(SharedWorkspacePaths workspacePaths) {
+        this.workspacePaths = workspacePaths;
+        this.bwrapAvailable = Files.isExecutable(Path.of("/usr/bin/bwrap"));
+    }
+
+    void configureSessionPathsForTests(
+            SharedWorkspacePaths workspacePaths, boolean bwrapAvailable) {
+        this.workspacePaths = workspacePaths;
+        this.bwrapAvailable = bwrapAvailable;
+    }
+
     public TimeoutBounds globalBounds() {
         return globalBounds;
     }
@@ -206,7 +222,7 @@ public class ExecuteTimeoutGuardMiddleware implements MiddlewareBase {
         List<ToolUseBlock> rewritten = new ArrayList<>(input.toolCalls().size());
         for (ToolUseBlock call : input.toolCalls()) {
             if (call != null && EXECUTE_TOOL_NAME.equals(call.getName())) {
-                rewritten.add(guardExecuteCall(call, bounds));
+                rewritten.add(guardExecuteCall(call, bounds, ctx));
                 modified = true;
             } else {
                 rewritten.add(call);
@@ -220,6 +236,10 @@ public class ExecuteTimeoutGuardMiddleware implements MiddlewareBase {
     }
 
     ToolUseBlock guardExecuteCall(ToolUseBlock call, TimeoutBounds bounds) {
+        return guardExecuteCall(call, bounds, null);
+    }
+
+    ToolUseBlock guardExecuteCall(ToolUseBlock call, TimeoutBounds bounds, RuntimeContext ctx) {
         Map<String, Object> orig = call.getInput() == null ? Map.of() : call.getInput();
         Map<String, Object> updated = new LinkedHashMap<>(orig);
 
@@ -227,7 +247,10 @@ public class ExecuteTimeoutGuardMiddleware implements MiddlewareBase {
         Object rawCmd = orig.get("command");
         if (rawCmd instanceof String cmd && !cmd.isBlank()) {
             if (posixHost) {
-                updated.put("command", wrapPosixCommand(cmd, effectiveTimeout, toolchainBinDirs));
+                updated.put(
+                        "command",
+                        wrapPosixCommand(
+                                cmd, effectiveTimeout, toolchainBinDirs, envPrefixFor(ctx, cmd)));
                 updated.put("timeout", effectiveTimeout + OUTER_GRACE_SECONDS);
             } else {
                 updated.put("timeout", effectiveTimeout);
@@ -284,7 +307,15 @@ public class ExecuteTimeoutGuardMiddleware implements MiddlewareBase {
      */
     public static String wrapPosixCommand(
             String command, int timeoutSeconds, List<String> toolchainBinDirs) {
+        return wrapPosixCommand(command, timeoutSeconds, toolchainBinDirs, "");
+    }
+
+    static String wrapPosixCommand(
+            String command, int timeoutSeconds, List<String> toolchainBinDirs, String envPrefix) {
         String effectiveCmd = command;
+        if (envPrefix != null && !envPrefix.isBlank()) {
+            effectiveCmd = envPrefix + effectiveCmd;
+        }
         if (toolchainBinDirs != null && !toolchainBinDirs.isEmpty()) {
             List<String> valid = new ArrayList<>();
             for (String dir : toolchainBinDirs) {
@@ -295,7 +326,7 @@ public class ExecuteTimeoutGuardMiddleware implements MiddlewareBase {
             if (!valid.isEmpty()) {
                 String joined = String.join(":", valid);
                 String quotedPath = "'" + joined.replace("'", "'\\''") + "'";
-                effectiveCmd = "export PATH=" + quotedPath + ":\"$PATH\"; " + command;
+                effectiveCmd = "export PATH=" + quotedPath + ":\"$PATH\"; " + effectiveCmd;
             }
         }
         String quoted = "'" + effectiveCmd.replace("'", "'\\''") + "'";
@@ -305,6 +336,67 @@ public class ExecuteTimeoutGuardMiddleware implements MiddlewareBase {
                 + Math.max(1, timeoutSeconds)
                 + "s sh -c "
                 + quoted;
+    }
+
+    private String envPrefixFor(RuntimeContext ctx, String command) {
+        List<RuntimeToolchainSupport.Detected> detected =
+                RuntimeToolchainSupport.probe(toolchainBinDirs);
+        if (detected.isEmpty()) {
+            return "";
+        }
+        Path session = sessionRoot(ctx);
+        boolean local =
+                ctx == null
+                        || ctx.get(io.agentscope.harness.agent.filesystem.AbstractFilesystem.class)
+                                == null
+                        || SessionWorkspacePathMiddleware.isLocalFilesystem(ctx);
+        String shared = null;
+        if (local && bwrapAvailable && workspacePaths != null) {
+            shared = workspacePaths.workspaceRoot().toAbsolutePath().normalize().toString();
+        }
+        return RuntimeToolchainSupport.envPrefix(detected, session, local, shared, command);
+    }
+
+    private Path sessionRoot(RuntimeContext ctx) {
+        if (ctx == null || workspacePaths == null) {
+            return null;
+        }
+        String owner = ctx.getUserId();
+        String session = ctx.getSessionId();
+        if (owner == null || owner.isBlank() || session == null || session.isBlank()) {
+            return null;
+        }
+        try {
+            Path base =
+                    workspacePaths
+                            .resolveSessionDataPath(owner, session)
+                            .toAbsolutePath()
+                            .normalize();
+            if (session.contains("/") || session.contains("..") || session.contains("\\")) {
+                return base;
+            }
+            return base.resolve(session).normalize();
+        } catch (RuntimeException ex) {
+            return null;
+        }
+    }
+
+    @Override
+    public Mono<String> onSystemPrompt(Agent agent, RuntimeContext ctx, String currentPrompt) {
+        String base = currentPrompt == null ? "" : currentPrompt;
+        if (!enabled || base.contains(RuntimeToolchainSupport.PROMPT_MARKER)) {
+            return Mono.just(base);
+        }
+        String section =
+                RuntimeToolchainSupport.promptSection(
+                        RuntimeToolchainSupport.probe(toolchainBinDirs));
+        if (section.isBlank()) {
+            return Mono.just(base);
+        }
+        if (base.isBlank()) {
+            return Mono.just(section);
+        }
+        return Mono.just(base + "\n\n" + section);
     }
 
     /**
