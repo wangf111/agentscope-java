@@ -378,4 +378,142 @@ func TestCatalogAgentOwnerIsolationPG(t *testing.T) {
 	if w.Code != 200 || !strings.Contains(w.Body.String(), adminPrivate) || !strings.Contains(w.Body.String(), publicBot) {
 		t.Fatalf("unmounted product namespace resources: %d %s", w.Code, w.Body.String())
 	}
+
+	// 回到 default 命名空间，验证目录 Agent 与 managed-agent 两类资源。
+	if _, err := db.Exec(ctx, "UPDATE rt.agents SET namespace='default', owner_ref='namespace:default:default' WHERE id=ANY($1::uuid[])", []string{adminPrivate, publicBot, alicePrivate}); err != nil {
+		t.Fatal(err)
+	}
+	defaultNS, err := st.Access().GetNamespace(ctx, "default", "default")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// default 是全局命名空间，普通用户默认不能管理资源权限。
+	// 为三个 Bot 授予 alice 管理权限，验证隐藏 Bot 仍由归属守卫拦截。
+	if defaultNS.Resources == nil {
+		defaultNS.Resources = map[string]model.ResourcePolicy{}
+	}
+	for _, kind := range []string{"agent", "managed-agent"} {
+		for _, id := range []string{adminPrivate, publicBot, alicePrivate} {
+			defaultNS.Resources[kind+":"+id] = model.ResourcePolicy{Mode: "inherit", Users: map[string][]string{"alice": {"manage"}}}
+		}
+	}
+	if _, err := st.Access().PutNamespace(ctx, defaultNS, defaultNS.Version, "alice"); err != nil {
+		t.Fatal(err)
+	}
+	defaultPolicy := func() string {
+		current, err := st.Access().GetNamespace(ctx, "default", "default")
+		if err != nil {
+			t.Fatal(err)
+		}
+		raw, _ := json.Marshal(map[string]any{"version": current.Version, "policy": map[string]any{"mode": "inherit"}})
+		return string(raw)
+	}
+	assertManagedHidden := func() {
+		t.Helper()
+		code, body := request(alice, http.MethodGet, "/api/v1/namespaces/default/resources", "")
+		if code != 200 {
+			t.Fatalf("alice default resources: %d %s", code, body)
+		}
+		var list struct {
+			Items []struct {
+				Resource model.ResourceDescriptor `json:"resource"`
+			} `json:"items"`
+		}
+		if err := json.Unmarshal([]byte(body), &list); err != nil {
+			t.Fatal(err)
+		}
+		seen := map[string]bool{}
+		for _, item := range list.Items {
+			seen[item.Resource.Key()] = true
+		}
+		for _, kind := range []string{"agent", "managed-agent"} {
+			if !seen[kind+":"+alicePrivate] {
+				t.Errorf("alice default resources missing own %s: %s", kind, body)
+			}
+			for _, id := range []string{adminPrivate, publicBot} {
+				if seen[kind+":"+id] || strings.Contains(body, id) {
+					t.Errorf("alice default resources leaked %s %s: %s", kind, id, body)
+				}
+			}
+		}
+	}
+	assertManagedHidden()
+
+	beforeDefault, err := st.Access().GetNamespace(ctx, "default", "default")
+	if err != nil {
+		t.Fatal(err)
+	}
+	beforeDefaultJSON, _ := json.Marshal(beforeDefault)
+	for _, kind := range []string{"agent", "managed-agent"} {
+		for _, id := range []string{adminPrivate, publicBot} {
+			path := "/api/v1/namespaces/default/resources/" + kind + "/" + id + "/access"
+			for _, method := range []string{http.MethodGet, http.MethodPut} {
+				payload := ""
+				if method == http.MethodPut {
+					payload = defaultPolicy()
+				}
+				code, body := request(alice, method, path, payload)
+				if code != 404 || !strings.Contains(body, `{"error":"not found"}`) {
+					t.Errorf("alice %s %s: %d %s", method, path, code, body)
+				}
+				if strings.Contains(body, id) {
+					t.Errorf("alice %s %s leaked data: %s", method, path, body)
+				}
+			}
+		}
+	}
+	afterDefault, err := st.Access().GetNamespace(ctx, "default", "default")
+	if err != nil {
+		t.Fatal(err)
+	}
+	afterDefaultJSON, _ := json.Marshal(afterDefault)
+	if string(beforeDefaultJSON) != string(afterDefaultJSON) {
+		t.Errorf("hidden default resource access mutated namespace")
+	}
+
+	ownManaged := "/api/v1/namespaces/default/resources/managed-agent/" + alicePrivate + "/access"
+	if code, body := request(alice, http.MethodGet, ownManaged, ""); code != 200 || !strings.Contains(body, alicePrivate) {
+		t.Errorf("alice own managed-agent GET: %d %s", code, body)
+	}
+	if code, body := request(alice, http.MethodPut, ownManaged, defaultPolicy()); code != 200 {
+		t.Errorf("alice own managed-agent PUT: %d %s", code, body)
+	}
+
+	code, body = serviceRequest(http.MethodGet, "/api/v1/namespaces/default/resources", "")
+	if code != 200 {
+		t.Fatalf("service default resources: %d %s", code, body)
+	}
+	for _, id := range []string{adminPrivate, publicBot, alicePrivate} {
+		for _, kind := range []string{"agent", "managed-agent"} {
+			path := "/api/v1/namespaces/default/resources/" + kind + "/" + id + "/access"
+			c, b := serviceRequest(http.MethodGet, path, "")
+			if c != 200 || !strings.Contains(b, id) || !strings.Contains(b, "\""+kind+"\"") {
+				t.Errorf("service GET %s: %d %s", path, c, b)
+			}
+		}
+	}
+	var serviceList struct {
+		Items []struct {
+			Resource model.ResourceDescriptor `json:"resource"`
+		} `json:"items"`
+	}
+	if err := json.Unmarshal([]byte(body), &serviceList); err != nil {
+		t.Fatal(err)
+	}
+	serviceSeen := map[string]bool{}
+	for _, item := range serviceList.Items {
+		serviceSeen[item.Resource.Key()] = true
+	}
+	for _, id := range []string{adminPrivate, publicBot, alicePrivate} {
+		for _, kind := range []string{"agent", "managed-agent"} {
+			if !serviceSeen[kind+":"+id] {
+				t.Errorf("service default resources missing %s %s", kind, id)
+			}
+			path := "/api/v1/namespaces/default/resources/" + kind + "/" + id + "/access"
+			c, b := serviceRequest(http.MethodPut, path, defaultPolicy())
+			if c != 200 {
+				t.Errorf("service PUT %s: %d %s", path, c, b)
+			}
+		}
+	}
 }
