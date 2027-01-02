@@ -323,11 +323,17 @@ func (s *Server) plazaListRuntimeArtifacts(c *gin.Context, agentID string) []any
 }
 
 func (s *Server) plazaPublicArtifacts(c *gin.Context) {
+	if s.plazaRejectHiddenPrivateBot(c, c.Param("agentId")) {
+		return
+	}
 	c.JSON(http.StatusOK, gin.H{"items": s.plazaListRuntimeArtifacts(c, c.Param("agentId"))})
 }
 
 func (s *Server) plazaPublicArtifactContent(c *gin.Context) {
 	agentID := c.Param("agentId")
+	if s.plazaRejectHiddenPrivateBot(c, agentID) {
+		return
+	}
 	rel := strings.TrimSpace(c.Query("path"))
 	if rel == "" {
 		plazaFail(c, 400, "缺少文件路径")

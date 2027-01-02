@@ -261,6 +261,91 @@ func (s *Server) plazaEnsureChat(c *gin.Context, agentID, title string) (session
 	return fmt.Sprint(chat["sessionId"]), fmt.Sprint(chat["id"]), fmt.Sprint(firstNonEmpty(fmt.Sprint(chat["runtimeSession"]), fmt.Sprint(chat["runtimeSessionId"]))), nil
 }
 
+type plazaBotVisibility struct {
+	private bool
+	owner   string
+}
+
+// plazaLoadBotVisibility 复用 rt.agents.labels 与 cp.plaza_kv private_bot_meta，
+// 与委派可见列表同一套私有判定：plaza.visibility=private 或 private_bot_meta.visibility=private。
+// 不把 user_primary_bots 单独当成私有，避免把被设为主 Bot 的公共 Bot 从其他人列表里拿掉。
+func (s *Server) plazaLoadBotVisibility(ctx context.Context) map[string]plazaBotVisibility {
+	out := map[string]plazaBotVisibility{}
+	if s.pgTableExists(ctx, "rt.agents") {
+		labelsExpr := "COALESCE(labels, '{}'::jsonb)"
+		if !s.pgColumnExists(ctx, "rt", "agents", "labels") {
+			labelsExpr = "'{}'::jsonb"
+		}
+		rows, err := s.db.Pool.Query(ctx, `SELECT id::text, `+labelsExpr+` FROM rt.agents`)
+		if err == nil {
+			defer rows.Close()
+			for rows.Next() {
+				var id string
+				var raw []byte
+				if rows.Scan(&id, &raw) != nil {
+					continue
+				}
+				var labels map[string]any
+				_ = json.Unmarshal(raw, &labels)
+				vis, _ := labels["plaza.visibility"].(string)
+				if !strings.EqualFold(strings.TrimSpace(vis), "private") {
+					continue
+				}
+				owner, _ := labels["plaza.owner_id"].(string)
+				out[strings.TrimSpace(id)] = plazaBotVisibility{private: true, owner: strings.TrimSpace(owner)}
+			}
+		}
+	}
+	if s.pgTableExists(ctx, "cp.plaza_kv") {
+		rows, err := s.db.Pool.Query(ctx, `SELECT key, value_json FROM cp.plaza_kv WHERE ns = 'private_bot_meta'`)
+		if err == nil {
+			defer rows.Close()
+			for rows.Next() {
+				var key string
+				var raw []byte
+				if rows.Scan(&key, &raw) != nil {
+					continue
+				}
+				var meta map[string]any
+				if json.Unmarshal(raw, &meta) != nil {
+					continue
+				}
+				vis, _ := meta["visibility"].(string)
+				if !strings.EqualFold(strings.TrimSpace(vis), "private") {
+					continue
+				}
+				key = strings.TrimSpace(key)
+				cur := out[key]
+				cur.private = true
+				if cur.owner == "" {
+					if owner, _ := meta["owner_id"].(string); strings.TrimSpace(owner) != "" {
+						cur.owner = strings.TrimSpace(owner)
+					}
+				}
+				out[key] = cur
+			}
+		}
+	}
+	return out
+}
+
+func plazaBotHiddenFrom(vis map[string]plazaBotVisibility, agentID, userID string) bool {
+	info, ok := vis[strings.TrimSpace(agentID)]
+	if !ok || !info.private {
+		return false
+	}
+	userID = strings.TrimSpace(userID)
+	return info.owner == "" || info.owner != userID
+}
+
+func (s *Server) plazaRejectHiddenPrivateBot(c *gin.Context, agentID string) bool {
+	if plazaBotHiddenFrom(s.plazaLoadBotVisibility(c.Request.Context()), agentID, currentUserID(c)) {
+		plazaFail(c, http.StatusNotFound, "Bot 不存在")
+		return true
+	}
+	return false
+}
+
 func (s *Server) plazaPublicHome(c *gin.Context) {
 	user := s.plazaEnsurePrimary(c)
 	status, out, err := s.plazaV1(c, http.MethodGet, "/api/v1/agents?tenant="+plazaTenant+"&namespace="+plazaNamespace, nil)
@@ -269,6 +354,8 @@ func (s *Server) plazaPublicHome(c *gin.Context) {
 		return
 	}
 	bots := []gin.H{}
+	uid := currentUserID(c)
+	visibility := s.plazaLoadBotVisibility(c.Request.Context())
 	if items, ok := out["items"].([]any); ok {
 		for _, item := range items {
 			row, _ := item.(map[string]any)
@@ -276,6 +363,9 @@ func (s *Server) plazaPublicHome(c *gin.Context) {
 				continue
 			}
 			id := fmt.Sprint(row["id"])
+			if plazaBotHiddenFrom(visibility, id, uid) {
+				continue
+			}
 			name := firstNonEmpty(fmt.Sprint(row["displayName"]), fmt.Sprint(row["name"]), id)
 			sessionID, chatID, runtimeID, _ := s.plazaEnsureChat(c, id, name)
 			bots = append(bots, gin.H{
@@ -285,7 +375,6 @@ func (s *Server) plazaPublicHome(c *gin.Context) {
 			})
 		}
 	}
-	uid := currentUserID(c)
 	s.plazaBatchBotPreviews(c.Request.Context(), uid, bots)
 	groups := s.plazaListUserGroups(c, uid, bots)
 	folders := s.plazaLoadFolders(c, uid)
@@ -298,6 +387,9 @@ func (s *Server) plazaPublicHome(c *gin.Context) {
 
 func (s *Server) plazaPublicGetBot(c *gin.Context) {
 	agentID := c.Param("agentId")
+	if s.plazaRejectHiddenPrivateBot(c, agentID) {
+		return
+	}
 	status, catalog, err := s.plazaV1(c, http.MethodGet, "/api/v1/agents/"+url.PathEscape(agentID), nil)
 	if err != nil || status >= 300 {
 		plazaFail(c, 404, "Bot 不存在")
@@ -372,6 +464,9 @@ func (s *Server) plazaPublicCreateBot(c *gin.Context) {
 
 func (s *Server) plazaPublicPatchBot(c *gin.Context) {
 	agentID := c.Param("agentId")
+	if s.plazaRejectHiddenPrivateBot(c, agentID) {
+		return
+	}
 	body := plazaJSONBody(c)
 	system, hasSystem, bad, conflict, empty := plazaSystemInput(body)
 	if plazaRejectSystem(c, bad, conflict, empty) {
@@ -471,6 +566,9 @@ func (s *Server) plazaSaveBotAvatar(c *gin.Context, agentID, avatarURL string) {
 
 func (s *Server) plazaPublicDeleteBot(c *gin.Context) {
 	agentID := c.Param("agentId")
+	if s.plazaRejectHiddenPrivateBot(c, agentID) {
+		return
+	}
 	primary := s.plazaKVGet(c.Request.Context(), "user_primary_bot", currentUserID(c))
 	if fmt.Sprint(primary["primary_bot_id"]) == agentID {
 		plazaFail(c, 400, "主 Bot 不能删除")
@@ -489,6 +587,9 @@ func (s *Server) plazaPublicDeleteBot(c *gin.Context) {
 }
 
 func (s *Server) plazaPublicPreference(c *gin.Context) {
+	if s.plazaRejectHiddenPrivateBot(c, c.Param("agentId")) {
+		return
+	}
 	body := plazaJSONBody(c)
 	_, err := s.db.Pool.Exec(c.Request.Context(), `
 		INSERT INTO cp.plaza_user_bot_prefs(user_id, agent_id, preferences_json, updated_at)
@@ -505,6 +606,9 @@ func (s *Server) plazaPublicPreference(c *gin.Context) {
 func (s *Server) plazaPublicSetPrimary(c *gin.Context) {
 	body := plazaJSONBody(c)
 	id := strings.TrimSpace(fmt.Sprint(body["agent_id"]))
+	if id != "" && s.plazaRejectHiddenPrivateBot(c, id) {
+		return
+	}
 	_ = s.plazaKVPut(c.Request.Context(), "user_primary_bot", currentUserID(c), gin.H{"primary_bot_id": id, "owner_id": currentUserID(c)})
 	c.JSON(http.StatusOK, gin.H{"ok": true, "primary_bot_id": id})
 }

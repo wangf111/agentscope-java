@@ -254,3 +254,172 @@ func toJSON(v any) string {
 	b, _ := json.Marshal(v)
 	return string(b)
 }
+
+func TestPrivateBotHomeAndDetailIsolationPG(t *testing.T) {
+	srv, r := openIsolatedLibraryServer(t)
+	ctx := context.Background()
+	control := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch {
+		case req.Method == http.MethodGet && req.URL.Path == "/api/v1/agents":
+			rows, err := srv.db.Pool.Query(req.Context(), `SELECT id::text, display_name, COALESCE(description,''), status, COALESCE(labels,'{}'::jsonb) FROM rt.agents`)
+			if err != nil {
+				w.WriteHeader(http.StatusInternalServerError)
+				_ = json.NewEncoder(w).Encode(map[string]any{"error": err.Error()})
+				return
+			}
+			defer rows.Close()
+			items := []map[string]any{}
+			for rows.Next() {
+				var id, name, desc, status string
+				var labels []byte
+				if rows.Scan(&id, &name, &desc, &status, &labels) != nil {
+					continue
+				}
+				var labelObj any
+				_ = json.Unmarshal(labels, &labelObj)
+				items = append(items, map[string]any{"id": id, "displayName": name, "description": desc, "status": status, "labels": labelObj})
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{"items": items})
+		case req.Method == http.MethodPost && req.URL.Path == "/api/v1/agents":
+			var body map[string]any
+			_ = json.NewDecoder(req.Body).Decode(&body)
+			id := uuid.NewString()
+			labels, _ := json.Marshal(body["labels"])
+			_, err := srv.db.Pool.Exec(req.Context(), `INSERT INTO rt.agents (id, tenant, namespace, agent_key, display_name, description, owner_type, owner_ref, status, labels)
+				VALUES ($1::uuid, 'default', 'default', $2, $3, $4, 'user', 'namespace:default:default', 'active', $5::jsonb)`,
+				id, "bot-"+id[:8], fmtSprint(body["displayName"]), fmtSprint(body["description"]), string(labels))
+			if err != nil {
+				w.WriteHeader(http.StatusInternalServerError)
+				_ = json.NewEncoder(w).Encode(map[string]any{"error": err.Error()})
+				return
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{"agent": map[string]any{"id": id}})
+		case req.Method == http.MethodGet && strings.HasPrefix(req.URL.Path, "/api/v1/agents/"):
+			id := strings.TrimPrefix(req.URL.Path, "/api/v1/agents/")
+			id = strings.TrimSuffix(id, "/definition")
+			var name, desc string
+			if err := srv.db.Pool.QueryRow(req.Context(), `SELECT display_name, COALESCE(description,'') FROM rt.agents WHERE id::text=$1`, id).Scan(&name, &desc); err != nil {
+				w.WriteHeader(http.StatusNotFound)
+				_ = json.NewEncoder(w).Encode(map[string]any{"error": "not found"})
+				return
+			}
+			if strings.HasSuffix(req.URL.Path, "/definition") {
+				_ = json.NewEncoder(w).Encode(map[string]any{"definition": map[string]any{"name": name, "system": "prompt"}})
+				return
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{"agent": map[string]any{"id": id, "displayName": name, "description": desc}})
+		case req.Method == http.MethodGet && req.URL.Path == "/api/v1/chats":
+			_ = json.NewEncoder(w).Encode(map[string]any{"items": []any{}})
+		case req.Method == http.MethodPost && req.URL.Path == "/api/v1/chats":
+			id := uuid.NewString()
+			_ = json.NewEncoder(w).Encode(map[string]any{"chat": map[string]any{"id": id, "sessionId": "sess-" + id[:8], "runtimeSessionId": "rt-" + id[:8]}})
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	t.Cleanup(control.Close)
+	t.Setenv("BUILDER_CONTROL_URL", control.URL)
+
+	for _, uid := range []string{"admin", "alice"} {
+		oneSentenceSeedUser(t, srv, uid)
+	}
+	seed := func(name, labels string) string {
+		id := uuid.NewString()
+		if _, err := srv.db.Pool.Exec(ctx, `INSERT INTO rt.agents (id, tenant, namespace, agent_key, display_name, owner_type, owner_ref, status, labels)
+			VALUES ($1::uuid,'default','default',$2,$3,'user','namespace:default:default','active',$4::jsonb)`, id, "k-"+id[:8], name, labels); err != nil {
+			t.Fatalf("seed %s: %v", name, err)
+		}
+		return id
+	}
+	adminPrimary := seed("admin 主 Bot", `{"plaza.visibility":"private","plaza.owner_id":"admin","plaza.personal_primary":"true"}`)
+	alicePrimary := seed("alice 主 Bot", `{"plaza.visibility":"private","plaza.owner_id":"alice","plaza.personal_primary":"true"}`)
+	privateBot := seed("周报助手", `{"plaza.visibility":"private","plaza.owner_id":"admin"}`)
+	publicBot := seed("公共助手", `{"plaza.visibility":"public"}`)
+	if err := srv.plazaKVPut(ctx, "user_primary_bot", "admin", gin.H{"primary_bot_id": adminPrimary, "owner_id": "admin"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := srv.plazaKVPut(ctx, "user_primary_bot", "alice", gin.H{"primary_bot_id": alicePrimary, "owner_id": "alice"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := srv.plazaKVPut(ctx, "private_bot_meta", privateBot, gin.H{"visibility": "private", "owner_id": "admin"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := srv.plazaKVPut(ctx, "private_bot_meta", adminPrimary, gin.H{"visibility": "private", "owner_id": "admin", "is_personal_primary": true}); err != nil {
+		t.Fatal(err)
+	}
+	if err := srv.plazaKVPut(ctx, "private_bot_meta", alicePrimary, gin.H{"visibility": "private", "owner_id": "alice", "is_personal_primary": true}); err != nil {
+		t.Fatal(err)
+	}
+
+	get := func(user, path string) (int, map[string]any) {
+		token, err := issueAccountToken(srv.cfg.JWTSecret, user, user, []string{"user"}, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		req := httptest.NewRequest(http.MethodGet, path, nil)
+		req.Header.Set("Authorization", "Bearer "+token)
+		w := httptest.NewRecorder()
+		r.ServeHTTP(w, req)
+		out := map[string]any{}
+		_ = json.Unmarshal(w.Body.Bytes(), &out)
+		return w.Code, out
+	}
+	homeIDs := func(user string) map[string]bool {
+		code, out := get(user, "/api/plaza/home")
+		if code != 200 {
+			t.Fatalf("%s home %d %#v", user, code, out)
+		}
+		ids := map[string]bool{}
+		if items, ok := out["bots"].([]any); ok {
+			for _, item := range items {
+				row, _ := item.(map[string]any)
+				ids[fmtSprint(row["agent_id"])] = true
+			}
+		}
+		return ids
+	}
+
+	adminHome := homeIDs("admin")
+	if !adminHome[privateBot] || !adminHome[adminPrimary] || !adminHome[publicBot] {
+		t.Fatalf("admin should see own private bot, own primary and public bot: %#v", adminHome)
+	}
+	if adminHome[alicePrimary] {
+		t.Fatalf("admin should not see alice primary bot: %#v", adminHome)
+	}
+	aliceHome := homeIDs("alice")
+	if aliceHome[privateBot] {
+		t.Fatalf("alice must not see admin private bot: %#v", aliceHome)
+	}
+	if !aliceHome[alicePrimary] || !aliceHome[publicBot] {
+		t.Fatalf("alice should see own primary and public bot: %#v", aliceHome)
+	}
+	if aliceHome[adminPrimary] {
+		t.Fatalf("alice should not see admin primary bot: %#v", aliceHome)
+	}
+
+	code, out := get("admin", "/api/plaza/bots/"+privateBot)
+	if code != 200 || fmtSprint(out["agent_id"]) != privateBot {
+		t.Fatalf("admin detail: %d %#v", code, out)
+	}
+	code, out = get("alice", "/api/plaza/bots/"+privateBot)
+	if code != 404 && code != 403 {
+		t.Fatalf("alice detail of admin private bot: %d %#v", code, out)
+	}
+	code, out = get("alice", "/api/plaza/bots/"+publicBot)
+	if code != 200 {
+		t.Fatalf("alice public detail: %d %#v", code, out)
+	}
+	code, out = get("alice", "/api/plaza/bots/"+alicePrimary)
+	if code != 200 {
+		t.Fatalf("alice primary detail: %d %#v", code, out)
+	}
+	code, out = get("admin", "/api/plaza/bots/"+adminPrimary)
+	if code != 200 {
+		t.Fatalf("admin primary detail: %d %#v", code, out)
+	}
+	code, out = get("alice", "/api/plaza/bots/"+privateBot+"/artifacts")
+	if code != 404 && code != 403 {
+		t.Fatalf("alice artifacts of admin private bot: %d %#v", code, out)
+	}
+}

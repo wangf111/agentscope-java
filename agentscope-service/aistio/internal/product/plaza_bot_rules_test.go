@@ -256,7 +256,7 @@ func TestPlazaBotRulesPersistAndOwnerChecks(t *testing.T) {
 
 	before := decodeMap(t, plazaAuthReq(t, router, admin, http.MethodGet, "/api/plaza/bots/"+id, nil))
 	w = plazaAuthReq(t, router, bob, http.MethodPatch, "/api/plaza/bots/"+id, map[string]any{"description": "别人改简介", "name": "别人改名"})
-	if w.Code != http.StatusForbidden {
+	if w.Code != http.StatusNotFound && w.Code != http.StatusForbidden {
 		t.Fatalf("non-owner bot fields: %d %s", w.Code, w.Body.String())
 	}
 	after := decodeMap(t, plazaAuthReq(t, router, admin, http.MethodGet, "/api/plaza/bots/"+id, nil))
@@ -270,13 +270,8 @@ func TestPlazaBotRulesPersistAndOwnerChecks(t *testing.T) {
 	}
 
 	w = plazaAuthReq(t, router, bob, http.MethodPatch, "/api/plaza/bots/"+id, map[string]any{"rules": "Bob自己的规则"})
-	if w.Code != http.StatusOK {
-		t.Fatalf("non-owner own rules: %d %s", w.Code, w.Body.String())
-	}
-	bobView := decodeMap(t, w)
-	bobProfile, _ := bobView["profile"].(map[string]any)
-	if bobProfile["rules"] != "Bob自己的规则" {
-		t.Fatalf("bob rules not saved: %s", w.Body.String())
+	if w.Code != http.StatusNotFound && w.Code != http.StatusForbidden {
+		t.Fatalf("non-owner rules on private bot: %d %s", w.Code, w.Body.String())
 	}
 	ownerView := decodeMap(t, plazaAuthReq(t, router, admin, http.MethodGet, "/api/plaza/bots/"+id, nil))
 	ownerProfile, _ := ownerView["profile"].(map[string]any)
@@ -285,15 +280,13 @@ func TestPlazaBotRulesPersistAndOwnerChecks(t *testing.T) {
 	}
 
 	w = plazaAuthReq(t, router, bob, http.MethodPatch, "/api/plaza/bots/"+id, map[string]any{"rules": "混合", "system": "不该写入"})
-	if w.Code != http.StatusForbidden {
+	if w.Code != http.StatusNotFound && w.Code != http.StatusForbidden {
 		t.Fatalf("mixed non-owner patch: %d %s", w.Code, w.Body.String())
 	}
 	var bobRules string
-	if err := s.db.Pool.QueryRow(t.Context(), "SELECT rules FROM cp.plaza_user_bot_prefs WHERE user_id=$1 AND agent_id=$2", "bob", id).Scan(&bobRules); err != nil {
-		t.Fatal(err)
-	}
-	if bobRules != "Bob自己的规则" {
-		t.Fatalf("mixed forbidden patch changed bob rules: %q", bobRules)
+	err := s.db.Pool.QueryRow(t.Context(), "SELECT rules FROM cp.plaza_user_bot_prefs WHERE user_id=$1 AND agent_id=$2", "bob", id).Scan(&bobRules)
+	if err == nil && bobRules != "" {
+		t.Fatalf("non-owner wrote rules on private bot: %q", bobRules)
 	}
 
 	fake.fail = true
