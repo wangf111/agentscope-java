@@ -233,6 +233,9 @@ func (s *Server) listNamespaceResources(c *gin.Context) {
 	views := []gin.H{}
 	user := c.GetString("userId")
 	for _, r := range items {
+		if r.Kind == "agent" && s.consoleUserHidesBot(c, r.ID) {
+			continue
+		}
 		if !n.Decide(user, r.Key(), "discover").Allowed && !n.Decide(user, r.Key(), "manage").Allowed && !roleSet(c)["admin"] {
 			continue
 		}
@@ -251,6 +254,16 @@ func (s *Server) listNamespaceResources(c *gin.Context) {
 	}
 	c.JSON(200, gin.H{"items": views, "version": n.Version})
 }
+func (s *Server) consoleResourceAgentOwnershipGuard() gin.HandlerFunc {
+	return func(c *gin.Context) {
+		if c.Param("kind") == "agent" && s.consoleUserHidesBot(c, c.Param("resourceId")) {
+			c.AbortWithStatusJSON(404, ErrorResponse{Error: "not found"})
+			return
+		}
+		c.Next()
+	}
+}
+
 func (s *Server) getResourceAccess(c *gin.Context) {
 	n, ok := s.resourceNamespace(c)
 	if !ok {

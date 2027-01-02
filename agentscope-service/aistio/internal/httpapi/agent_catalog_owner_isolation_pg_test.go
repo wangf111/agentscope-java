@@ -13,10 +13,16 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
+	model "github.com/spring-ai-alibaba/aistio/internal/controlplane/model"
 	"github.com/spring-ai-alibaba/aistio/internal/product"
 	"github.com/spring-ai-alibaba/aistio/internal/store"
 	_ "github.com/spring-ai-alibaba/aistio/internal/store/postgres"
 	"golang.org/x/crypto/bcrypt"
+	authenticationv1 "k8s.io/api/authentication/v1"
+	authorizationv1 "k8s.io/api/authorization/v1"
+	"k8s.io/apimachinery/pkg/runtime"
+	kubefake "k8s.io/client-go/kubernetes/fake"
+	ktesting "k8s.io/client-go/testing"
 )
 
 func TestCatalogAgentOwnerIsolationPG(t *testing.T) {
@@ -227,5 +233,149 @@ func TestCatalogAgentOwnerIsolationPG(t *testing.T) {
 				t.Fatalf("service %s: %d %s", path, code, body)
 			}
 		}
+	}
+
+	ns, err := st.Access().PutNamespace(ctx, &model.Namespace{Tenant: "default", Name: "resource-check", DisplayName: "Resource check", Kind: "shared", Owner: "alice"}, 0, "alice")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(ctx, "UPDATE rt.agents SET namespace='resource-check', owner_ref='namespace:default:resource-check' WHERE id=ANY($1::uuid[])", []string{adminPrivate, publicBot, alicePrivate}); err != nil {
+		t.Fatal(err)
+	}
+	resourceBase := "/api/v1/namespaces/" + ns.Name + "/resources"
+	code, body = request(alice, http.MethodGet, resourceBase, "")
+	if code != 200 {
+		t.Fatalf("alice namespace resources: %d %s", code, body)
+	}
+	if !strings.Contains(body, alicePrivate) {
+		t.Fatalf("alice namespace resources missing own bot: %s", body)
+	}
+	for _, hidden := range []string{adminPrivate, publicBot, "admin private"} {
+		if strings.Contains(body, hidden) {
+			t.Fatalf("alice namespace resources leaked %s: %s", hidden, body)
+		}
+	}
+	var resourceList struct {
+		Items []struct {
+			Resource model.ResourceDescriptor `json:"resource"`
+		} `json:"items"`
+	}
+	if err := json.Unmarshal([]byte(body), &resourceList); err != nil {
+		t.Fatal(err)
+	}
+	for _, item := range resourceList.Items {
+		if item.Resource.Kind == "agent" && item.Resource.ID != alicePrivate {
+			t.Fatalf("alice namespace resources contains another agent: %s", body)
+		}
+	}
+	policyBody := func() string {
+		current, err := st.Access().GetNamespace(ctx, "default", "resource-check")
+		if err != nil {
+			t.Fatal(err)
+		}
+		raw, _ := json.Marshal(map[string]any{"version": current.Version, "policy": map[string]any{"mode": "inherit"}})
+		return string(raw)
+	}
+	// 静态服务令牌原本就不是命名空间成员；这些资源接口保持原有的 404。
+	assertStaticUnchanged := func(method, path string) {
+		t.Helper()
+		payload := ""
+		if method == http.MethodPut {
+			payload = policyBody()
+		}
+		code, body := request("test-service", method, path, payload)
+		if code != 404 || !strings.Contains(body, "resource not found in authorized scope") {
+			t.Fatalf("static token %s %s changed: %d %s", method, path, code, body)
+		}
+	}
+
+	// 非控制台服务身份：通过 Kubernetes TokenReview 获得 admin 组。
+	kube := kubefake.NewSimpleClientset()
+	kube.PrependReactor("create", "tokenreviews", func(action ktesting.Action) (bool, runtime.Object, error) {
+		return true, &authenticationv1.TokenReview{Status: authenticationv1.TokenReviewStatus{
+			Authenticated: true,
+			User:          authenticationv1.UserInfo{Username: "service-admin", Groups: []string{"admin"}},
+		}}, nil
+	})
+	kube.PrependReactor("create", "subjectaccessreviews", func(action ktesting.Action) (bool, runtime.Object, error) {
+		return true, &authorizationv1.SubjectAccessReview{Status: authorizationv1.SubjectAccessReviewStatus{Allowed: true}}, nil
+	})
+	serviceServer := NewServer(ServerOptions{Store: st, Product: p, KubeClient: kube, DefaultTenant: "default"})
+	serviceRequest := func(method, path, payload string) (int, string) {
+		r := httptest.NewRequest(method, path, strings.NewReader(payload))
+		r.Header.Set("Content-Type", "application/json")
+		r.Header.Set("Authorization", "Bearer test-kube-service")
+		w := httptest.NewRecorder()
+		serviceServer.router.ServeHTTP(w, r)
+		return w.Code, w.Body.String()
+	}
+	code, body = serviceRequest(http.MethodGet, resourceBase, "")
+	if code != 200 || !strings.Contains(body, alicePrivate) || !strings.Contains(body, adminPrivate) || !strings.Contains(body, publicBot) {
+		t.Fatalf("service namespace resources: %d %s", code, body)
+	}
+
+	before, err := st.Access().GetNamespace(ctx, "default", "resource-check")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range []string{adminPrivate, publicBot} {
+		path := resourceBase + "/agent/" + id + "/access"
+		for _, method := range []string{http.MethodGet, http.MethodPut} {
+			payload := ""
+			if method == http.MethodPut {
+				payload = policyBody()
+			}
+			code, body = request(alice, method, path, payload)
+			if code != 404 {
+				t.Fatalf("alice %s %s: %d %s", method, path, code, body)
+			}
+			if strings.Contains(body, "admin private") || strings.Contains(body, "\"resource\"") {
+				t.Fatalf("alice %s %s leaked resource: %s", method, path, body)
+			}
+		}
+	}
+	after, err := st.Access().GetNamespace(ctx, "default", "resource-check")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if after.Version != before.Version {
+		t.Fatalf("hidden resource access changed namespace version: before=%d after=%d", before.Version, after.Version)
+	}
+	checkAccess := func(token, id string) {
+		t.Helper()
+		path := resourceBase + "/agent/" + id + "/access"
+		code, body := request(token, http.MethodGet, path, "")
+		if code != 200 || !strings.Contains(body, id) {
+			t.Fatalf("GET %s: %d %s", path, code, body)
+		}
+		code, body = request(token, http.MethodPut, path, policyBody())
+		if code != 200 {
+			t.Fatalf("PUT %s: %d %s", path, code, body)
+		}
+	}
+	checkAccess(alice, alicePrivate)
+	assertStaticUnchanged(http.MethodGet, resourceBase)
+	for _, id := range []string{adminPrivate, publicBot, alicePrivate} {
+		path := resourceBase + "/agent/" + id + "/access"
+		assertStaticUnchanged(http.MethodGet, path)
+		assertStaticUnchanged(http.MethodPut, path)
+		code, body := serviceRequest(http.MethodGet, path, "")
+		if code != 200 || !strings.Contains(body, id) {
+			t.Fatalf("service GET %s: %d %s", path, code, body)
+		}
+		code, body = serviceRequest(http.MethodPut, path, policyBody())
+		if code != 200 {
+			t.Fatalf("service PUT %s: %d %s", path, code, body)
+		}
+	}
+
+	// 未挂载 product 的服务端保持原有行为。
+	unmounted := NewServer(ServerOptions{Store: st, KubeClient: kube, DefaultTenant: "default"})
+	r := httptest.NewRequest(http.MethodGet, resourceBase, nil)
+	r.Header.Set("Authorization", "Bearer test-kube-service")
+	w := httptest.NewRecorder()
+	unmounted.router.ServeHTTP(w, r)
+	if w.Code != 200 || !strings.Contains(w.Body.String(), adminPrivate) || !strings.Contains(w.Body.String(), publicBot) {
+		t.Fatalf("unmounted product namespace resources: %d %s", w.Code, w.Body.String())
 	}
 }
