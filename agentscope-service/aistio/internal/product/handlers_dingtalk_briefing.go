@@ -745,6 +745,7 @@ func (s *Server) OnAutomationRunFinished(_ context.Context, run *controlmodel.Au
 		executedAt = run.UpdatedAt
 	}
 	s.DeliverAutomationBriefingAsync(run.AutomationID.String(), run.ID.String(), taskName, string(run.Status), body, executedAt)
+	s.WriteAutomationRunToWebSessionAsync(run, taskName, body, executedAt)
 }
 
 func extractBriefingBodyFromRun(run *controlmodel.AutomationRun) string {

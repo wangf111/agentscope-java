@@ -19,7 +19,16 @@ import { stripInjectedMemoryContext } from "./memory-text";
 import { buildFileHint, isInternalWakeMessage, visibleUserMessage } from "./attachmentHint";
 import { isCompressCommand, formatCompressFeedback, type CompressFeedback } from "./compressCommand";
 import { VisualSchedulePicker } from "./VisualSchedulePicker";
-import { buildCronFromVisual, defaultVisualSchedule, describeScheduleHuman, formatBeijingDateTime, type VisualScheduleConfig } from "./scheduleCron";
+import { buildCronFromVisual, defaultVisualSchedule, describeScheduleHuman, formatBeijingDateTime,
+  parseCronToVisual, type VisualScheduleConfig } from "./scheduleCron";
+import {
+  buildCreateSchedulePayload,
+  buildEditSchedulePayload,
+  formatScheduleRunOutput,
+  formatScheduleRunStatus,
+  formatScheduleRunTime,
+  readSchedulePrompt,
+} from "./scheduleLoop";
 import { ConnectorMarketplaceView } from "./ConnectorMarketplaceView";
 import { BotPlazaPortalView } from "./BotPlazaPortalView";
 import { EnterpriseRolesView } from "./EnterpriseRolesView";
@@ -2456,8 +2465,15 @@ function Detail({
   const [publishNotice, setPublishNotice] = useState("");
   const [schedules, setSchedules] = useState<any[]>([]);
   const [scheduleName, setScheduleName] = useState("例行任务");
+  const [schedulePrompt, setSchedulePrompt] = useState("");
+  const [scheduleEnabled, setScheduleEnabled] = useState(true);
   const [showScheduleForm, setShowScheduleForm] = useState(false);
   const [visualSchedule, setVisualSchedule] = useState<VisualScheduleConfig>(() => defaultVisualSchedule());
+  const [editingScheduleId, setEditingScheduleId] = useState("");
+  const [editScheduleName, setEditScheduleName] = useState("");
+  const [editSchedulePrompt, setEditSchedulePrompt] = useState("");
+  const [editScheduleEnabled, setEditScheduleEnabled] = useState(true);
+  const [editVisualSchedule, setEditVisualSchedule] = useState<VisualScheduleConfig>(() => defaultVisualSchedule());
   const [scheduleRuns, setScheduleRuns] = useState<Record<string, any[]>>({});
   const [expandedRunId, setExpandedRunId] = useState("");
   const [groupTargets, setGroupTargets] = useState<any[]>([]);
@@ -2615,18 +2631,71 @@ function Detail({
       return;
     }
     try {
-      await api.createSchedule({
-        name: scheduleName.trim() || `${detail?.name || "Bot"} 例行任务`,
-        description: `定时任务：${describeScheduleHuman(cron, timezone)}`,
-        cron_expression: cron,
-        timezone,
-        agent_id: view.agentId,
-        enabled: false,
-      });
+      await api.createSchedule(
+        buildCreateSchedulePayload({
+          name: scheduleName,
+          fallbackName: `${detail?.name || "Bot"} 例行任务`,
+          prompt: schedulePrompt,
+          cron,
+          timezone,
+          agentId: view.agentId,
+          enabled: scheduleEnabled,
+        }),
+      );
+      setSchedulePrompt("");
+      setScheduleEnabled(true);
+      setShowScheduleForm(false);
       await loadSchedules(view.agentId);
       setScheduleError("");
     } catch (error: any) {
       setScheduleError(error?.message || "创建定时任务失败");
+    }
+  }
+
+  function startEditSchedule(item: any) {
+    setScheduleError("");
+    setEditingScheduleId(item.id);
+    setEditScheduleName(String(item.data?.name || item.name || ""));
+    setEditSchedulePrompt(readSchedulePrompt(item));
+    setEditScheduleEnabled(item.data?.enabled !== false && item.enabled !== false);
+    setEditVisualSchedule(
+      parseCronToVisual(
+        item.data?.cron_expression || item.cron_expression || "0 9 * * 1-5",
+        item.data?.timezone || item.timezone || "Asia/Shanghai",
+      ),
+    );
+  }
+
+  async function saveEditSchedule(scheduleId: string) {
+    setScheduleError("");
+    const cron = buildCronFromVisual(editVisualSchedule).trim();
+    const timezone = editVisualSchedule.timezone.trim() || "Asia/Shanghai";
+    if (!cron) {
+      setScheduleError("请配置有效的执行计划。");
+      return;
+    }
+    try {
+      await api.previewSchedule(cron, timezone);
+    } catch (error: any) {
+      setScheduleError(error?.message || "执行计划格式无效");
+      return;
+    }
+    try {
+      await api.patchSchedule(
+        scheduleId,
+        buildEditSchedulePayload({
+          name: editScheduleName,
+          prompt: editSchedulePrompt,
+          cron,
+          timezone,
+          enabled: editScheduleEnabled,
+        }),
+      );
+      setEditingScheduleId("");
+      await loadSchedules(view.kind === "bot" ? view.agentId : "");
+      setScheduleError("");
+    } catch (error: any) {
+      setScheduleError(error?.message || "保存定时任务失败");
     }
   }
 
@@ -2740,20 +2809,46 @@ function Detail({
                 return (
                   <div key={item.id} className="config-card">
                     <div className="schedule-row">
-                      <div>
-                        <div>{item.data?.name || item.name}</div>
+                      <div className="schedule-meta">
+                        <div className="schedule-name">{item.data?.name || item.name}</div>
                         <div className="muted">{humanPlan} · {enabled ? "运行中" : "已停用"}</div>
+                        {readSchedulePrompt(item) ? (
+                          <div className="schedule-prompt-preview" title={readSchedulePrompt(item)}>
+                            指令：{readSchedulePrompt(item)}
+                          </div>
+                        ) : null}
                       </div>
                       <div className="row-actions">
                         <button
+                          type="button"
                           className={`switch${enabled ? " on" : ""}`}
                           title={enabled ? "停用" : "启用"}
+                          aria-label={enabled ? "停用定时任务" : "启用定时任务"}
                           onClick={async () => {
-                            await api.patchSchedule(item.id, { enabled: !enabled });
-                            await loadSchedules(view.kind === "bot" ? view.agentId : "");
+                            setScheduleError("");
+                            try {
+                              await api.patchSchedule(item.id, { enabled: !enabled });
+                              await loadSchedules(view.kind === "bot" ? view.agentId : "");
+                            } catch (error: any) {
+                              setScheduleError(error?.message || "更新状态失败");
+                            }
                           }}
                         />
                         <button
+                          type="button"
+                          className="soft-btn"
+                          onClick={() => {
+                            if (editingScheduleId === item.id) {
+                              setEditingScheduleId("");
+                            } else {
+                              startEditSchedule(item);
+                            }
+                          }}
+                        >
+                          {editingScheduleId === item.id ? "收起编辑" : "编辑"}
+                        </button>
+                        <button
+                          type="button"
                           className="soft-btn"
                           onClick={async () => {
                             setScheduleError("");
@@ -2786,6 +2881,42 @@ function Detail({
                         </button>
                       </div>
                     </div>
+                    {editingScheduleId === item.id ? (
+                      <div className="config-form schedule-edit-form">
+                        <input
+                          className="field"
+                          name="edit_schedule_name"
+                          value={editScheduleName}
+                          onChange={(e) => setEditScheduleName(e.target.value)}
+                          placeholder="任务名称"
+                        />
+                        <textarea
+                          className="field schedule-prompt-field"
+                          name="edit_schedule_prompt"
+                          rows={3}
+                          value={editSchedulePrompt}
+                          onChange={(e) => setEditSchedulePrompt(e.target.value)}
+                          placeholder="执行指令（每次到期时发给 Bot 的具体要求）"
+                        />
+                        <VisualSchedulePicker value={editVisualSchedule} onChange={setEditVisualSchedule} />
+                        <label className="cc-check-label schedule-enable-toggle">
+                          <input
+                            type="checkbox"
+                            checked={editScheduleEnabled}
+                            onChange={(e) => setEditScheduleEnabled(e.target.checked)}
+                          />
+                          <span>启用该定时任务</span>
+                        </label>
+                        <div className="row-actions">
+                          <button type="button" className="cc-btn-primary" onClick={() => saveEditSchedule(item.id)}>
+                            保存修改
+                          </button>
+                          <button type="button" className="soft-btn" onClick={() => setEditingScheduleId("")}>
+                            取消
+                          </button>
+                        </div>
+                      </div>
+                    ) : null}
                     <div className="sched-delivery-box">
                       <div className="sched-target-pills">
                         <span className="cc-hint">推送群目标：</span>
@@ -2940,19 +3071,27 @@ function Detail({
                     </div>
                     {runs.length ? (
                       <div className="run-list">
-                        {runs.map((run: any) => (
-                          <button
-                            key={run.id}
-                            className="run-row"
-                            onClick={() => setExpandedRunId(expandedRunId === run.id ? "" : run.id)}
-                          >
-                            <span>{run.status || "unknown"}</span>
-                            <span className="muted">{run.source || ""} · {run.created_at || run.started_at || ""}</span>
-                            {expandedRunId === run.id && run.output ? (
-                              <pre className="run-output">{String(run.output).slice(0, 1200)}</pre>
-                            ) : null}
-                          </button>
-                        ))}
+                        {runs.map((run: any) => {
+                          const isExpanded = expandedRunId === run.id;
+                          const runOutput = formatScheduleRunOutput(run.output);
+                          return (
+                            <div key={run.id} className="run-row-card">
+                              <button
+                                type="button"
+                                className="run-row"
+                                onClick={() => setExpandedRunId(isExpanded ? "" : run.id)}
+                              >
+                                <span className="run-row-status">{formatScheduleRunStatus(run.status)}</span>
+                                <span className="muted">
+                                  {run.source || "cron"} · {formatScheduleRunTime(run)}
+                                </span>
+                              </button>
+                              {isExpanded && runOutput ? (
+                                <pre className="run-output">{runOutput}</pre>
+                              ) : null}
+                            </div>
+                          );
+                        })}
                       </div>
                     ) : null}
                   </div>
@@ -2970,8 +3109,26 @@ function Detail({
                   {showScheduleForm ? (
                     <div className="config-form">
                       <input className="field" name="schedule_name" value={scheduleName} onChange={(e) => setScheduleName(e.target.value)} placeholder="任务名称（如：每日研发早报）" />
+                      <textarea
+                        className="field schedule-prompt-field"
+                        name="schedule_prompt"
+                        rows={3}
+                        value={schedulePrompt}
+                        onChange={(e) => setSchedulePrompt(e.target.value)}
+                        placeholder="执行指令（每次到期时发给 Bot 的具体要求，如：汇总今日重点、阻塞项与跟进人）"
+                      />
                       <VisualSchedulePicker value={visualSchedule} onChange={setVisualSchedule} />
-                      <button type="button" className="soft-btn" onClick={addSchedule}>新建定时任务（默认停用）</button>
+                      <label className="cc-check-label schedule-enable-toggle">
+                        <input
+                          type="checkbox"
+                          checked={scheduleEnabled}
+                          onChange={(e) => setScheduleEnabled(e.target.checked)}
+                        />
+                        <span>创建后立即启用</span>
+                      </label>
+                      <button type="button" className="cc-btn-primary" onClick={addSchedule}>
+                        {scheduleEnabled ? "新建并启用定时任务" : "新建定时任务（暂不启用）"}
+                      </button>
                     </div>
                   ) : null}
                 </div>

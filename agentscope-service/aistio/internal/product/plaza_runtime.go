@@ -132,7 +132,7 @@ func (s *Server) plazaInternalMainBotToolExecute(c *gin.Context) {
 	}
 	c.Request.Header.Set("Authorization", "Bearer "+token)
 	c.Set(ctxUserID, uid)
-	result, status, execErr := s.plazaExecuteMainBotTool(c, uid, agentID, body.ToolName, body.Args)
+	result, status, execErr := s.plazaExecuteMainBotToolWithScope(c, uid, agentID, isMain, body.ToolName, body.Args)
 	if execErr != nil {
 		c.JSON(status, gin.H{"ok": false, "error": execErr.Error()})
 		return
@@ -141,6 +141,10 @@ func (s *Server) plazaInternalMainBotToolExecute(c *gin.Context) {
 }
 
 func (s *Server) plazaExecuteMainBotTool(c *gin.Context, userID, agentID, tool string, args map[string]any) (gin.H, int, error) {
+	return s.plazaExecuteMainBotToolWithScope(c, userID, agentID, true, tool, args)
+}
+
+func (s *Server) plazaExecuteMainBotToolWithScope(c *gin.Context, userID, agentID string, isMain bool, tool string, args map[string]any) (gin.H, int, error) {
 	if args == nil {
 		args = map[string]any{}
 	}
@@ -195,7 +199,10 @@ func (s *Server) plazaExecuteMainBotTool(c *gin.Context, userID, agentID, tool s
 		}
 		return gin.H{"ok": true}, 200, nil
 	default:
-		return gin.H{"ok": true, "tool": tool, "message": "已受理"}, 200, nil
+		if isScheduleTool(tool) {
+			return s.plazaExecuteScheduleTool(c, userID, agentID, isMain, tool, args)
+		}
+		return nil, http.StatusNotImplemented, fmt.Errorf("暂不支持管理工具：%s", tool)
 	}
 }
 

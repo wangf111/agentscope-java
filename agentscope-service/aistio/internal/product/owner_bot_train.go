@@ -5,6 +5,24 @@ import (
 	"strings"
 )
 
+var scheduleMainBotTools = map[string]struct{}{
+	"list_schedules":                {},
+	"create_schedule":               {},
+	"update_schedule":               {},
+	"set_schedule_enabled":          {},
+	"trigger_schedule":              {},
+	"list_schedule_runs":            {},
+	"delete_schedule":               {},
+	"set_schedule_delivery_targets": {},
+	"deliver_schedule_briefing":     {},
+	"list_schedule_delivery_logs":   {},
+}
+
+func isScheduleTool(toolName string) bool {
+	_, ok := scheduleMainBotTools[strings.TrimSpace(toolName)]
+	return ok
+}
+
 var ownerSelfTrainTools = map[string]struct{}{
 	"get_bot_detail":                 {},
 	"update_bot_rules":               {},
@@ -18,6 +36,17 @@ var ownerSelfTrainTools = map[string]struct{}{
 	"rollback_bot_memory_item":       {},
 	"create_bot_evolution_proposal":  {},
 	"rollback_bot_evolution_version": {},
+	// Category E: Scheduled automation tools (allowed for Main Bot and Private Bot owner for that own Bot)
+	"list_schedules":                {},
+	"create_schedule":               {},
+	"update_schedule":               {},
+	"set_schedule_enabled":          {},
+	"trigger_schedule":              {},
+	"list_schedule_runs":            {},
+	"delete_schedule":               {},
+	"set_schedule_delivery_targets": {},
+	"deliver_schedule_briefing":     {},
+	"list_schedule_delivery_logs":   {},
 }
 
 func ownerMayTrainCurrentBot(isMainBot, isBotOwner bool, toolName string) bool {
