@@ -182,6 +182,52 @@ func (s *Server) plazaLoginFull(ctx context.Context, username, password string) 
 	return out.Token, out.UserID, out.Username, out.Roles, nil
 }
 
+func (s *Server) PlazaBotHiddenFromUser(ctx context.Context, agentID, userID string) bool {
+	return plazaBotHiddenFrom(s.plazaLoadBotVisibility(ctx), agentID, userID)
+}
+
+func labelFlagTrue(v any) bool {
+	switch t := v.(type) {
+	case bool:
+		return t
+	case string:
+		return strings.EqualFold(strings.TrimSpace(t), "true")
+	default:
+		return false
+	}
+}
+
+// plazaFindOwnedPersonalPrimary 查找当前用户已有的个人主 Bot，避免重复创建「我的工作助手」。
+func (s *Server) plazaFindOwnedPersonalPrimary(ctx context.Context, uid string) string {
+	uid = strings.TrimSpace(uid)
+	if uid == "" || s.db == nil || s.db.Pool == nil || !s.pgTableExists(ctx, "rt.agents") || !s.pgColumnExists(ctx, "rt", "agents", "labels") {
+		return ""
+	}
+	rows, err := s.db.Pool.Query(ctx, `SELECT id::text, COALESCE(labels, '{}'::jsonb) FROM rt.agents WHERE status <> 'archived'`)
+	if err != nil {
+		return ""
+	}
+	defer rows.Close()
+	ownership := s.plazaLoadBotVisibility(ctx)
+	for rows.Next() {
+		var id string
+		var raw []byte
+		if rows.Scan(&id, &raw) != nil {
+			continue
+		}
+		var labels map[string]any
+		_ = json.Unmarshal(raw, &labels)
+		if !labelFlagTrue(labels["plaza.personal_primary"]) {
+			continue
+		}
+		if plazaBotHiddenFrom(ownership, id, uid) {
+			continue
+		}
+		return strings.TrimSpace(id)
+	}
+	return ""
+}
+
 func (s *Server) plazaPublicMe(c *gin.Context) {
 	user := s.plazaEnsurePrimary(c)
 	c.JSON(http.StatusOK, user)
@@ -195,6 +241,12 @@ func (s *Server) plazaEnsurePrimary(c *gin.Context) gin.H {
 	primaryID, _ := primary["primary_bot_id"].(string)
 	if primaryID != "" && plazaBotHiddenFrom(s.plazaLoadBotVisibility(c.Request.Context()), primaryID, uid) {
 		primaryID = ""
+	}
+	if primaryID == "" {
+		if reused := s.plazaFindOwnedPersonalPrimary(c.Request.Context(), uid); reused != "" {
+			primaryID = reused
+			_ = s.plazaKVPut(c.Request.Context(), "user_primary_bot", uid, gin.H{"primary_bot_id": primaryID, "owner_id": uid})
+		}
 	}
 	if primaryID == "" {
 		created, err := s.plazaCreateManagedAgent(c, "我的工作助手", "个人专属主 Bot，仅本人可见，支持自由改名与配置", "你是用户的个人专属工作助手，负责理解目标、协调其他助手，并先给出清晰结论。", map[string]any{

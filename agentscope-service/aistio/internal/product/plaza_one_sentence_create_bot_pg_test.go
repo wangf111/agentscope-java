@@ -468,4 +468,67 @@ func TestPrivateBotHomeAndDetailIsolationPG(t *testing.T) {
 	if !aliceHome[healed] || aliceHome[publicBot] {
 		t.Fatalf("healed primary missing or public still visible: healed=%s home=%#v", healed, aliceHome)
 	}
+
+	countPrimary := func() int {
+		var n int
+		if err := srv.db.Pool.QueryRow(ctx, `SELECT count(*) FROM rt.agents WHERE labels->>'plaza.owner_id'='alice' AND labels->>'plaza.personal_primary'='true' AND status <> 'archived'`).Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+	beforePrimary := countPrimary()
+	if beforePrimary < 1 {
+		t.Fatalf("expected existing personal primary, got %d", beforePrimary)
+	}
+	if err := srv.plazaKVPut(ctx, "user_primary_bot", "alice", gin.H{"primary_bot_id": publicBot, "owner_id": "alice"}); err != nil {
+		t.Fatal(err)
+	}
+	code, out = get("alice", "/api/plaza/home")
+	if code != 200 {
+		t.Fatalf("alice home reuse primary: %d %#v", code, out)
+	}
+	reused := fmtSprint(out["primary_bot_id"])
+	if reused == "" || reused == publicBot {
+		t.Fatalf("primary reuse failed: %#v", out)
+	}
+	if reused != alicePrimary && reused != healed {
+		t.Fatalf("primary reuse picked unexpected bot %s", reused)
+	}
+	if after := countPrimary(); after != beforePrimary {
+		t.Fatalf("duplicate personal primary created: before=%d after=%d", beforePrimary, after)
+	}
+
+	post := func(user, path string, body any) (int, string) {
+		token, err := issueAccountToken(srv.cfg.JWTSecret, user, user, []string{"user"}, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		raw, _ := json.Marshal(body)
+		req := httptest.NewRequest(http.MethodPost, path, bytes.NewReader(raw))
+		req.Header.Set("Authorization", "Bearer "+token)
+		req.Header.Set("Content-Type", "application/json")
+		w := httptest.NewRecorder()
+		r.ServeHTTP(w, req)
+		return w.Code, w.Body.String()
+	}
+	for _, id := range []string{privateBot, publicBot} {
+		code, out := get("alice", "/api/plaza/portal/bots/"+id+"/export")
+		if code != 404 {
+			t.Fatalf("alice portal export %s: %d %#v", id, code, out)
+		}
+		if strings.Contains(fmtSprint(out["package_json"]), "prompt") || fmtSprint(out["system_prompt"]) != "" {
+			t.Fatalf("alice portal export leaked prompt: %#v", out)
+		}
+		pcode, body := post("alice", "/api/plaza/portal/preview-export", map[string]any{"agent_id": id})
+		if pcode != 404 {
+			t.Fatalf("alice preview-export %s: %d %s", id, pcode, body)
+		}
+		if strings.Contains(body, "system_prompt") {
+			t.Fatalf("alice preview-export leaked prompt: %s", body)
+		}
+	}
+	code, out = get("alice", "/api/plaza/portal/bots/"+alicePrivate+"/export")
+	if code != 200 {
+		t.Fatalf("alice export own bot: %d %#v", code, out)
+	}
 }

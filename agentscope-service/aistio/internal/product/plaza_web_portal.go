@@ -49,6 +49,9 @@ func (s *Server) plazaPublicPortalCreateSubmission(c *gin.Context) {
 		body["source_agent_id"] = plazaMapString(body["agent_id"])
 	}
 	if body["package_json"] == nil {
+		if agentID := plazaMapString(body["agent_id"]); agentID != "" && s.plazaRejectHiddenPrivateBot(c, agentID) {
+			return
+		}
 		pkg, err := s.plazaBuildPortalPackage(c, plazaMapString(body["agent_id"]), body)
 		if err != nil {
 			plazaFail(c, 400, err.Error())
@@ -67,6 +70,9 @@ func (s *Server) plazaPublicPortalCreateSubmission(c *gin.Context) {
 func (s *Server) plazaPublicPortalDirectPublish(c *gin.Context) {
 	body := plazaJSONBody(c)
 	if body["package_json"] == nil {
+		if agentID := plazaMapString(body["agent_id"]); agentID != "" && s.plazaRejectHiddenPrivateBot(c, agentID) {
+			return
+		}
 		pkg, err := s.plazaBuildPortalPackage(c, plazaMapString(body["agent_id"]), body)
 		if err != nil {
 			plazaFail(c, 400, err.Error())
@@ -92,6 +98,9 @@ func (s *Server) plazaPublicPortalDirectPublish(c *gin.Context) {
 func (s *Server) plazaPublicPortalPreviewExport(c *gin.Context) {
 	body := plazaJSONBody(c)
 	agentID := firstNonEmpty(plazaMapString(body["agent_id"]), c.Param("agentId"))
+	if agentID != "" && s.plazaRejectHiddenPrivateBot(c, agentID) {
+		return
+	}
 	pkg, err := s.plazaBuildPortalPackage(c, agentID, body)
 	if err != nil {
 		plazaFail(c, 400, err.Error())
