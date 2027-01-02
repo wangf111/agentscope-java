@@ -79,9 +79,9 @@ export function BotSharedKnowledgeSection({
 
   return (
     <div className="tk-drawer-section">
-      <h3>挂载共享资料库</h3>
+      <h3>共享资料库</h3>
       <div className="tk-drawer-note">
-        已挂载的共享资料库将在对话时按关键词自动检索 Top-K 片段（≤ 3000 字符）透明注入上下文，不影响单 Bot 偏好与记忆。
+        已挂载的共享资料库可在对话中由 Bot 按需检索相关片段（通常 ≤ 3000 字符），不会自动整库注入上下文，也不影响单 Bot 偏好与记忆。
       </div>
       {error ? <div className="tk-alert tk-alert-error">{error}</div> : null}
       {bindings.length === 0 ? (

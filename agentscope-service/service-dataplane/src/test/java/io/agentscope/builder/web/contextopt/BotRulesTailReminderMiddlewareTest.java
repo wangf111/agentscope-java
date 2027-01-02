@@ -443,7 +443,8 @@ class BotRulesTailReminderMiddlewareTest {
                                         List.of(),
                                         new io.agentscope.builder.control.ControlPlaneClient
                                                 .CommunicationPref(rules.get(), List.of()),
-                                        true));
+                                        true,
+                                        ""));
         BotRulesTailReminderMiddleware mw =
                 new BotRulesTailReminderMiddleware(() -> null, true, false);
         String updated = BotRulesTailReminderMiddleware.RULES_CHANGED_NOTICE;

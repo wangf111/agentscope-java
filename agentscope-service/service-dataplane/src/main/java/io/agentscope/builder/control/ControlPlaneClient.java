@@ -857,10 +857,11 @@ public class ControlPlaneClient {
             UserMemoryProfile profile,
             List<HotMemoryFact> hotFacts,
             CommunicationPref communicationPref,
-            boolean hasColdMemory) {
+            boolean hasColdMemory,
+            String referencesHint) {
         public static UserMemoryContextResult disabled() {
             return new UserMemoryContextResult(
-                    "", "", "", false, false, null, List.of(), null, false);
+                    "", "", "", false, false, null, List.of(), null, false, "");
         }
     }
 

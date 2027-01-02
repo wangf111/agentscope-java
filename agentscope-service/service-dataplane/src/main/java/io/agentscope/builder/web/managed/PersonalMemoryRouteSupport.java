@@ -175,6 +175,7 @@ public final class PersonalMemoryRouteSupport {
             throws IOException {
         Path root = sharedWorkspacePaths.resolveUserBotMemoryPath(botId, callerUserId.trim());
         Files.createDirectories(root.resolve(WorkspaceConstants.MEMORY_DIR));
+        Files.createDirectories(root.resolve("references"));
         // Direct construction, no NamespaceFactory — avoids a second session split.
         // virtualMode/SANDBOXED so routed keys like "/MEMORY.md" stay under this root
         // (UNRESTRICTED would treat a leading slash as a host-absolute path).
@@ -187,6 +188,23 @@ public final class PersonalMemoryRouteSupport {
         Objects.requireNonNull(personalFs, "personalFs");
         routes.put(WorkspaceConstants.MEMORY_MD, personalFs);
         routes.put(WorkspaceConstants.MEMORY_DIR + "/", personalFs);
+        routes.put("references/", personalFs);
+    }
+
+    /** Mount only {@code references/} for nested delegation sessions (memory stays skipped). */
+    public static void putReferenceRoutes(
+            Map<String, AbstractFilesystem> routes, AbstractFilesystem personalFs) {
+        Objects.requireNonNull(routes, "routes");
+        Objects.requireNonNull(personalFs, "personalFs");
+        routes.put("references/", personalFs);
+    }
+
+    public static AbstractFilesystem createReferencesFilesystem(
+            SharedWorkspacePaths sharedWorkspacePaths, String botId, String callerUserId)
+            throws IOException {
+        Path root = sharedWorkspacePaths.resolveUserBotMemoryPath(botId, callerUserId.trim());
+        Files.createDirectories(root.resolve("references"));
+        return new LocalFilesystem(root, true, 10, null);
     }
 
     public static void putMemoryStoreRoutes(

@@ -826,6 +826,41 @@ export const api = {
     request<any>(`/bot-plaza/bot-templates/${encodeURIComponent(id)}`, { method: "DELETE" }),
   createBotFromTemplate: (id: string, payload: Record<string, unknown>) =>
     request<any>(`/bot-plaza/bot-templates/${encodeURIComponent(id)}/create-bot`, { method: "POST", body: JSON.stringify(payload) }),
+  getLibraryMeta: (agentId: string) =>
+    request<any>("/bot-plaza/bots/" + encodeURIComponent(agentId) + "/library"),
+  setLibraryStar: (agentId: string, path: string, starred: boolean) =>
+    request<any>("/bot-plaza/bots/" + encodeURIComponent(agentId) + "/library/star", {
+      method: "PUT",
+      body: JSON.stringify({ path, starred }),
+    }),
+  setLibraryRemoved: (agentId: string, path: string, removed: boolean) =>
+    request<any>("/bot-plaza/bots/" + encodeURIComponent(agentId) + "/library/remove", {
+      method: "PUT",
+      body: JSON.stringify({ path, removed }),
+    }),
+  listReferences: (agentId: string) =>
+    request<any>("/bot-plaza/bots/" + encodeURIComponent(agentId) + "/references"),
+  addReferenceLink: (agentId: string, payload: { title?: string; url: string }) =>
+    request<any>("/bot-plaza/bots/" + encodeURIComponent(agentId) + "/references/links", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+  deleteReferenceLink: (agentId: string, linkId: string) =>
+    request<any>("/bot-plaza/bots/" + encodeURIComponent(agentId) + "/references/links/" + encodeURIComponent(linkId), {
+      method: "DELETE",
+    }),
+  uploadReferenceFile: async (agentId: string, file: File) => {
+    const body = new FormData();
+    body.append("file", file);
+    return request<any>("/bot-plaza/bots/" + encodeURIComponent(agentId) + "/references/files", {
+      method: "POST",
+      body,
+    });
+  },
+  deleteReferenceFile: (agentId: string, path: string) =>
+    request<any>("/bot-plaza/bots/" + encodeURIComponent(agentId) + "/references/files?path=" + encodeURIComponent(path), {
+      method: "DELETE",
+    }),
   // Shared Knowledge Bases
   listSharedKbs: (scope = "") => {
     const qs = scope ? `?scope=${encodeURIComponent(scope)}` : "";

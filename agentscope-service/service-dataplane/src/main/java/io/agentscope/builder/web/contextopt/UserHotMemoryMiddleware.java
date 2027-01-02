@@ -166,7 +166,8 @@ public class UserHotMemoryMiddleware implements MiddlewareBase {
                 data.profile(),
                 data.hotFacts(),
                 new CommunicationPref(rules, preferences),
-                data.hasColdMemory());
+                data.hasColdMemory(),
+                data.referencesHint());
     }
 
     public String getCachedSnapshot(String sessionId) {
@@ -189,8 +190,12 @@ public class UserHotMemoryMiddleware implements MiddlewareBase {
     }
 
     public static String formatHotMemoryBlock(UserMemoryContextResult data, int budgetChars) {
-        if (data == null || !data.globalEnabled()) {
+        if (data == null) {
             return "";
+        }
+        String referencesHint = data.referencesHint() == null ? "" : data.referencesHint().trim();
+        if (!data.globalEnabled()) {
+            return referencesHint;
         }
         int cap = Math.max(1200, Math.min(1500, budgetChars));
         StringBuilder profileSection = new StringBuilder();
@@ -256,7 +261,7 @@ public class UserHotMemoryMiddleware implements MiddlewareBase {
         String profileRaw = profileSection.toString().trim();
 
         boolean hasAnyHot = !prefRaw.isEmpty() || !behaviorRaw.isEmpty() || !profileRaw.isEmpty();
-        if (!hasAnyHot && !data.hasColdMemory()) {
+        if (!hasAnyHot && !data.hasColdMemory() && referencesHint.isEmpty()) {
             return "";
         }
 
@@ -304,6 +309,12 @@ public class UserHotMemoryMiddleware implements MiddlewareBase {
         full.append(header);
         if (body.length() > 0) {
             full.append(body.toString().trim());
+        }
+        if (!referencesHint.isEmpty()) {
+            if (body.length() > 0) {
+                full.append("\n");
+            }
+            full.append("### 参考资料\n").append(referencesHint);
         }
         if (truncated) {
             full.append(truncNotice);

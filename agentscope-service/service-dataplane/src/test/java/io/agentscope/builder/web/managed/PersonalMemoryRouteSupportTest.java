@@ -37,6 +37,7 @@ import io.agentscope.harness.agent.tool.ShellExecuteTool;
 import io.agentscope.harness.agent.workspace.WorkspaceConstants;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -251,5 +252,31 @@ class PersonalMemoryRouteSupportTest {
                         "stop");
         when(model.stream(anyList(), any(), any())).thenReturn(Flux.just(chunk));
         return model;
+    }
+
+    @Test
+    void putReferenceRoutesMountsOnlyReferences() throws Exception {
+        Path root = Files.createTempDirectory("refs-fs");
+        SharedWorkspacePaths paths = new SharedWorkspacePaths(root);
+        var fs = PersonalMemoryRouteSupport.createReferencesFilesystem(paths, "bot-a", "user-1");
+        Map<String, AbstractFilesystem> routes = new HashMap<>();
+        PersonalMemoryRouteSupport.putReferenceRoutes(routes, fs);
+        assertThat(routes.keySet()).containsExactly("references/");
+        assertThat(
+                        Files.isDirectory(
+                                paths.resolveUserBotMemoryPath("bot-a", "user-1")
+                                        .resolve("references")))
+                .isTrue();
+    }
+
+    @Test
+    void putPersonalMemoryRoutesIncludesReferences() throws Exception {
+        Path root = Files.createTempDirectory("mem-fs");
+        SharedWorkspacePaths paths = new SharedWorkspacePaths(root);
+        var fs =
+                PersonalMemoryRouteSupport.createPersonalMemoryFilesystem(paths, "bot-a", "user-1");
+        Map<String, AbstractFilesystem> routes = new HashMap<>();
+        PersonalMemoryRouteSupport.putPersonalMemoryRoutes(routes, fs);
+        assertThat(routes.keySet()).contains("references/");
     }
 }

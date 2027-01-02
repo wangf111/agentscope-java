@@ -1041,6 +1041,23 @@ public class HarnessAgentBuildService {
             }
         } else {
             PersonalMemoryRouteSupport.logDecision(sessionId, session.agentId(), "skipped", skip);
+            // Nested delegation skips MEMORY.md but still mounts references/ for the same user+Bot.
+            if (callerUserId != null
+                    && !callerUserId.isBlank()
+                    && !PersonalMemoryRouteSupport.isGroupSession(session)
+                    && PersonalMemoryRouteSupport.SKIP_NESTED.equals(skip)) {
+                try {
+                    AbstractFilesystem refFs =
+                            PersonalMemoryRouteSupport.createReferencesFilesystem(
+                                    sharedWorkspacePaths, session.agentId(), callerUserId);
+                    PersonalMemoryRouteSupport.putReferenceRoutes(localRoutes, refFs);
+                } catch (Exception ex) {
+                    throw new ResponseStatusException(
+                            HttpStatus.INTERNAL_SERVER_ERROR,
+                            "Failed to prepare references filesystem: " + ex.getMessage(),
+                            ex);
+                }
+            }
         }
         PersonalMemoryRouteSupport.putMemoryStoreRoutes(localRoutes, filesystems);
 

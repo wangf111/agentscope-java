@@ -58,6 +58,7 @@ type internalUserMemoryContextResponse struct {
 	HotFacts          []internalHotMemoryFactDTO   `json:"hotFacts"`
 	CommunicationPref internalCommunicationPrefDTO `json:"communicationPref"`
 	HasColdMemory     bool                         `json:"hasColdMemory"`
+	ReferencesHint    string                       `json:"referencesHint"`
 }
 
 type internalColdMemoryHitDTO struct {
@@ -200,11 +201,12 @@ func (s *Server) internalGetSessionUserMemoryContext(c *gin.Context) {
 	}
 	if !profile.GlobalEnabled {
 		c.JSON(http.StatusOK, internalUserMemoryContextResponse{
-			SessionID:      sessionID,
-			ResolvedUserID: userID,
-			AgentID:        agentID,
-			GlobalEnabled:  false,
-			HotFacts:       []internalHotMemoryFactDTO{},
+			SessionID:       sessionID,
+			ResolvedUserID:  userID,
+			AgentID:         agentID,
+			GlobalEnabled:   false,
+			HotFacts:        []internalHotMemoryFactDTO{},
+			ReferencesHint:  s.buildReferencesHint(c.Request.Context(), userID, agentID),
 		})
 		return
 	}
@@ -250,6 +252,7 @@ func (s *Server) internalGetSessionUserMemoryContext(c *gin.Context) {
 		HotFacts:          hotFacts,
 		CommunicationPref: commPref,
 		HasColdMemory:     hasCold,
+		ReferencesHint:    s.buildReferencesHint(c.Request.Context(), userID, agentID),
 	})
 }
 

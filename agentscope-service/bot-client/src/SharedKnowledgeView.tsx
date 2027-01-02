@@ -199,7 +199,7 @@ export function SharedKnowledgeView({
             <div>
               <h1 className="tk-title">共享资料库</h1>
               <p className="tk-subtitle">
-                全企业公共与部门共享知识库管理；在 Bot 右侧「资料库」Tab 挂载后，对话将自动按关键词引用相关片段（≤ 3000 字符）。
+                全企业公共与部门共享知识库管理；在 Bot 右侧「参考资料」Tab 挂载后，Bot 可按需检索相关片段（通常 ≤ 3000 字符），不会自动整库注入。
               </p>
             </div>
           </div>

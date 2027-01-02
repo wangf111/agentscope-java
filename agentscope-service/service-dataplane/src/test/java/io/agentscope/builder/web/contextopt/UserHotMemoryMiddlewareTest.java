@@ -30,7 +30,8 @@ class UserHotMemoryMiddlewareTest {
                                 new HotMemoryFact("f1", "profile", longFact),
                                 new HotMemoryFact("f2", "behavior", "严禁回显密码和密钥")),
                         new CommunicationPref("使用简体中文", List.of("结果导向", "避免废话")),
-                        true);
+                        true,
+                        "");
 
         String block = UserHotMemoryMiddleware.formatHotMemoryBlock(data, 1400);
         assertFalse(block.isBlank());
@@ -61,7 +62,8 @@ class UserHotMemoryMiddlewareTest {
                                     new UserMemoryProfile("负责人-" + n, "concise", "", "先结论"),
                                     List.of(),
                                     new CommunicationPref("中文", List.of("简洁")),
-                                    true);
+                                    true,
+                                    "");
                         });
 
         String turn1 = mw.onSystemPrompt(null, null, "BASE_PROMPT").block();
@@ -101,7 +103,8 @@ class UserHotMemoryMiddlewareTest {
                                     new UserMemoryProfile("负责人-" + n, "concise", "", "先结论"),
                                     List.of(),
                                     new CommunicationPref(rules, List.of("简洁")),
-                                    true);
+                                    true,
+                                    "");
                         });
 
         String turn1 = mw.onSystemPrompt(null, null, "BASE_PROMPT").block();
@@ -151,7 +154,8 @@ class UserHotMemoryMiddlewareTest {
                         new UserMemoryProfile("华大研究院院长", "concise", "", "先给结论再给依据"),
                         heavyFacts,
                         new CommunicationPref("严禁输出套话，使用简体中文", List.of("先给三点结论", "保留关键数字")),
-                        true);
+                        true,
+                        "");
 
         String block = UserHotMemoryMiddleware.formatHotMemoryBlock(data, 1400);
         assertTrue(
@@ -182,7 +186,8 @@ class UserHotMemoryMiddlewareTest {
                 new UserMemoryProfile("负责人", "concise", "", "先结论"),
                 List.of(),
                 new CommunicationPref(rules, List.of("简洁")),
-                true);
+                true,
+                "");
     }
 
     private static boolean flagged(RuntimeContext ctx) {
@@ -310,5 +315,24 @@ class UserHotMemoryMiddlewareTest {
         assertTrue(out.contains("V2-RULE"));
         assertFalse(
                 flagged(ctx), "restart or rebuild has no previous snapshot, so it must not signal");
+    }
+
+    @Test
+    void surfacesReferencesHintEvenWithoutHotFacts() {
+        UserMemoryContextResult data =
+                new UserMemoryContextResult(
+                        "sess-ref",
+                        "admin",
+                        "bot-1",
+                        true,
+                        false,
+                        null,
+                        List.of(),
+                        null,
+                        false,
+                        "参考资料路径：references/guide.md；链接：https://example.com/sop");
+        String block = UserHotMemoryMiddleware.formatHotMemoryBlock(data, 1400);
+        assertTrue(block.contains("references/guide.md"));
+        assertTrue(block.contains("https://example.com/sop"));
     }
 }
