@@ -114,6 +114,7 @@ func (s *Server) registerPlazaPublic(r gin.IRouter) {
 		s.registerTokenUsage(p)
 		s.registerQuotaAuditRoutes(p)
 		s.registerTemplatesKBRoutes(p)
+		s.registerLibraryReferencesRoutes(p)
 		s.registerDingTalkBriefingRoutes(p)
 		s.registerDWSAvatarRoutes(p)
 		s.registerPlazaPortal(p)

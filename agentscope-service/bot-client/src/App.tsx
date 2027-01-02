@@ -1,6 +1,15 @@
 import { BotMemoryEvolutionPanel } from "./BotMemoryEvolutionPanel";
 import { SharedKnowledgeView } from "./SharedKnowledgeView";
-import { BotSharedKnowledgeSection } from "./BotSharedKnowledgeSection";
+import { BotLibraryPanel } from "./BotLibraryPanel";
+import { LibraryShareView } from "./LibraryShareView";
+import {
+  parseLibraryShare,
+  readRememberedLibraryShare,
+  rememberLibraryShare,
+  shareLibraryPath,
+  type LibraryShareTarget,
+} from "./libraryHelpers";
+import { BotReferencesPanel } from "./BotReferencesPanel";
 import { ToolConfirmationCard, type ToolConfirmationBlock } from "./components/ToolConfirmationCard";
 import { ToolApprovalSettings } from "./components/ToolApprovalSettings";
 import { CredentialFormCard } from "./components/CredentialFormCard";
@@ -321,6 +330,9 @@ export default function App() {
   const [home, setHome] = useState<any>(null);
   const [view, setView] = useState<View>({ kind: "plaza" });
   const [error, setError] = useState("");
+  const [libraryShare, setLibraryShare] = useState<LibraryShareTarget | null>(() =>
+    typeof window === "undefined" ? null : parseLibraryShare(window.location.pathname, window.location.search),
+  );
   const prevViewRef = useRef<View>(view);
 
   useEffect(() => {
@@ -407,6 +419,18 @@ export default function App() {
         const user = await api.completeSso(ticket);
         setToken(user.token);
       }
+      const fromUrl = parseLibraryShare(window.location.pathname, window.location.search);
+      if (fromUrl) {
+        rememberLibraryShare(fromUrl);
+        setLibraryShare(fromUrl);
+      } else if (ticket || ssoError) {
+        const remembered = readRememberedLibraryShare();
+        if (remembered) {
+          setLibraryShare(remembered);
+          const restored = shareLibraryPath(remembered.bot, remembered.path);
+          window.history.replaceState(null, '', restored);
+        }
+      }
       if (!getToken()) {
         if (ssoError) setError(ssoError);
         return;
@@ -459,6 +483,7 @@ export default function App() {
   }
   if (!ready) return <div className="login-wrap">加载中…</div>;
   if (!user) {
+    if (libraryShare) rememberLibraryShare(libraryShare);
     return (
       <>
         {!updateBannerDismissed ? (
@@ -486,6 +511,10 @@ export default function App() {
         ) : null}
       </>
     );
+  }
+
+  if (libraryShare) {
+    return <LibraryShareView target={libraryShare} />;
   }
 
   const showDetailDrawer = view.kind === "bot" || view.kind === "group";
@@ -2588,7 +2617,7 @@ function Detail({
   }, [view]);
 
   useEffect(() => {
-    if (tab !== "产物" || view.kind !== "bot") return;
+    if ((tab !== "资料库" && tab !== "参考资料") || view.kind !== "bot") return;
     api.bot(view.agentId).then(setDetail).catch(() => undefined);
   }, [tab, view]);
 
@@ -2769,12 +2798,12 @@ function Detail({
         )}
       </div>
       <div className="tabs">
-        {(view.kind === "group" ? ["详情", "资料库", "成员"] : ["动态", "产物", "资料库"]).map((item) => (
+        {(view.kind === "group" ? ["详情", "资料库", "成员"] : ["动态", "资料库", "参考资料"]).map((item) => (
           <button key={item} className={tab === item ? "active" : ""} onClick={() => setTab(item)}>{item}</button>
         ))}
       </div>
       <div className="detail-body">
-        {tab !== "成员" && tab !== "资料库" && tab !== "产物" ? (
+        {tab !== "成员" && tab !== "资料库" && tab !== "参考资料" ? (
           <>
             <div className="block">
               <h3>关于</h3>
@@ -3175,6 +3204,66 @@ function Detail({
                 </>
               )}
             </div>
+            {view.kind === "bot" ? (
+              <div className="block">
+                <h3>偏好与纠错</h3>
+                <div className="muted">{detail?.preference || "还没有记下偏好。"}</div>
+                <input
+                  className="field u-full-my-8"
+                  name="bot_preference"
+                  value={preference}
+                  onChange={(e) => setPreference(e.target.value)}
+                  placeholder="希望 Bot 记住的偏好或纠错"
+                />
+                <button
+                  className="soft-btn"
+                  onClick={async () => {
+                    if (view.kind !== "bot" || !preference.trim()) return;
+                    await api.preference(view.agentId, preference.trim());
+                    setPreference("");
+                    setDetail(await api.bot(view.agentId));
+                  }}
+                >
+                  记下一条纠错
+                </button>
+              </div>
+            ) : null}
+            {view.kind === "bot" ? (
+              <div className="block">
+                <h3>沟通规则</h3>
+                <input
+                  className="field u-full-my-8"
+                  name="bot_rules"
+                  value={rules}
+                  onChange={(e) => setRules(e.target.value)}
+                  placeholder="例如：始终先给结论"
+                />
+                <button
+                  className="soft-btn"
+                  onClick={async () => {
+                    if (view.kind !== "bot") return;
+                    await api.updateBot(view.agentId, { rules, example_task: exampleTask });
+                    setDetail(await api.bot(view.agentId));
+                  }}
+                >
+                  保存规则
+                </button>
+              </div>
+            ) : null}
+            {view.kind === "bot" ? (
+              <div className="block">
+                <BotMemoryEvolutionPanel
+                  agentId={view.agentId}
+                  botName={detail?.name || title}
+                  isAdmin={Boolean((home?.user?.roles || []).some((role: string) => ["admin", "owner"].includes(role)))}
+                  onBotUpdated={async () => {
+                    if (view.kind !== "bot") return;
+                    setDetail(await api.bot(view.agentId));
+                    await onRefresh();
+                  }}
+                />
+              </div>
+            ) : null}
             <div className="block">
               <h3>建议</h3>
               {view.kind === "bot" && home?.primary_bot_id !== view.agentId ? (
@@ -3204,147 +3293,20 @@ function Detail({
             </div>
           </>
         ) : null}
-        {tab === "产物" ? (
-          <div className="block">
-            <h3>工作区产物</h3>
-            {dedupeArtifacts(detail?.artifacts).length ? (
-              dedupeArtifacts(detail?.artifacts).map((item: any) => (
-                <div className="artifact-item-row" key={item.path}>
-                  <button
-                    type="button"
-                    className="soft-btn artifact-item-main"
-                    onClick={async () => {
-                      if (view.kind !== "bot") return;
-                      const headers = new Headers();
-                      const token = getToken();
-                      if (token) headers.set("Authorization", `Bearer ${token}`);
-                      const response = await fetch(api.artifactUrl(view.agentId, item.path), { headers });
-                      const blob = await response.blob();
-                      const lower = String(item.path || item.name || "").toLowerCase();
-                      if (/\.(xlsx|xls|pdf|zip|docx)$/.test(lower)) {
-                        const href = URL.createObjectURL(blob);
-                        const link = document.createElement("a");
-                        link.href = href;
-                        link.download = item.name || item.path;
-                        link.click();
-                        URL.revokeObjectURL(href);
-                        setArtifactName(item.path);
-                        setArtifactPreview("已开始下载 " + (item.name || item.path));
-                        return;
-                      }
-                      const text = await blob.text();
-                      setArtifactName(item.path);
-                      setArtifactPreview(text);
-                    }}
-                    title={item.path || item.name}
-                  >
-                    <span className="artifact-item-name">{item.name || fileNameOf(item.path)}</span>
-                    {dirNameOf(item.path) ? (
-                      <span className="artifact-item-dir">{dirNameOf(item.path)}</span>
-                    ) : null}
-                  </button>
-                  <button
-                    type="button"
-                    className="artifact-download-btn"
-                    onClick={async () => {
-                      if (view.kind !== "bot") return;
-                      const headers = new Headers();
-                      const token = getToken();
-                      if (token) headers.set("Authorization", `Bearer ${token}`);
-                      const response = await fetch(api.artifactUrl(view.agentId, item.path), { headers });
-                      const blob = await response.blob();
-                      const href = URL.createObjectURL(blob);
-                      const link = document.createElement("a");
-                      link.href = href;
-                      link.download = item.name || item.path;
-                      link.click();
-                      URL.revokeObjectURL(href);
-                    }}
-                  >
-                    下载
-                  </button>
-                </div>
-              ))
-            ) : (
-              <div className="muted">还没有工作区文件。上传材料后，Bot 会把交付结果写到 outbox/。</div>
-            )}
-            {artifactPreview ? (
-              <div className="artifact-preview">
-                <strong>{artifactName}</strong>
-                <pre>{artifactPreview}</pre>
-              </div>
-            ) : null}
-            {(detail?.skills || []).length ? (
-              <div className="muted u-mt-12">已装配技能：{(detail?.skills || []).join("、")}</div>
-            ) : null}
-          </div>
+                {tab === "资料库" && view.kind === "bot" ? (
+          <BotLibraryPanel
+            agentId={view.agentId}
+            sessionId={detail?.session_id}
+            artifacts={detail?.artifacts}
+          />
         ) : null}
-        {tab === "资料库" ? (
-          <>
-            <div className="block">
-              <h3>偏好与纠错</h3>
-              <div className="muted">{detail?.preference || "还没有记下偏好。"}</div>
-              <input
-                className="field u-full-my-8"
-                name="bot_preference"
-                value={preference}
-                onChange={(e) => setPreference(e.target.value)}
-                placeholder="希望 Bot 记住的偏好或纠错"
-              />
-              <button
-                className="soft-btn"
-                onClick={async () => {
-                  if (view.kind !== "bot" || !preference.trim()) return;
-                  await api.preference(view.agentId, preference.trim());
-                  setPreference("");
-                  setDetail(await api.bot(view.agentId));
-                }}
-              >
-                记下一条纠错
-              </button>
-            </div>
-            <div className="block">
-              <h3>沟通规则</h3>
-              <input
-                className="field u-full-my-8"
-                name="bot_rules"
-                value={rules}
-                onChange={(e) => setRules(e.target.value)}
-                placeholder="例如：始终先给结论"
-              />
-              <button
-                className="soft-btn"
-                onClick={async () => {
-                  if (view.kind !== "bot") return;
-                  await api.updateBot(view.agentId, { rules, example_task: exampleTask });
-                  setDetail(await api.bot(view.agentId));
-                }}
-              >
-                保存规则
-              </button>
-            </div>
-            {view.kind === "bot" ? (
-              <div className="block">
-                <BotMemoryEvolutionPanel
-                  agentId={view.agentId}
-                  botName={detail?.name || title}
-                  isAdmin={Boolean((home?.user?.roles || []).some((role: string) => ["admin", "owner"].includes(role)))}
-                  onBotUpdated={async () => {
-                    if (view.kind !== "bot") return;
-                    setDetail(await api.bot(view.agentId));
-                    await onRefresh();
-                  }}
-                />
-              </div>
-            ) : null}
-            {view.kind === "bot" ? (
-              <div className="block">
-                <BotSharedKnowledgeSection agentId={view.agentId} />
-              </div>
-            ) : null}
-          </>
+        {tab === "参考资料" && view.kind === "bot" ? (
+          <BotReferencesPanel agentId={view.agentId} />
         ) : null}
-        {tab === "成员" ? (
+        {tab === "资料库" && view.kind === "group" ? (
+          <div className="block"><div className="muted">群资料库暂未接入本期改动。</div></div>
+        ) : null}
+{tab === "成员" ? (
           <div className="block">
             {(group?.members || []).map((member: any) => (
               <div className="member u-mb-8" key={`${member.member_type}-${member.member_id}`}>

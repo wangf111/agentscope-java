@@ -3197,3 +3197,96 @@ img { display: block; }
   max-height: 280px;
   overflow: auto;
 }
+
+.library-section-title {
+  margin: 14px 0 8px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text);
+}
+.library-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 6px;
+}
+.library-actions .artifact-download-btn {
+  width: auto;
+}
+.library-notice {
+  margin: 8px 0;
+}
+.library-image-preview {
+  display: block;
+  max-width: 100%;
+  max-height: 280px;
+  margin-top: 10px;
+  border-radius: 10px;
+  border: 1px solid var(--border);
+  object-fit: contain;
+  background: #fff;
+}
+.library-upload {
+  position: relative;
+  overflow: hidden;
+}
+.u-hidden-file {
+  position: absolute;
+  inset: 0;
+  opacity: 0;
+  cursor: pointer;
+}
+
+.library-share-page {
+  min-height: 100vh;
+  display: flex;
+  align-items: flex-start;
+  justify-content: center;
+  padding: 48px 20px;
+  background: #f5f6f8;
+}
+.library-share-card {
+  width: min(760px, 100%);
+  background: #fff;
+  border: 1px solid var(--border, #e5e7eb);
+  border-radius: 16px;
+  padding: 24px;
+  box-shadow: 0 8px 24px rgba(15, 23, 42, 0.06);
+}
+.library-share-title {
+  margin: 0 0 8px;
+  font-size: 22px;
+}
+.library-share-name {
+  margin-top: 16px;
+  font-weight: 600;
+}
+.library-share-path {
+  margin: 4px 0 12px;
+  word-break: break-all;
+}
+.library-share-image {
+  display: block;
+  max-width: 100%;
+  max-height: 70vh;
+  margin-top: 12px;
+  border-radius: 10px;
+  border: 1px solid var(--border, #e5e7eb);
+  object-fit: contain;
+  background: #fff;
+}
+.library-share-text {
+  white-space: pre-wrap;
+  word-break: break-word;
+  margin-top: 12px;
+  padding: 12px;
+  border-radius: 10px;
+  background: #f8f9fb;
+  max-height: 70vh;
+  overflow: auto;
+}
+.library-share-back {
+  display: inline-flex;
+  margin-top: 16px;
+  text-decoration: none;
+}
