@@ -102,15 +102,54 @@ export function filterLibraryItems<T extends { name?: string; path?: string; tit
   });
 }
 
+export type LibraryShareTarget = { bot: string; path: string };
+
+export const LIBRARY_SHARE_PATH = "/library/share";
+const LIBRARY_SHARE_STORAGE_KEY = "bot_library_share";
+
+/** Frontend page URL. The page itself fetches the file with the login token. */
 export function shareLibraryPath(agentId: string, path: string): string {
   const origin = typeof window !== "undefined" ? window.location.origin : "";
-  return (
-    origin +
-    "/api/plaza/bots/" +
-    encodeURIComponent(agentId) +
-    "/artifacts/content?path=" +
-    encodeURIComponent(path)
-  );
+  const qs = new URLSearchParams();
+  qs.set("bot", agentId);
+  qs.set("path", path);
+  return origin + LIBRARY_SHARE_PATH + "?" + qs.toString();
+}
+
+export function parseLibraryShare(pathname: string, search: string): LibraryShareTarget | null {
+  const clean = String(pathname || "").replace(/\/+$/, "") || "/";
+  if (clean !== LIBRARY_SHARE_PATH) return null;
+  const params = new URLSearchParams(String(search || ""));
+  const bot = String(params.get("bot") || "").trim();
+  const path = String(params.get("path") || "").trim();
+  if (!bot || !path) return null;
+  const normalized = path.replace(/\\/g, "/");
+  if (normalized.split("/").includes("..")) return null;
+  return { bot, path };
+}
+
+/** Keep the share target across SSO, which returns to "/" and drops the query. */
+export function rememberLibraryShare(target: LibraryShareTarget | null): void {
+  try {
+    if (!target) sessionStorage.removeItem(LIBRARY_SHARE_STORAGE_KEY);
+    else sessionStorage.setItem(LIBRARY_SHARE_STORAGE_KEY, JSON.stringify(target));
+  } catch {
+    /* storage unavailable */
+  }
+}
+
+export function readRememberedLibraryShare(): LibraryShareTarget | null {
+  try {
+    const raw = sessionStorage.getItem(LIBRARY_SHARE_STORAGE_KEY);
+    if (!raw) return null;
+    const data = JSON.parse(raw);
+    const bot = String(data?.bot || "").trim();
+    const path = String(data?.path || "").trim();
+    if (!bot || !path) return null;
+    return { bot, path };
+  } catch {
+    return null;
+  }
 }
 
 export function sortLibraryFiles(items: LibraryFileItem[], stars: string[]): LibraryFileItem[] {

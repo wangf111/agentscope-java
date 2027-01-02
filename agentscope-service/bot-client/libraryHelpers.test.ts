@@ -6,6 +6,7 @@ import {
   filterLibraryItems,
   isImagePath,
   librarySourceOfPath,
+  parseLibraryShare,
   shareLibraryPath,
   sortLibraryFiles,
 } from "./src/libraryHelpers.ts";
@@ -46,5 +47,18 @@ test("filter and star sort", () => {
   assert.equal(sorted[0].path, "outbox/z.md");
   assert.equal(filterLibraryItems(sorted, "a.md").length, 1);
   assert.equal(isImagePath("inbox/x.PNG"), true);
-  assert.ok(shareLibraryPath("bot1", "outbox/a.md").includes("/artifacts/content"));
+  const share = shareLibraryPath("bot1", "outbox/a.md");
+  assert.ok(share.includes("/library/share?"));
+  assert.ok(!share.includes("/api/"));
+  assert.ok(!share.includes("/artifacts/content"));
+});
+
+test("share link is a frontend page and parses back", () => {
+  const url = new URL(shareLibraryPath("bot 1", "inbox/图.png"), "http://localhost");
+  assert.equal(url.pathname, "/library/share");
+  const parsed = parseLibraryShare(url.pathname, url.search);
+  assert.deepEqual(parsed, { bot: "bot 1", path: "inbox/图.png" });
+  assert.equal(parseLibraryShare("/api/plaza/bots/bot1/artifacts/content", "?path=outbox/a.md"), null);
+  assert.equal(parseLibraryShare("/library/share", "?bot=bot1&path=../secret"), null);
+  assert.equal(parseLibraryShare("/library/share", "?bot=bot1"), null);
 });

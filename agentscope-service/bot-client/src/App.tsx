@@ -1,6 +1,14 @@
 import { BotMemoryEvolutionPanel } from "./BotMemoryEvolutionPanel";
 import { SharedKnowledgeView } from "./SharedKnowledgeView";
 import { BotLibraryPanel } from "./BotLibraryPanel";
+import { LibraryShareView } from "./LibraryShareView";
+import {
+  parseLibraryShare,
+  readRememberedLibraryShare,
+  rememberLibraryShare,
+  shareLibraryPath,
+  type LibraryShareTarget,
+} from "./libraryHelpers";
 import { BotReferencesPanel } from "./BotReferencesPanel";
 import { ToolConfirmationCard, type ToolConfirmationBlock } from "./components/ToolConfirmationCard";
 import { ToolApprovalSettings } from "./components/ToolApprovalSettings";
@@ -322,6 +330,9 @@ export default function App() {
   const [home, setHome] = useState<any>(null);
   const [view, setView] = useState<View>({ kind: "plaza" });
   const [error, setError] = useState("");
+  const [libraryShare, setLibraryShare] = useState<LibraryShareTarget | null>(() =>
+    typeof window === "undefined" ? null : parseLibraryShare(window.location.pathname, window.location.search),
+  );
   const prevViewRef = useRef<View>(view);
 
   useEffect(() => {
@@ -408,6 +419,18 @@ export default function App() {
         const user = await api.completeSso(ticket);
         setToken(user.token);
       }
+      const fromUrl = parseLibraryShare(window.location.pathname, window.location.search);
+      if (fromUrl) {
+        rememberLibraryShare(fromUrl);
+        setLibraryShare(fromUrl);
+      } else if (ticket || ssoError) {
+        const remembered = readRememberedLibraryShare();
+        if (remembered) {
+          setLibraryShare(remembered);
+          const restored = shareLibraryPath(remembered.bot, remembered.path);
+          window.history.replaceState(null, '', restored);
+        }
+      }
       if (!getToken()) {
         if (ssoError) setError(ssoError);
         return;
@@ -460,6 +483,7 @@ export default function App() {
   }
   if (!ready) return <div className="login-wrap">加载中…</div>;
   if (!user) {
+    if (libraryShare) rememberLibraryShare(libraryShare);
     return (
       <>
         {!updateBannerDismissed ? (
@@ -487,6 +511,10 @@ export default function App() {
         ) : null}
       </>
     );
+  }
+
+  if (libraryShare) {
+    return <LibraryShareView target={libraryShare} />;
   }
 
   const showDetailDrawer = view.kind === "bot" || view.kind === "group";

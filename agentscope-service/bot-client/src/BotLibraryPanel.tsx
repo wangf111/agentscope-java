@@ -153,7 +153,7 @@ export function BotLibraryPanel({ agentId, sessionId, artifacts }: Props) {
       await navigator.clipboard.writeText(url);
       setNotice("已复制需登录的资料链接");
     } catch {
-      setError("复制失败，请手动复制地址栏接口链接");
+      setError("复制失败，请重试");
     }
   }
 
