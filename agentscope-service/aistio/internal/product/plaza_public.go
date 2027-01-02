@@ -82,6 +82,7 @@ func (s *Server) registerPlazaPublic(r gin.IRouter) {
 		p.POST("/schedules/preview", s.plazaPublicPreviewSchedule)
 		p.GET("/schedules/:id", s.plazaPublicGetSchedule)
 		p.PATCH("/schedules/:id", s.plazaPublicPatchSchedule)
+		p.PUT("/schedules/:id", s.plazaPublicPatchSchedule)
 		p.DELETE("/schedules/:id", s.plazaPublicDeleteSchedule)
 		p.POST("/schedules/:id/trigger", s.plazaPublicTriggerSchedule)
 		p.GET("/schedules/:id/runs", s.plazaPublicScheduleRuns)
