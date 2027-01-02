@@ -123,6 +123,11 @@ export async function startBridge(ctx: DshContext, raw: PluginConfig = {}): Prom
         )
     }
     if (shouldRegister && server) {
+        if (!/^https?:\/\/[^/]+/i.test(config.controlHttp)) {
+            throw new Error(
+                'controlHttp (or AISTIO_CONTROL_HTTP / BUILDER_CONTROL_URL) must be set explicitly to an http(s) URL',
+            )
+        }
         const baseUrl = config.publicBaseUrl || `http://127.0.0.1:${server.getPort()}`
         registration = new HttpSelfRegistration({
 			tenant: config.tenant,
@@ -147,6 +152,11 @@ export async function startBridge(ctx: DshContext, raw: PluginConfig = {}): Prom
 
     let grpc: GrpcTransport | undefined
     if (config.startGrpc && config.internalToken) {
+        if (!config.controlGrpc) {
+            throw new Error(
+                'controlGrpc (or AISTIO_CONTROL_GRPC) must be set explicitly when gRPC transport is enabled',
+            )
+        }
         grpc = new GrpcTransport({
 			tenant: config.tenant,
 			internalToken: config.internalToken,

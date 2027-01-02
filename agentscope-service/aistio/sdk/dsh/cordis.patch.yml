@@ -19,7 +19,6 @@
     - id: aistio
       name: '@agentscope/dsh-aistio'
       config:
-        controlHttp: http://localhost:8081
         contractPort: 18091
         agentName: deepseek-harness
         namespace: default

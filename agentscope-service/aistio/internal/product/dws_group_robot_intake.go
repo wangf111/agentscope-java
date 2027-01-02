@@ -10,6 +10,7 @@ import (
 	"io"
 	"log"
 	"net/http"
+	"net/url"
 	"os"
 	"strings"
 	"time"
@@ -67,12 +68,15 @@ func loadDWSGroupRobotIntakeConfig() (dwsGroupRobotIntakeConfig, bool) {
 		SchedulerURL:    strings.TrimSpace(os.Getenv("BUILDER_SCHEDULER_URL")),
 		InternalToken:   strings.TrimSpace(os.Getenv("BUILDER_INTERNAL_TOKEN")),
 	}
-	if cfg.SchedulerURL == "" {
-		cfg.SchedulerURL = "http://scheduler:8083"
-	}
 	if cfg.ChannelID == "" || cfg.ConversationID == "" || cfg.BotDisplayName == "" {
 		return cfg, false
 	}
+	validated, err := validateExplicitSchedulerURL(cfg.SchedulerURL)
+	if err != nil {
+		log.Printf("[dws-group-intake] disabled: %v", err)
+		return cfg, false
+	}
+	cfg.SchedulerURL = validated
 	return cfg, true
 }
 
@@ -182,13 +186,29 @@ func parseDWSGroupChatMessages(raw string) ([]dwsGroupChatMessage, error) {
 	return envelope.Messages, nil
 }
 
+func validateExplicitSchedulerURL(raw string) (string, error) {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return "", fmt.Errorf("BUILDER_SCHEDULER_URL must be set explicitly to an http(s) URL")
+	}
+	parsed, err := url.Parse(trimmed)
+	if err != nil || parsed.Host == "" || (parsed.Scheme != "http" && parsed.Scheme != "https") {
+		return "", fmt.Errorf("BUILDER_SCHEDULER_URL must be a valid http(s) URL")
+	}
+	return strings.TrimRight(trimmed, "/"), nil
+}
+
 func postDWSGroupRobotPayload(ctx context.Context, cfg dwsGroupRobotIntakeConfig, payload dwsGroupRobotPayload) error {
+	schedulerURL, err := validateExplicitSchedulerURL(cfg.SchedulerURL)
+	if err != nil {
+		return err
+	}
 	body, err := json.Marshal(payload)
 	if err != nil {
 		return err
 	}
-	url := strings.TrimRight(cfg.SchedulerURL, "/") + "/api/internal/channels/dingtalk/user-group"
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, url, bytes.NewReader(body))
+	targetURL := schedulerURL + "/api/internal/channels/dingtalk/user-group"
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, targetURL, bytes.NewReader(body))
 	if err != nil {
 		return err
 	}
@@ -219,9 +239,12 @@ func (s *Server) startDWSGroupRobotIntake(ownerID, profile string, dirs dwsavata
 		OwnerOpenID:   strings.TrimSpace(acct.OpenDingTalkID),
 		OwnerStaffID:  strings.TrimSpace(acct.DingTalkUserID),
 	}
-	if cfg.SchedulerURL == "" {
-		cfg.SchedulerURL = "http://scheduler:8083"
+	validated, err := validateExplicitSchedulerURL(cfg.SchedulerURL)
+	if err != nil {
+		log.Printf("[dws-group-intake] skipped for owner=%s: %v", ownerID, err)
+		return
 	}
+	cfg.SchedulerURL = validated
 	s.stopDWSGroupRobotIntake(ownerID)
 
 	ctx, cancel := context.WithCancel(context.Background())

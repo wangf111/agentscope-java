@@ -20,6 +20,7 @@ import (
 	"flag"
 	"fmt"
 	"log/slog"
+	"net/url"
 	"os"
 	"os/exec"
 	"os/signal"
@@ -62,7 +63,7 @@ func main() {
 		heartbeatInterval time.Duration
 		leaseTTL          time.Duration
 	)
-	flag.StringVar(&controlPlane, "control-plane", envOr("AISTIO_CONTROL_PLANE", "http://127.0.0.1:8080"), "aistiod base URL")
+	flag.StringVar(&controlPlane, "control-plane", envOr("AISTIO_CONTROL_PLANE", ""), "aistiod base URL (required; or set AISTIO_CONTROL_PLANE)")
 	flag.StringVar(&internalToken, "internal-token", envOr("AISTIO_INTERNAL_TOKEN", ""), "runtime host internal token")
 	flag.StringVar(&tenant, "tenant", envOr("AISTIO_TENANT", "default"), "tenant")
 	flag.StringVar(&namespace, "namespace", envOr("AISTIO_NAMESPACE", "default"), "namespace")
@@ -85,6 +86,11 @@ func main() {
 	flag.DurationVar(&leaseTTL, "lease-ttl", 60*time.Second, "execution lease TTL")
 	flag.Parse()
 	var err error
+	controlPlane, err = requireExplicitControlPlaneURL(controlPlane)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(2)
+	}
 	hostKey, err = runtimehost.ResolveHostKey(hostKey, stateRoot)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)
@@ -239,6 +245,18 @@ func configuredProviders(names, codexBinary, claudeBinary, qoderBinary, qwenPawB
 		return nil, fmt.Errorf("at least one runtime provider is required")
 	}
 	return providers, nil
+}
+
+func requireExplicitControlPlaneURL(raw string) (string, error) {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return "", fmt.Errorf("--control-plane (or AISTIO_CONTROL_PLANE) must be set explicitly to an http(s) URL")
+	}
+	parsed, err := url.Parse(trimmed)
+	if err != nil || parsed.Host == "" || (parsed.Scheme != "http" && parsed.Scheme != "https") {
+		return "", fmt.Errorf("invalid --control-plane URL %q: must be an http(s) URL", trimmed)
+	}
+	return strings.TrimRight(trimmed, "/"), nil
 }
 
 func envOr(key, fallback string) string {

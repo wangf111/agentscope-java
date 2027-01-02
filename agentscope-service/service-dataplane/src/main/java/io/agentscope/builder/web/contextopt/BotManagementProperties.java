@@ -1,5 +1,6 @@
 package io.agentscope.builder.web.contextopt;
 
+import io.agentscope.builder.web.config.ExplicitEndpointValidation;
 import java.net.URI;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
@@ -10,14 +11,11 @@ import org.springframework.stereotype.Component;
  * ({@code builder.dataplane.bot-management.*}).
  *
  * <p>Adapter URL resolution order: explicit {@code adapter-url} /
- * {@code BUILDER_BOT_MANAGEMENT_ADAPTER_URL}, then the origin of {@code PLAZA_BOT_COMM_MCP_URL}
- * (same path the built-in bot-comm MCP already uses), then {@code http://127.0.0.1:52775}
- * (host-network deployments where the adapter listens on loopback).
+ * {@code BUILDER_BOT_MANAGEMENT_ADAPTER_URL}, then the origin of {@code PLAZA_BOT_COMM_MCP_URL}.
+ * There is no default fallback; when enabled, an explicit http(s) URL must be configured.
  */
 @Component
 public class BotManagementProperties {
-
-    public static final String DEFAULT_ADAPTER_URL = "http://control:8081";
 
     private final boolean enabled;
     private final String adapterUrl;
@@ -30,12 +28,20 @@ public class BotManagementProperties {
                     String adapterUrl,
             @Value("${PLAZA_BOT_COMM_MCP_URL:}") String botCommMcpUrl) {
         this.enabled = enabled;
-        this.adapterUrl = resolveAdapterUrl(adapterUrl, botCommMcpUrl);
+        String resolved = resolveAdapterUrl(adapterUrl, botCommMcpUrl);
+        this.adapterUrl =
+                enabled
+                        ? ExplicitEndpointValidation.requireHttpUrl(
+                                "builder.dataplane.bot-management.adapter-url"
+                                        + " (BUILDER_BOT_MANAGEMENT_ADAPTER_URL or"
+                                        + " PLAZA_BOT_COMM_MCP_URL)",
+                                resolved)
+                        : resolved;
     }
 
     BotManagementProperties(boolean enabled, String adapterUrl) {
         this.enabled = enabled;
-        this.adapterUrl = adapterUrl;
+        this.adapterUrl = adapterUrl == null ? "" : stripTrailingSlash(adapterUrl.trim());
     }
 
     public boolean isEnabled() {
@@ -51,7 +57,7 @@ public class BotManagementProperties {
             return stripTrailingSlash(explicit.trim());
         }
         String origin = originOf(botCommMcpUrl);
-        return origin != null ? origin : DEFAULT_ADAPTER_URL;
+        return origin != null ? origin : "";
     }
 
     static String originOf(String url) {

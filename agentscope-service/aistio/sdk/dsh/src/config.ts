@@ -59,8 +59,7 @@ export function resolveConfig(raw: PluginConfig = {}): ResolvedConfig {
         raw.controlHttp,
         env('AISTIO_CONTROL_HTTP'),
         env('BUILDER_CONTROL_URL'),
-        'http://localhost:8081',
-    ).replace(/\/$/, '')
+    ).replace(/\/+$/, '')
     return {
 		tenant: firstNonBlank(raw.tenant, env('AISTIO_TENANT'), 'default'),
         controlHttp,
@@ -91,7 +90,6 @@ export function resolveConfig(raw: PluginConfig = {}): ResolvedConfig {
         controlGrpc: firstNonBlank(
             raw.controlGrpc,
             env('AISTIO_CONTROL_GRPC'),
-            'localhost:15010',
         ),
         startGrpc: parseBool(
             raw.startGrpc,

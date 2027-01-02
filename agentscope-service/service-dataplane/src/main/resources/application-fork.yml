@@ -9,4 +9,4 @@ fork:
   sandbox:
     backend: ${BUILDER_SANDBOX_BACKEND:}
     docker-image: ${BUILDER_DOCKER_SANDBOX_IMAGE:agentscope-python-sandbox:local}
-    docker-volume: ${BUILDER_DOCKER_SANDBOX_VOLUME:agentscope-service_data-workspaces}
+    docker-volume: ${BUILDER_DOCKER_SANDBOX_VOLUME:}

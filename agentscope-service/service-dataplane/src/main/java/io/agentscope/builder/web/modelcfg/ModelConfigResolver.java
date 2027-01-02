@@ -18,6 +18,7 @@ package io.agentscope.builder.web.modelcfg;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import io.agentscope.builder.web.auth.InternalTokenAuthFilter;
+import io.agentscope.builder.web.config.ExplicitEndpointValidation;
 import java.net.Inet4Address;
 import java.net.InetAddress;
 import java.net.URI;
@@ -54,10 +55,15 @@ public class ModelConfigResolver {
 
     @Autowired
     public ModelConfigResolver(
-            @Value("${builder.control-plane-url:http://localhost:8081}") String controlPlaneUrl,
+            @Value("${builder.control-plane-url:}") String controlPlaneUrl,
             @Value("${builder.internal-token:${BUILDER_INTERNAL_TOKEN:}}") String internalToken,
             ObjectMapper objectMapper) {
-        this(controlPlaneUrl, internalToken, objectMapper, DEFAULT_TIMEOUT);
+        this(
+                ExplicitEndpointValidation.requireHttpUrl(
+                        "builder.control-plane-url (BUILDER_CONTROL_URL)", controlPlaneUrl),
+                internalToken,
+                objectMapper,
+                DEFAULT_TIMEOUT);
     }
 
     public ModelConfigResolver(

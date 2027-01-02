@@ -52,7 +52,7 @@ test('resolveConfig uses plugin fields over env', () => {
     assert.equal(config.agentName, 'from-plugin')
     assert.equal(config.controlHttp, 'http://cp:8081')
     assert.equal(config.contractPort, 18091)
-    assert.equal(config.controlGrpc, 'localhost:15010')
+    assert.equal(config.controlGrpc, '')
 })
 
 test('resolveConfig allows observation-only mode when token is blank', () => {
@@ -60,5 +60,6 @@ test('resolveConfig allows observation-only mode when token is blank', () => {
     setEnv('AISTIO_INTERNAL_TOKEN', undefined)
     const config = resolveConfig({ agentName: 'dsh' })
     assert.equal(config.internalToken, '')
+    assert.equal(config.controlHttp, '')
 	assert.equal(config.startGrpc, false)
 })

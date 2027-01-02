@@ -17,7 +17,7 @@ spring:
   # must be accessed via ControlPlaneClient, never by SELECT.
   # --------------------------------------------------------------------------
   datasource:
-    url: ${BUILDER_DB_URL:jdbc:postgresql://localhost:5432/builder?currentSchema=dp}
+    url: ${BUILDER_DB_URL:}
     driver-class-name: ${BUILDER_DB_DRIVER:org.postgresql.Driver}
     username: ${BUILDER_DB_USER:builder}
     password: ${BUILDER_DB_PASSWORD:builder}
@@ -70,7 +70,7 @@ builder:
   internal-token: ${BUILDER_INTERNAL_TOKEN:}
 
   # Control plane (aistiod) base URL for session/environment resolve APIs.
-  control-plane-url: ${BUILDER_CONTROL_URL:http://localhost:8081}
+  control-plane-url: ${BUILDER_CONTROL_URL:}
 
   # aistio data-plane contract + optional Operate self-registration.
   # Off by default: this process hosts Managed agent runs; it is not an agent itself.

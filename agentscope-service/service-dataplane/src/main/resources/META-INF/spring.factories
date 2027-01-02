@@ -1,2 +1,3 @@
 org.springframework.context.ApplicationContextInitializer=\
+io.agentscope.builder.web.config.DataPlaneEndpointInitializer,\
 io.agentscope.builder.web.config.ForkOpenAiModelInitializer

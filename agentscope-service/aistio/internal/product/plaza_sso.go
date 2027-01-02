@@ -4,6 +4,7 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"net/url"
@@ -25,11 +26,16 @@ func plazaSSOConfigured() bool {
 	return strings.TrimSpace(os.Getenv("OAUTH2_UMS_CLIENT_ID")) != "" && strings.TrimSpace(os.Getenv("OAUTH2_UMS_CLIENT_SECRET")) != ""
 }
 
-func plazaSSOPublicBase() string {
-	if v := strings.TrimSpace(os.Getenv("BOT_PUBLIC_BASE")); v != "" {
-		return strings.TrimRight(v, "/")
+func requirePlazaSSOPublicBase() (string, error) {
+	raw := strings.TrimSpace(os.Getenv("BOT_PUBLIC_BASE"))
+	if raw == "" {
+		return "", fmt.Errorf("BOT_PUBLIC_BASE must be set explicitly to an http(s) URL when SSO is enabled")
 	}
-	return "http://localhost:52774"
+	parsed, err := url.Parse(raw)
+	if err != nil || parsed.Host == "" || (parsed.Scheme != "http" && parsed.Scheme != "https") {
+		return "", fmt.Errorf("BOT_PUBLIC_BASE must be a valid http(s) URL")
+	}
+	return strings.TrimRight(raw, "/"), nil
 }
 
 func plazaRand() string {
@@ -47,8 +53,13 @@ func (s *Server) plazaPublicSSOStart(c *gin.Context) {
 	ssoMu.Lock()
 	ssoStates[state] = time.Now().Add(10 * time.Minute)
 	ssoMu.Unlock()
+	publicBase, err := requirePlazaSSOPublicBase()
+	if err != nil {
+		plazaFail(c, 500, err.Error())
+		return
+	}
 	authURI := envOr("OAUTH2_UMS_AUTHORIZATION_URI", "https://testbgi-iam.genomics.cn/esc-sso/oauth2.0/authorize")
-	redirectURI := envOr("OAUTH2_UMS_REDIRECT_URI", plazaSSOPublicBase()+"/api/plaza/auth/sso/callback")
+	redirectURI := envOr("OAUTH2_UMS_REDIRECT_URI", publicBase+"/api/plaza/auth/sso/callback")
 	q := url.Values{}
 	q.Set("response_type", "code")
 	q.Set("client_id", os.Getenv("OAUTH2_UMS_CLIENT_ID"))
@@ -58,7 +69,12 @@ func (s *Server) plazaPublicSSOStart(c *gin.Context) {
 }
 
 func (s *Server) plazaPublicSSOCallback(c *gin.Context) {
-	home := plazaSSOPublicBase() + "/"
+	publicBase, err := requirePlazaSSOPublicBase()
+	if err != nil {
+		plazaFail(c, 500, err.Error())
+		return
+	}
+	home := publicBase + "/"
 	code := c.Query("code")
 	state := c.Query("state")
 	ssoMu.Lock()
@@ -70,7 +86,7 @@ func (s *Server) plazaPublicSSOCallback(c *gin.Context) {
 		return
 	}
 	tokenURI := envOr("OAUTH2_UMS_TOKEN_URI", "https://testbgi-iam.genomics.cn/esc-sso/oauth2.0/accessToken")
-	redirectURI := envOr("OAUTH2_UMS_REDIRECT_URI", plazaSSOPublicBase()+"/api/plaza/auth/sso/callback")
+	redirectURI := envOr("OAUTH2_UMS_REDIRECT_URI", publicBase+"/api/plaza/auth/sso/callback")
 	form := url.Values{}
 	form.Set("grant_type", "authorization_code")
 	form.Set("client_id", os.Getenv("OAUTH2_UMS_CLIENT_ID"))

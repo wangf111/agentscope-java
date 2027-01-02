@@ -37,7 +37,7 @@ func defaultAPIEndpoint() string {
 			return strings.TrimRight(value, "/")
 		}
 	}
-	return "http://localhost:8080"
+	return ""
 }
 
 func main() {
@@ -51,7 +51,7 @@ func main() {
 		Long:  commandName + " manages AgentScope agents, collaboration resources, and local runtimes.",
 	}
 
-	rootCmd.PersistentFlags().StringVar(&apiEndpoint, "api-endpoint", defaultAPIEndpoint(), "Control plane REST API endpoint")
+	rootCmd.PersistentFlags().StringVar(&apiEndpoint, "api-endpoint", defaultAPIEndpoint(), "Control plane REST API endpoint (required; or set AGENTSCOPE_CONTROL_PLANE / AISTIO_CONTROL_PLANE)")
 	rootCmd.PersistentFlags().StringVar(&apiToken, "api-token", os.Getenv("AGENTSCOPE_API_TOKEN"), "Bearer token for API authentication")
 	rootCmd.PersistentFlags().StringVar(&tenant, "tenant", "default", "Collaboration tenant")
 	rootCmd.PersistentFlags().StringVarP(&namespace, "namespace", "n", "default", "Kubernetes namespace")

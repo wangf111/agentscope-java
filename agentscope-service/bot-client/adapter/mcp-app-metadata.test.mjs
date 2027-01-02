@@ -71,6 +71,7 @@ test("annotates historical and new tool calls only when the MCP definition decla
 test("sessions without MCP servers and conversations without tools add no metadata", async () => {
   let calls = 0;
   const enrich = createMcpAppMetadataEnricher({
+    baseUrl: () => "http://dataplane.test",
     fetchImpl: async () => {
       calls++;
       return new Response(JSON.stringify({ servers: [] }), { status: 200 });
@@ -90,6 +91,7 @@ test("metadata lookup failures leave the conversation unchanged and retry later"
     let clock = 0;
     let calls = 0;
     const enrich = createMcpAppMetadataEnricher({
+      baseUrl: () => "http://dataplane.test",
       now: () => clock,
       fetchImpl: async () => {
         calls++;

@@ -40,6 +40,8 @@ import reactor.core.publisher.Flux;
         properties = {
             "builder.jwt.secret=test-jwt-secret-must-be-at-least-32-characters-long",
             "builder.internal-token=test-internal-token-must-be-at-least-32-chars",
+            "builder.control-plane-url=http://control.test:8081",
+            "builder.dataplane.bot-management.adapter-url=http://control.test:8081",
             "builder.dataplane.register-enabled=false",
             "builder.workspace=${java.io.tmpdir}/agentscope-builder-data-ctx",
             "builder.dashscope.api-key=",

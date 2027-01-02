@@ -70,3 +70,25 @@ test('startBridge serves health and info without registering when token is blank
         await handle.close()
     }
 })
+
+test('startBridge rejects missing controlHttp when registration is enabled with token', async () => {
+    const ctx: DshContext = {
+        sessions: { list: () => [], get: () => undefined },
+        agents: { list: () => [], get: () => undefined, roots: () => [] },
+        on() {
+            return () => undefined
+        },
+    }
+    await assert.rejects(
+        () =>
+            startBridge(ctx, {
+                internalToken: 'test-token-123456',
+                startHttpRegister: true,
+                startGrpc: false,
+                contractHost: '127.0.0.1',
+                contractPort: 0,
+                agentName: 'deepseek-harness',
+            }),
+        /controlHttp/,
+    )
+})

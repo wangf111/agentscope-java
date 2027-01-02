@@ -126,7 +126,8 @@ export async function startEmbeddedServer({
   let adapterPort = proxyPort || 0;
   let adapterReady = Boolean(proxyPort);
 
-  if (startAdapter && adapterEntry && fs.existsSync(adapterEntry)) {
+  const explicitBackendUrl = String(backendServiceUrl || "").trim();
+  if (startAdapter && adapterEntry && fs.existsSync(adapterEntry) && explicitBackendUrl) {
     adapterPort = await findFreePort("127.0.0.1");
     const childEnv = {
       ...process.env,
@@ -134,7 +135,7 @@ export async function startEmbeddedServer({
       ELECTRON_RUN_AS_NODE: "1",
       BOT_ADAPTER_PORT: String(adapterPort),
       ...(dataDir ? { BOT_DATA_DIR: dataDir } : {}),
-      ...(backendServiceUrl ? { JAVA_BASE: backendServiceUrl } : {}),
+      JAVA_BASE: explicitBackendUrl,
     };
     adapterChild = spawn(nodeExecPath, [adapterEntry], {
       env: childEnv,

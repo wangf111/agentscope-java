@@ -46,8 +46,8 @@ if [ -f "$ENV_FILE" ]; then
     done < "$ENV_FILE"
 fi
 
-ADAPTER_PORT="${BOT_ADAPTER_PORT:-52775}"
-UI_PORT="${BOT_UI_PORT:-52774}"
+ADAPTER_PORT="${BOT_ADAPTER_PORT:-}"
+UI_PORT="${BOT_UI_PORT:-}"
 UI_HOST="${BOT_UI_HOST:-127.0.0.1}"
 UI_MODE="${BOT_UI_MODE:-dev}"
 START_TIMEOUT="${BOT_CLIENT_START_TIMEOUT:-60}"
@@ -323,6 +323,36 @@ case "$TARGET" in
     adapter|ui) COMPS="$TARGET" ;;
     *) err "unknown target '$TARGET' (expected all|adapter|ui)"; exit 2 ;;
 esac
+
+# Validate required explicit ports and upstream URLs before any process action.
+for c in $COMPS; do
+    if [ "$c" = "adapter" ]; then
+        if [ -z "$ADAPTER_PORT" ] || ! [[ "$ADAPTER_PORT" =~ ^[0-9]+$ ]]; then
+            err "BOT_ADAPTER_PORT must be set explicitly (via env or ENV_FILE); refusing to fall back to default live port."
+            usage
+            exit 2
+        fi
+        if [ "$ACTION" = "start" ] || [ "$ACTION" = "restart" ]; then
+            if [ -z "${JAVA_BASE:-}" ] || ! [[ "${JAVA_BASE}" =~ ^https?:// ]]; then
+                err "JAVA_BASE must be set explicitly to an http(s) URL before starting adapter."
+                exit 2
+            fi
+        fi
+    fi
+    if [ "$c" = "ui" ]; then
+        if [ -z "$UI_PORT" ] || ! [[ "$UI_PORT" =~ ^[0-9]+$ ]]; then
+            err "BOT_UI_PORT must be set explicitly (via env or ENV_FILE); refusing to fall back to default live port."
+            usage
+            exit 2
+        fi
+        if { [ "$ACTION" = "start" ] || [ "$ACTION" = "restart" ]; } && [ "$UI_MODE" = "dev" ]; then
+            if [ -z "${JAVA_BASE:-}" ] || ! [[ "${JAVA_BASE}" =~ ^https?:// ]]; then
+                err "JAVA_BASE must be set explicitly to an http(s) URL before starting UI dev server."
+                exit 2
+            fi
+        fi
+    fi
+done
 
 rc=0
 case "$ACTION" in

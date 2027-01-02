@@ -137,18 +137,24 @@ public class SchedulerConfig {
     @Bean
     @Qualifier("controlPlaneWebClient")
     public WebClient controlPlaneWebClient(
-            @Value("${builder.control-plane-url:http://localhost:8081}") String baseUrl,
+            @Value("${builder.control-plane-url:}") String baseUrl,
             @Value("${builder.internal-token:${BUILDER_INTERNAL_TOKEN:}}") String internalToken) {
-        return internalClient(baseUrl, internalToken);
+        return internalClient(
+                ExplicitEndpointValidation.requireHttpUrl(
+                        "builder.control-plane-url (BUILDER_CONTROL_URL)", baseUrl),
+                internalToken);
     }
 
     /** HTTP client for the data plane, pre-authenticated with the internal token. */
     @Bean
     @Qualifier("dataPlaneWebClient")
     public WebClient dataPlaneWebClient(
-            @Value("${builder.data-plane-url:http://localhost:8082}") String baseUrl,
+            @Value("${builder.data-plane-url:}") String baseUrl,
             @Value("${builder.internal-token:${BUILDER_INTERNAL_TOKEN:}}") String internalToken) {
-        return internalClient(baseUrl, internalToken);
+        return internalClient(
+                ExplicitEndpointValidation.requireHttpUrl(
+                        "builder.data-plane-url (BUILDER_DATA_URL)", baseUrl),
+                internalToken);
     }
 
     private static final int DATA_PLANE_BUFFER_BYTES = 8 * 1024 * 1024;

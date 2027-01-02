@@ -190,7 +190,7 @@ func connectCmd() *cobra.Command {
 			return startLocalRuntime(cmd, &config, foreground)
 		},
 	}
-	cmd.Flags().StringVar(&server, "server", "", "AgentScope control-plane URL (auto-detected locally when omitted)")
+	cmd.Flags().StringVar(&server, "server", "", "AgentScope control-plane URL (required; or set AGENTSCOPE_SERVER / AISTIO_CONTROL_PLANE)")
 	cmd.Flags().StringVar(&enrollmentToken, "enrollment-token", "", "Short-lived scoped enrollment token (prefer AGENTSCOPE_ENROLLMENT_TOKEN)")
 	cmd.Flags().StringVar(&credential, "token", "", "Existing Runtime Host credential (prefer AGENTSCOPE_RUNTIME_TOKEN)")
 	cmd.Flags().StringVar(&username, "username", os.Getenv("AGENTSCOPE_USERNAME"), "AgentScope username for interactive connection")
@@ -205,28 +205,12 @@ func connectCmd() *cobra.Command {
 	return cmd
 }
 
-func resolveControlPlane(ctx context.Context, configured string) (string, error) {
+func resolveControlPlane(_ context.Context, configured string) (string, error) {
 	configured = firstNonBlank(configured, os.Getenv("AGENTSCOPE_SERVER"), os.Getenv("AISTIO_CONTROL_PLANE"))
-	if configured != "" {
-		return validateControlPlane(configured)
+	if configured == "" {
+		return "", fmt.Errorf("AgentScope control-plane URL must be set explicitly via `agentscope connect SERVER`, --server, AGENTSCOPE_SERVER, or AISTIO_CONTROL_PLANE")
 	}
-	for _, candidate := range []string{
-		"http://127.0.0.1:18080",
-		"http://127.0.0.1:8080",
-		"http://127.0.0.1:8081",
-	} {
-		probeCtx, cancel := context.WithTimeout(ctx, 800*time.Millisecond)
-		req, _ := http.NewRequestWithContext(probeCtx, http.MethodGet, candidate+"/healthz", nil)
-		response, err := http.DefaultClient.Do(req)
-		cancel()
-		if err == nil {
-			_ = response.Body.Close()
-			if response.StatusCode >= 200 && response.StatusCode < 300 {
-				return candidate, nil
-			}
-		}
-	}
-	return "", fmt.Errorf("cannot discover an AgentScope server; pass it to `agentscope connect SERVER`")
+	return validateControlPlane(configured)
 }
 
 func validateControlPlane(value string) (string, error) {

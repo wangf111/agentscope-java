@@ -15,6 +15,7 @@
  */
 package io.agentscope.builder.web.managed;
 
+import io.agentscope.builder.web.config.ExplicitEndpointValidation;
 import io.agentscope.harness.agent.HarnessAgent;
 import io.agentscope.harness.agent.IsolationScope;
 import io.agentscope.harness.agent.sandbox.impl.docker.DockerFilesystemSpec;
@@ -33,9 +34,6 @@ import java.util.Map;
 public final class ForkDockerSandboxSupport {
 
     public static final String DEFAULT_IMAGE = "agentscope-python-sandbox:local";
-    public static final String DEFAULT_VOLUME = "agentscope-service_data-workspaces";
-    public static final String DEFAULT_NETWORK = "agentscope-service_default";
-    public static final String DEFAULT_TOOL_PROXY_URL = "http://data:8082";
 
     private ForkDockerSandboxSupport() {}
 
@@ -96,6 +94,18 @@ public final class ForkDockerSandboxSupport {
                 scope = IsolationScope.SESSION;
             }
         }
+        String volume =
+                ExplicitEndpointValidation.requireNonBlank(
+                        "BUILDER_DOCKER_SANDBOX_VOLUME (or environment config volume)",
+                        firstNonBlank(
+                                stringConfig(config, "volume"),
+                                System.getenv("BUILDER_DOCKER_SANDBOX_VOLUME")));
+        String proxyUrl =
+                ExplicitEndpointValidation.requireHttpUrl(
+                        "BUILDER_SANDBOX_TOOL_PROXY_URL (or environment config toolProxyUrl)",
+                        firstNonBlank(
+                                stringConfig(config, "toolProxyUrl"),
+                                System.getenv("BUILDER_SANDBOX_TOOL_PROXY_URL")));
         DockerFilesystemSpec spec =
                 buildSpec(
                         workspace,
@@ -104,18 +114,9 @@ public final class ForkDockerSandboxSupport {
                                 stringConfig(config, "image"),
                                 System.getenv("BUILDER_DOCKER_SANDBOX_IMAGE"),
                                 DEFAULT_IMAGE),
-                        firstNonBlank(
-                                stringConfig(config, "volume"),
-                                System.getenv("BUILDER_DOCKER_SANDBOX_VOLUME"),
-                                DEFAULT_VOLUME),
+                        volume,
                         scope);
-        attachToolProxy(
-                spec,
-                firstNonBlank(
-                        stringConfig(config, "toolProxyUrl"),
-                        System.getenv("BUILDER_SANDBOX_TOOL_PROXY_URL"),
-                        DEFAULT_TOOL_PROXY_URL),
-                sandboxToolToken);
+        attachToolProxy(spec, proxyUrl, sandboxToolToken);
         builder.filesystem(spec);
     }
 
@@ -152,11 +153,13 @@ public final class ForkDockerSandboxSupport {
             }
         }
         spec.isolationScope(scope == null ? IsolationScope.SESSION : scope);
-        spec.network(
-                firstNonBlank(
-                        stringConfig(config, "network"),
-                        System.getenv("BUILDER_DOCKER_SANDBOX_NETWORK"),
-                        DEFAULT_NETWORK));
+        String network =
+                ExplicitEndpointValidation.requireNonBlank(
+                        "BUILDER_DOCKER_SANDBOX_NETWORK (or environment config network)",
+                        firstNonBlank(
+                                stringConfig(config, "network"),
+                                System.getenv("BUILDER_DOCKER_SANDBOX_NETWORK")));
+        spec.network(network);
         return spec;
     }
 
@@ -164,7 +167,10 @@ public final class ForkDockerSandboxSupport {
         if (spec == null) {
             return;
         }
-        String url = firstNonBlank(proxyUrl, DEFAULT_TOOL_PROXY_URL);
+        String url =
+                ExplicitEndpointValidation.requireHttpUrl(
+                        "BUILDER_SANDBOX_TOOL_PROXY_URL (or environment config toolProxyUrl)",
+                        proxyUrl);
         spec.additionalRunArgs("-e", "AGENTSCOPE_TOOL_PROXY_URL=" + url);
         if (token != null && !token.isBlank()) {
             spec.additionalRunArgs("-e", "AGENTSCOPE_TOOL_TOKEN=" + token);

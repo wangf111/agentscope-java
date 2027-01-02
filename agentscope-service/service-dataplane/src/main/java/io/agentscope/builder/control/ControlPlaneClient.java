@@ -20,6 +20,7 @@ import com.fasterxml.jackson.databind.DeserializationFeature;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import io.agentscope.builder.web.auth.InternalTokenAuthFilter;
 import io.agentscope.builder.web.catalog.spec.AgentSpecTypes.McpServerSpec;
+import io.agentscope.builder.web.config.ExplicitEndpointValidation;
 import io.agentscope.builder.web.managed.EnvironmentDto;
 import io.agentscope.builder.web.managed.SessionEventDto;
 import java.util.LinkedHashMap;
@@ -67,10 +68,12 @@ public class ControlPlaneClient {
             new ConcurrentHashMap<>();
 
     public ControlPlaneClient(
-            @Value("${builder.control-plane-url:http://localhost:8081}") String controlPlaneUrl,
+            @Value("${builder.control-plane-url:}") String controlPlaneUrl,
             @Value("${builder.internal-token:${BUILDER_INTERNAL_TOKEN:}}") String internalToken,
             ObjectMapper objectMapper) {
-        this.controlPlaneUrl = controlPlaneUrl.replaceAll("/+$", "");
+        this.controlPlaneUrl =
+                ExplicitEndpointValidation.requireHttpUrl(
+                        "builder.control-plane-url (BUILDER_CONTROL_URL)", controlPlaneUrl);
         this.webClient =
                 WebClient.builder()
                         .baseUrl(this.controlPlaneUrl)

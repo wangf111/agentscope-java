@@ -155,6 +155,9 @@ import { handleInternalCredentialFormRoute, handleCredentialFormBrowserRoute } f
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(__dirname, "..");
+// Validate required upstream endpoints before opening local store or PostgreSQL migrations.
+resolveGatewayBase();
+resolveControlPlaneBase();
 const templatesKbControl = createTemplatesKbControlClient();
 const dingtalkBriefingControl = createDingtalkBriefingControlClient();
 const dwsAvatarControl = createDwsAvatarControlClient();

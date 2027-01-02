@@ -95,7 +95,12 @@ class BotManagementToolsTest {
                 "http://host.docker.internal:52775",
                 BotManagementProperties.resolveAdapterUrl(
                         "", "http://host.docker.internal:52775/mcp/bot-comm"));
-        assertEquals("http://127.0.0.1:52775", BotManagementProperties.resolveAdapterUrl("", ""));
+        assertEquals("", BotManagementProperties.resolveAdapterUrl("", ""));
+        org.junit.jupiter.api.Assertions.assertThrows(
+                IllegalStateException.class, () -> new BotManagementProperties(true, "", ""));
+        BotManagementProperties disabledNoUrl = new BotManagementProperties(false, "", "");
+        assertFalse(disabledNoUrl.isEnabled());
+        assertEquals("", disabledNoUrl.getAdapterUrl());
     }
 
     @Test
