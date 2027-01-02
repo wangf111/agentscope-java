@@ -1250,13 +1250,19 @@ func (s *Server) plazaDWSListDrafts(c *gin.Context) {
 }
 
 func buildDWSSendMessageRequest(triggerSource, convID, senderOpenID, senderUserID, content, idemKey string) dwsavatar.SendMessageRequest {
+	isGroup := triggerSource == dwsavatar.TriggerAtMe
+	var atOpenIDs []string
+	if isGroup && strings.TrimSpace(senderOpenID) != "" {
+		atOpenIDs = []string{strings.TrimSpace(senderOpenID)}
+	}
 	return dwsavatar.SendMessageRequest{
 		ConversationID:       convID,
 		TargetOpenDingTalkID: senderOpenID,
 		TargetUserID:         senderUserID,
-		IsGroup:              triggerSource == dwsavatar.TriggerAtMe,
+		IsGroup:              isGroup,
 		Content:              content,
 		IdempotencyKey:       idemKey,
+		AtOpenDingTalkIDs:    atOpenIDs,
 	}
 }
 

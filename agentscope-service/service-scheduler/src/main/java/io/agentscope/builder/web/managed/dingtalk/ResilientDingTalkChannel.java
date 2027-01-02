@@ -16,6 +16,9 @@
 package io.agentscope.builder.web.managed.dingtalk;
 
 import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import io.agentscope.builder.web.managed.ChannelProgressConfig;
+import io.agentscope.builder.web.managed.DingTalkAiCardClient;
 import io.agentscope.core.message.Msg;
 import io.agentscope.extensions.channel.common.BotLoopGuard;
 import io.agentscope.extensions.channel.common.IdempotencyStore;
@@ -61,6 +64,7 @@ public final class ResilientDingTalkChannel implements Channel, ChannelRuntimeHe
     private final DingTalkChannelProperties properties;
     private final DingTalkOutboundClient outboundClient;
     private final DingTalkGroupQuoteReply quoteReply;
+    private final DingTalkReplyContextStore replyContextStore;
     private final DingTalkThinkingEmotion thinkingEmotion;
     private final DingTalkInboundMapper mapper;
     private final InboundEventDeduplicator idempotency;
@@ -78,6 +82,7 @@ public final class ResilientDingTalkChannel implements Channel, ChannelRuntimeHe
             DingTalkChannelProperties properties,
             DingTalkOutboundClient outboundClient,
             DingTalkGroupQuoteReply quoteReply,
+            DingTalkReplyContextStore replyContextStore,
             DingTalkThinkingEmotion thinkingEmotion,
             DingTalkInboundMapper mapper,
             InboundEventDeduplicator idempotency,
@@ -90,6 +95,7 @@ public final class ResilientDingTalkChannel implements Channel, ChannelRuntimeHe
         this.properties = properties;
         this.outboundClient = outboundClient;
         this.quoteReply = quoteReply;
+        this.replyContextStore = replyContextStore;
         this.thinkingEmotion = thinkingEmotion;
         this.mapper = mapper;
         this.idempotency = idempotency;
@@ -133,6 +139,7 @@ public final class ResilientDingTalkChannel implements Channel, ChannelRuntimeHe
                     null,
                     null,
                     null,
+                    null,
                     idempotency,
                     null,
                     null,
@@ -146,8 +153,21 @@ public final class ResilientDingTalkChannel implements Channel, ChannelRuntimeHe
                         new InMemoryAccessTokenStore());
         DingTalkOutboundClient outbound =
                 new DingTalkOutboundClient(props.apiBase(), tokenProvider, props.robotCode());
+        DingTalkReplyContextStore replyContextStore =
+                new DingTalkReplyContextStore(
+                        DingTalkReplyContextStore.isLoopbackApiBase(props.apiBase()));
+        DingTalkWebhookReplyClient webhookReplyClient = new DingTalkWebhookReplyClient();
+        ChannelProgressConfig progressConfig = ChannelProgressConfig.fromProperties(rawProperties);
+        DingTalkAiCardClient aiCardClient = new DingTalkAiCardClient(new ObjectMapper());
         DingTalkGroupQuoteReply quoteReply =
-                new DingTalkGroupQuoteReply(props.apiBase(), tokenProvider, props.robotCode());
+                new DingTalkGroupQuoteReply(
+                        props.apiBase(),
+                        tokenProvider,
+                        props.robotCode(),
+                        webhookReplyClient,
+                        replyContextStore,
+                        aiCardClient,
+                        progressConfig);
         DingTalkThinkingEmotion thinkingEmotion =
                 new DingTalkThinkingEmotion(props.apiBase(), tokenProvider, props.robotCode());
         DingTalkInboundMapper mapper = new DingTalkInboundMapper(channelId, props.appKey());
@@ -167,6 +187,7 @@ public final class ResilientDingTalkChannel implements Channel, ChannelRuntimeHe
                         props,
                         outbound,
                         quoteReply,
+                        replyContextStore,
                         thinkingEmotion,
                         mapper,
                         Objects.requireNonNull(idempotency, "idempotency"),
@@ -253,7 +274,13 @@ public final class ResilientDingTalkChannel implements Channel, ChannelRuntimeHe
                                                 .thenReturn(reply))
                         .flatMap(reply -> recallThinking.thenReturn(reply))
                         .switchIfEmpty(recallThinking.then(Mono.empty()))
-                        .onErrorResume(err -> recallThinking.then(Mono.error(err))));
+                        .onErrorResume(err -> recallThinking.then(Mono.error(err)))
+                        .doFinally(
+                                signal -> {
+                                    if (replyContextStore != null) {
+                                        replyContextStore.remove(channelId, openMsgId);
+                                    }
+                                }));
     }
 
     @Override
@@ -323,6 +350,7 @@ public final class ResilientDingTalkChannel implements Channel, ChannelRuntimeHe
                     channelId);
             return;
         }
+        captureReplyContext(payload, in);
         dispatch(in)
                 .doOnError(
                         err ->
@@ -331,6 +359,46 @@ public final class ResilientDingTalkChannel implements Channel, ChannelRuntimeHe
                                         channelId,
                                         err.getClass().getSimpleName()))
                 .subscribe();
+    }
+
+    DingTalkReplyContextStore replyContextStore() {
+        return replyContextStore;
+    }
+
+    private void captureReplyContext(JsonNode payload, InboundMessage inbound) {
+        if (replyContextStore == null
+                || payload == null
+                || inbound == null
+                || inbound.peer() == null
+                || inbound.peer().kind() != PeerKind.GROUP) {
+            return;
+        }
+        String msgId = inboundMetadata(inbound, "channelMessageId");
+        String webhook = textValue(payload, "sessionWebhook");
+        long expiredAtMs = longValue(payload, "sessionWebhookExpiredTime");
+        String staffId = textValue(payload, "senderStaffId");
+        String conversationId = inboundConversationId(inbound);
+        replyContextStore.put(channelId, msgId, webhook, expiredAtMs, staffId, conversationId);
+    }
+
+    private static String textValue(JsonNode payload, String field) {
+        JsonNode node = payload.get(field);
+        return (node == null || node.isNull()) ? "" : node.asText("");
+    }
+
+    private static long longValue(JsonNode payload, String field) {
+        JsonNode node = payload.get(field);
+        if (node == null || node.isNull()) {
+            return 0L;
+        }
+        if (node.isNumber()) {
+            return node.asLong(0L);
+        }
+        try {
+            return Long.parseLong(node.asText("").trim());
+        } catch (NumberFormatException ex) {
+            return 0L;
+        }
     }
 
     private Mono<Void> attachThinking(String openMsgId, String openConversationId) {

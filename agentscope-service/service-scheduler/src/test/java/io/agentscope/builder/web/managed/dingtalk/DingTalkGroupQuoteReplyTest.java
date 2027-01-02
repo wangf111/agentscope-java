@@ -33,10 +33,12 @@ import java.io.IOException;
 import java.io.OutputStream;
 import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
+import java.time.Clock;
+import java.time.Instant;
+import java.time.ZoneOffset;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CopyOnWriteArrayList;
-import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.jupiter.api.Test;
 
 class DingTalkGroupQuoteReplyTest {
@@ -44,16 +46,235 @@ class DingTalkGroupQuoteReplyTest {
     private static final ObjectMapper MAPPER = new ObjectMapper();
 
     @Test
-    void extractsQuoteTargetFromGroupInbound() {
-        InboundMessage inbound = groupInbound("msg-origin-1", "$:LWCP_v1:$sender-open");
-        var target = DingTalkGroupQuoteReply.quoteTarget(inbound);
-        assertTrue(target.isPresent());
-        assertEquals("msg-origin-1", target.get().openMessageId());
-        assertEquals("$:LWCP_v1:$sender-open", target.get().senderOpenDingTalkId());
+    void groupTextReplySendsRealAtViaSessionWebhook() throws Exception {
+        HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        List<RecordedCall> calls = new CopyOnWriteArrayList<>();
+        server.createContext(
+                "/",
+                exchange -> {
+                    String path = exchange.getRequestURI().getPath();
+                    String body =
+                            new String(
+                                    exchange.getRequestBody().readAllBytes(),
+                                    StandardCharsets.UTF_8);
+                    calls.add(new RecordedCall(path, body));
+                    writeJson(exchange, 200, "{\"errcode\":0,\"errmsg\":\"ok\"}");
+                });
+        server.start();
+        try {
+            String base = "http://127.0.0.1:" + server.getAddress().getPort();
+            DingTalkAccessTokenProvider tokens =
+                    new DingTalkAccessTokenProvider(base, "fake-ak", "fake-as");
+            DingTalkOutboundClient fallback =
+                    new DingTalkOutboundClient(base, tokens, "fake-robot");
+            DingTalkReplyContextStore store = new DingTalkReplyContextStore(true);
+            store.put(
+                    "dt-1",
+                    "fake-msg-1",
+                    base + "/robot/sendBySession?session=fake-sess-1",
+                    System.currentTimeMillis() + 60_000L,
+                    "fake-staff-1",
+                    "fake-cid-1");
+            DingTalkGroupQuoteReply sender =
+                    new DingTalkGroupQuoteReply(
+                            base, tokens, "fake-robot", new DingTalkWebhookReplyClient(), store);
+
+            InboundMessage inbound = groupInbound("fake-msg-1", "fake-staff-1", "测试用户A");
+            OutboundAddress address =
+                    new OutboundAddress("dt-1", "fake-ak", "dt-1:GROUP:fake-cid-1", null);
+            Msg reply = Msg.builder().role(MsgRole.ASSISTANT).textContent("这是纯文本答案").build();
+
+            sender.send(address, inbound, reply, fallback).block();
+
+            assertEquals(1, calls.size());
+            assertEquals("/robot/sendBySession", calls.get(0).path());
+            JsonNode payload = MAPPER.readTree(calls.get(0).body());
+            assertEquals("text", payload.path("msgtype").asText());
+            assertEquals("@fake-staff-1 这是纯文本答案", payload.path("text").path("content").asText());
+            assertEquals("fake-staff-1", payload.path("at").path("atUserIds").get(0).asText());
+            assertFalse(payload.path("at").path("isAtAll").asBoolean());
+            assertFalse(calls.get(0).body().contains("<font"));
+        } finally {
+            server.stop(0);
+        }
     }
 
     @Test
-    void ignoresDirectChatEvenWhenMessageIdsExist() {
+    void groupMarkdownReplySendsRealAtViaSessionWebhook() throws Exception {
+        HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        List<RecordedCall> calls = new CopyOnWriteArrayList<>();
+        server.createContext(
+                "/",
+                exchange -> {
+                    String path = exchange.getRequestURI().getPath();
+                    String body =
+                            new String(
+                                    exchange.getRequestBody().readAllBytes(),
+                                    StandardCharsets.UTF_8);
+                    calls.add(new RecordedCall(path, body));
+                    writeJson(exchange, 200, "{\"errcode\":0,\"errmsg\":\"ok\"}");
+                });
+        server.start();
+        try {
+            String base = "http://127.0.0.1:" + server.getAddress().getPort();
+            DingTalkAccessTokenProvider tokens =
+                    new DingTalkAccessTokenProvider(base, "fake-ak", "fake-as");
+            DingTalkOutboundClient fallback =
+                    new DingTalkOutboundClient(base, tokens, "fake-robot");
+            DingTalkReplyContextStore store = new DingTalkReplyContextStore(true);
+            store.put(
+                    "dt-1",
+                    "fake-msg-2",
+                    base + "/robot/sendBySession?session=fake-sess-2",
+                    System.currentTimeMillis() + 60_000L,
+                    "fake-staff-1",
+                    "fake-cid-1");
+            DingTalkGroupQuoteReply sender =
+                    new DingTalkGroupQuoteReply(
+                            base, tokens, "fake-robot", new DingTalkWebhookReplyClient(), store);
+
+            InboundMessage inbound = groupInbound("fake-msg-2", "fake-staff-1", "测试用户A");
+            OutboundAddress address =
+                    new OutboundAddress("dt-1", "fake-ak", "dt-1:GROUP:fake-cid-1", null);
+            Msg reply = Msg.builder().role(MsgRole.ASSISTANT).textContent("**标题**\n- 条目一").build();
+
+            sender.send(address, inbound, reply, fallback).block();
+
+            assertEquals(1, calls.size());
+            assertEquals("/robot/sendBySession", calls.get(0).path());
+            JsonNode payload = MAPPER.readTree(calls.get(0).body());
+            assertEquals("markdown", payload.path("msgtype").asText());
+            assertEquals(
+                    "@fake-staff-1 \n\n**标题**\n- 条目一",
+                    payload.path("markdown").path("text").asText());
+            assertEquals("fake-staff-1", payload.path("at").path("atUserIds").get(0).asText());
+            assertFalse(payload.path("at").path("isAtAll").asBoolean());
+            assertFalse(calls.get(0).body().contains("<font"));
+        } finally {
+            server.stop(0);
+        }
+    }
+
+    @Test
+    void expiredOrMissingWebhookFallsBackToCleanMarkdownWithoutFakeFontOrQuote() throws Exception {
+        HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        List<RecordedCall> calls = new CopyOnWriteArrayList<>();
+        server.createContext(
+                "/",
+                exchange -> {
+                    String path = exchange.getRequestURI().getPath();
+                    if ("/v1.0/oauth2/accessToken".equals(path)) {
+                        writeJson(
+                                exchange, 200, "{\"accessToken\":\"fake-tok\",\"expireIn\":7200}");
+                        return;
+                    }
+                    String body =
+                            new String(
+                                    exchange.getRequestBody().readAllBytes(),
+                                    StandardCharsets.UTF_8);
+                    calls.add(new RecordedCall(path, body));
+                    writeJson(exchange, 200, "{\"processQueryKey\":\"fake-pqk\"}");
+                });
+        server.start();
+        try {
+            String base = "http://127.0.0.1:" + server.getAddress().getPort();
+            DingTalkAccessTokenProvider tokens =
+                    new DingTalkAccessTokenProvider(base, "fake-ak", "fake-as");
+            DingTalkOutboundClient fallback =
+                    new DingTalkOutboundClient(base, tokens, "fake-robot");
+            Clock fixedClock = Clock.fixed(Instant.ofEpochMilli(100_000L), ZoneOffset.UTC);
+            DingTalkReplyContextStore store = new DingTalkReplyContextStore(fixedClock, 16, true);
+            store.put(
+                    "dt-1",
+                    "fake-msg-exp",
+                    base + "/robot/sendBySession?session=fake-exp",
+                    90_000L,
+                    "fake-staff-1",
+                    "fake-cid-1");
+            DingTalkGroupQuoteReply sender =
+                    new DingTalkGroupQuoteReply(
+                            base, tokens, "fake-robot", new DingTalkWebhookReplyClient(), store);
+
+            InboundMessage inbound = groupInbound("fake-msg-exp", "fake-staff-1", "测试用户A");
+            OutboundAddress address =
+                    new OutboundAddress("dt-1", "fake-ak", "dt-1:GROUP:fake-cid-1", null);
+            Msg reply = Msg.builder().role(MsgRole.ASSISTANT).textContent("这是退回答案").build();
+
+            sender.send(address, inbound, reply, fallback).block();
+
+            assertEquals(1, calls.size());
+            assertEquals("/v1.0/robot/groupMessages/send", calls.get(0).path());
+            JsonNode body = MAPPER.readTree(calls.get(0).body());
+            assertEquals("sampleMarkdown", body.path("msgKey").asText());
+            assertTrue(body.path("referenceOpenMessageId").isMissingNode());
+            assertTrue(body.path("srcMsgSendOpenDingTalkId").isMissingNode());
+            JsonNode param = MAPPER.readTree(body.path("msgParam").asText());
+            assertEquals("这是退回答案", param.path("text").asText());
+            assertFalse(param.path("text").asText().contains("<font"));
+        } finally {
+            server.stop(0);
+        }
+    }
+
+    @Test
+    void webhookRejectionErrcodeFallsBackToCleanMarkdown() throws Exception {
+        HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        List<RecordedCall> calls = new CopyOnWriteArrayList<>();
+        server.createContext(
+                "/",
+                exchange -> {
+                    String path = exchange.getRequestURI().getPath();
+                    if ("/v1.0/oauth2/accessToken".equals(path)) {
+                        writeJson(
+                                exchange, 200, "{\"accessToken\":\"fake-tok\",\"expireIn\":7200}");
+                        return;
+                    }
+                    String body =
+                            new String(
+                                    exchange.getRequestBody().readAllBytes(),
+                                    StandardCharsets.UTF_8);
+                    calls.add(new RecordedCall(path, body));
+                    if ("/robot/sendBySession".equals(path)) {
+                        writeJson(exchange, 200, "{\"errcode\":310000,\"errmsg\":\"expired\"}");
+                        return;
+                    }
+                    writeJson(exchange, 200, "{\"processQueryKey\":\"fake-pqk\"}");
+                });
+        server.start();
+        try {
+            String base = "http://127.0.0.1:" + server.getAddress().getPort();
+            DingTalkAccessTokenProvider tokens =
+                    new DingTalkAccessTokenProvider(base, "fake-ak", "fake-as");
+            DingTalkOutboundClient fallback =
+                    new DingTalkOutboundClient(base, tokens, "fake-robot");
+            DingTalkReplyContextStore store = new DingTalkReplyContextStore(true);
+            store.put(
+                    "dt-1",
+                    "fake-msg-rej",
+                    base + "/robot/sendBySession?session=fake-rej",
+                    System.currentTimeMillis() + 60_000L,
+                    "fake-staff-1",
+                    "fake-cid-1");
+            DingTalkGroupQuoteReply sender =
+                    new DingTalkGroupQuoteReply(
+                            base, tokens, "fake-robot", new DingTalkWebhookReplyClient(), store);
+
+            InboundMessage inbound = groupInbound("fake-msg-rej", "fake-staff-1", "测试用户A");
+            OutboundAddress address =
+                    new OutboundAddress("dt-1", "fake-ak", "dt-1:GROUP:fake-cid-1", null);
+            Msg reply = Msg.builder().role(MsgRole.ASSISTANT).textContent("这是退回答案").build();
+
+            sender.send(address, inbound, reply, fallback).block();
+
+            assertEquals(2, calls.size());
+            assertEquals("/robot/sendBySession", calls.get(0).path());
+            assertEquals("/v1.0/robot/groupMessages/send", calls.get(1).path());
+        } finally {
+            server.stop(0);
+        }
+    }
+
+    private static InboundMessage groupInbound(String msgId, String staffId, String nick) {
         Msg msg =
                 Msg.builder()
                         .role(MsgRole.USER)
@@ -61,140 +282,29 @@ class DingTalkGroupQuoteReplyTest {
                         .metadata(
                                 Map.of(
                                         "channelMessageId",
-                                        "msg-dm-1",
+                                        msgId,
                                         "rawSenderId",
-                                        "$:LWCP_v1:$sender-open"))
-                        .build();
-        InboundMessage inbound = InboundMessage.dm("dt-1", "staff-1", List.of(msg));
-        assertTrue(DingTalkGroupQuoteReply.quoteTarget(inbound).isEmpty());
-    }
-
-    @Test
-    void groupReplyPostsMarkdownQuoteFields() throws Exception {
-        HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
-        List<String> bodies = new CopyOnWriteArrayList<>();
-        server.createContext(
-                "/",
-                exchange -> {
-                    String path = exchange.getRequestURI().getPath();
-                    if ("/v1.0/oauth2/accessToken".equals(path)) {
-                        writeJson(exchange, 200, "{\"accessToken\":\"tok-1\",\"expireIn\":7200}");
-                        return;
-                    }
-                    bodies.add(
-                            new String(
-                                    exchange.getRequestBody().readAllBytes(),
-                                    StandardCharsets.UTF_8));
-                    writeJson(exchange, 200, "{\"processQueryKey\":\"pqk-1\"}");
-                });
-        server.start();
-        try {
-            String apiBase = "http://127.0.0.1:" + server.getAddress().getPort();
-            DingTalkAccessTokenProvider tokens =
-                    new DingTalkAccessTokenProvider(apiBase, "ak-1", "as-1");
-            DingTalkOutboundClient fallback =
-                    new DingTalkOutboundClient(apiBase, tokens, "robot-1");
-            DingTalkGroupQuoteReply quote = new DingTalkGroupQuoteReply(apiBase, tokens, "robot-1");
-            InboundMessage inbound = groupInbound("msg-origin-1", "$:LWCP_v1:$sender-open");
-            OutboundAddress address =
-                    new OutboundAddress("dt-1", "ak-1", "dt-1:GROUP:cid-group-99", null);
-            Msg reply = Msg.builder().role(MsgRole.ASSISTANT).textContent("这是答案").build();
-
-            quote.send(address, inbound, reply, fallback).block();
-
-            assertEquals(1, bodies.size());
-            JsonNode body = MAPPER.readTree(bodies.get(0));
-            assertEquals("robot-1", body.path("robotCode").asText());
-            assertEquals("cid-group-99", body.path("openConversationId").asText());
-            assertEquals("sampleMarkdown", body.path("msgKey").asText());
-            assertEquals("msg-origin-1", body.path("referenceOpenMessageId").asText());
-            assertEquals("$:LWCP_v1:$sender-open", body.path("srcMsgSendOpenDingTalkId").asText());
-            JsonNode param = MAPPER.readTree(body.path("msgParam").asText());
-            assertEquals(
-                    "<font color=\"#0089ff\">@staff-bob </font>这是答案", param.path("text").asText());
-            assertEquals("staff-bob", param.path("at").path("atUserIds").get(0).asText());
-        } finally {
-            server.stop(0);
-        }
-    }
-
-    @Test
-    void quoteFailureFallsBackToOrdinaryGroupSend() throws Exception {
-        HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
-        List<JsonNode> bodies = new CopyOnWriteArrayList<>();
-        AtomicInteger sendCalls = new AtomicInteger();
-        server.createContext(
-                "/",
-                exchange -> {
-                    String path = exchange.getRequestURI().getPath();
-                    if ("/v1.0/oauth2/accessToken".equals(path)) {
-                        writeJson(exchange, 200, "{\"accessToken\":\"tok-1\",\"expireIn\":7200}");
-                        return;
-                    }
-                    JsonNode body =
-                            MAPPER.readTree(
-                                    new String(
-                                            exchange.getRequestBody().readAllBytes(),
-                                            StandardCharsets.UTF_8));
-                    bodies.add(body);
-                    int n = sendCalls.incrementAndGet();
-                    if (n == 1) {
-                        writeJson(exchange, 400, "{\"code\":\"invalidParameter\"}");
-                        return;
-                    }
-                    writeJson(exchange, 200, "{\"processQueryKey\":\"pqk-2\"}");
-                });
-        server.start();
-        try {
-            String apiBase = "http://127.0.0.1:" + server.getAddress().getPort();
-            DingTalkAccessTokenProvider tokens =
-                    new DingTalkAccessTokenProvider(apiBase, "ak-1", "as-1");
-            DingTalkOutboundClient fallback =
-                    new DingTalkOutboundClient(apiBase, tokens, "robot-1");
-            DingTalkGroupQuoteReply quote = new DingTalkGroupQuoteReply(apiBase, tokens, "robot-1");
-            InboundMessage inbound = groupInbound("msg-origin-1", "$:LWCP_v1:$sender-open");
-            OutboundAddress address =
-                    new OutboundAddress("dt-1", "ak-1", "dt-1:GROUP:cid-group-99", null);
-            Msg reply = Msg.builder().role(MsgRole.ASSISTANT).textContent("这是答案").build();
-
-            quote.send(address, inbound, reply, fallback).block();
-
-            assertEquals(2, bodies.size());
-            assertEquals("msg-origin-1", bodies.get(0).path("referenceOpenMessageId").asText());
-            assertFalse(bodies.get(1).has("referenceOpenMessageId"));
-            assertEquals("cid-group-99", bodies.get(1).path("openConversationId").asText());
-        } finally {
-            server.stop(0);
-        }
-    }
-
-    private static InboundMessage groupInbound(String messageId, String rawSenderId) {
-        Msg msg =
-                Msg.builder()
-                        .role(MsgRole.USER)
-                        .textContent("@bot 你好")
-                        .metadata(
-                                Map.of(
-                                        "channelMessageId",
-                                        messageId,
-                                        "rawSenderId",
-                                        rawSenderId,
+                                        "fake-open-sender",
                                         "senderStaffId",
-                                        "staff-bob"))
+                                        staffId,
+                                        "senderNick",
+                                        nick))
                         .build();
-        return InboundMessage.builder("dt-1", Peer.group("cid-group-99"), List.of(msg))
-                .senderId("staff-bob")
+        return InboundMessage.builder("dt-1", Peer.group("fake-cid-1"), List.of(msg))
+                .senderId(staffId)
                 .build();
     }
+
+    private record RecordedCall(String path, String body) {}
 
     private static void writeJson(
             com.sun.net.httpserver.HttpExchange exchange, int status, String json)
             throws IOException {
         byte[] bytes = json.getBytes(StandardCharsets.UTF_8);
-        exchange.getResponseHeaders().add("Content-Type", "application/json");
+        exchange.getResponseHeaders().set("Content-Type", "application/json");
         exchange.sendResponseHeaders(status, bytes.length);
-        try (OutputStream os = exchange.getResponseBody()) {
-            os.write(bytes);
+        try (OutputStream out = exchange.getResponseBody()) {
+            out.write(bytes);
         }
     }
 }

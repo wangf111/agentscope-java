@@ -203,6 +203,7 @@ type SendMessageRequest struct {
 	Content              string
 	IdempotencyKey       string
 	ReplyToMessageID     string
+	AtOpenDingTalkIDs    []string
 }
 
 // SendMessageResult captures openTaskId and openMessageId from send + query-send-status.
@@ -230,4 +231,10 @@ type DWSRunner interface {
 	ConsumeEvents(ctx context.Context, dirs UserDirs, profile string, eventKey string, onReady func(), onEvent func(InboundEvent)) error
 	SendMessage(ctx context.Context, dirs UserDirs, req SendMessageRequest) (SendMessageResult, error)
 	QuerySendStatus(ctx context.Context, dirs UserDirs, openTaskID string) (SendMessageResult, error)
+}
+
+// OpenDingTalkIDResolver is an optional read-only extension implemented by ExecDWSRunner
+// to resolve a group member's openDingTalkId to an enterprise userId (staffId) for real @ mentions.
+type OpenDingTalkIDResolver interface {
+	ResolveUserIDByOpenDingTalkID(ctx context.Context, dirs UserDirs, profile, openDingTalkID string) (string, error)
 }

@@ -237,3 +237,102 @@ exit 1
 		t.Fatalf("object parse failed: %+v", objParsed)
 	}
 }
+
+func TestExecDWSRunner_ResolveUserIDByOpenDingTalkID(t *testing.T) {
+	argsLog := filepath.Join(t.TempDir(), "resolve-args.log")
+	bin := writeFakeDWSBinary(t, `
+printf '%s
+' "$*" >> "`+argsLog+`"
+if [[ "$1" == "contact" && "$2" == "user" && "$3" == "get-by-open-dingtalk-id" ]]; then
+  for ((i=1; i<=$#; i++)); do
+    if [[ "${!i}" == "--id" ]]; then
+      next=$((i+1))
+      id="${!next}"
+      if [[ "$id" == "fake-open-hit" ]]; then
+        echo '{"ok":true,"data":{"result":{"userId":"fake-staff-resolved"}}}'
+        exit 0
+      fi
+      if [[ "$id" == "fake-open-miss" ]]; then
+        echo '{"ok":true,"data":{}}'
+        exit 0
+      fi
+      echo "not found" >&2
+      exit 1
+    fi
+  done
+fi
+exit 1
+`)
+	runner := NewExecDWSRunner(bin)
+	var resolver OpenDingTalkIDResolver = runner
+	dirs, err := EnsureUserDirs(t.TempDir(), "u-resolve-test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	uid, err := resolver.ResolveUserIDByOpenDingTalkID(context.Background(), dirs, "corp:u1", "fake-open-hit")
+	if err != nil || uid != "fake-staff-resolved" {
+		t.Fatalf("expected fake-staff-resolved, got uid=%q err=%v", uid, err)
+	}
+	emptyUID, err := resolver.ResolveUserIDByOpenDingTalkID(context.Background(), dirs, "", "fake-open-miss")
+	if err != nil || emptyUID != "" {
+		t.Fatalf("expected empty uid on miss, got uid=%q err=%v", emptyUID, err)
+	}
+	if _, err := resolver.ResolveUserIDByOpenDingTalkID(context.Background(), dirs, "", "fake-open-err"); err == nil {
+		t.Fatal("expected error when CLI exits non-zero")
+	}
+}
+
+func TestExecDWSRunner_SendMessage_GroupAtOpenDingTalkIDs(t *testing.T) {
+	argsLog := filepath.Join(t.TempDir(), "at-args.log")
+	bin := writeFakeDWSBinary(t, `
+printf '%s\n' "$*" >> "`+argsLog+`"
+echo '{"ok":true,"data":{"result":{"openTaskId":"task-at-1","openConversationId":"cid-at-1"}}}'
+`)
+	runner := NewExecDWSRunner(bin)
+	dirs, err := EnsureUserDirs(t.TempDir(), "u-at-test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+
+	// Group chat with AtOpenDingTalkIDs -> includes --at-open-dingtalk-ids, <@id> placeholder, and --ai-tag=true
+	if _, err := runner.SendMessage(ctx, dirs, SendMessageRequest{
+		ConversationID:    "fake-cid-grp",
+		IsGroup:           true,
+		Content:           "群回复正文",
+		AtOpenDingTalkIDs: []string{"fake-open-1"},
+	}); err != nil {
+		t.Fatalf("group at send failed: %v", err)
+	}
+
+	// 1:1 chat ignores AtOpenDingTalkIDs and stays unchanged
+	if _, err := runner.SendMessage(ctx, dirs, SendMessageRequest{
+		TargetOpenDingTalkID: "fake-open-1",
+		IsGroup:              false,
+		Content:              "单聊正文",
+		AtOpenDingTalkIDs:    []string{"fake-open-1"},
+	}); err != nil {
+		t.Fatalf("o2o send failed: %v", err)
+	}
+
+	rawArgs, err := os.ReadFile(argsLog)
+	if err != nil {
+		t.Fatal(err)
+	}
+	lines := strings.Split(strings.TrimSpace(string(rawArgs)), "\n")
+	if len(lines) != 2 {
+		t.Fatalf("expected 2 invocations, got %d", len(lines))
+	}
+	if !strings.Contains(lines[0], "--ai-tag=true") ||
+		!strings.Contains(lines[0], "--conversation-id fake-cid-grp") ||
+		!strings.Contains(lines[0], "--at-open-dingtalk-ids fake-open-1") ||
+		!strings.Contains(lines[0], "--content <@fake-open-1> 群回复正文") {
+		t.Fatalf("unexpected group at args: %s", lines[0])
+	}
+	if !strings.Contains(lines[1], "--ai-tag=true") ||
+		!strings.Contains(lines[1], "--open-dingtalk-id fake-open-1") ||
+		strings.Contains(lines[1], "--at-open-dingtalk-ids") ||
+		strings.Contains(lines[1], "<@fake-open-1>") {
+		t.Fatalf("1:1 chat must stay unchanged: %s", lines[1])
+	}
+}
