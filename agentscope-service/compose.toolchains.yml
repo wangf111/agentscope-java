@@ -1,0 +1,22 @@
+# Optional overlay: mount pre-provisioned language toolchains read-only.
+# Host layout (work disk /workspace, not the system disk):
+#   /workspace/agentscope-toolchains/{python,jdk,maven,go,node}
+# Container paths:
+#   /opt/toolchains/{python,jdk,maven,go,node}
+#
+# Usage:
+#   docker compose -f docker-compose.yml -f compose.toolchains.yml up -d
+#
+# BUILDER_RUNTIME_TOOLCHAIN_DIRS lists the bin directories that should be enabled.
+# Override it to enable only a subset, and keep every directory you still want.
+services:
+  data:
+    environment:
+      BUILDER_RUNTIME_TOOLCHAIN_DIRS: ${BUILDER_RUNTIME_TOOLCHAIN_DIRS:-/opt/toolchains/python/bin:/opt/toolchains/jdk/bin:/opt/toolchains/maven/bin:/opt/toolchains/go/bin:/opt/toolchains/node/bin}
+      BUILDER_RUNTIME_TOOLCHAIN_HOST_ROOT: ${AGENTSCOPE_TOOLCHAINS_ROOT:-/workspace/agentscope-toolchains}
+    volumes:
+      - ${AGENTSCOPE_TOOLCHAINS_ROOT:-/workspace/agentscope-toolchains}/python:/opt/toolchains/python:ro
+      - ${AGENTSCOPE_TOOLCHAINS_ROOT:-/workspace/agentscope-toolchains}/jdk:/opt/toolchains/jdk:ro
+      - ${AGENTSCOPE_TOOLCHAINS_ROOT:-/workspace/agentscope-toolchains}/maven:/opt/toolchains/maven:ro
+      - ${AGENTSCOPE_TOOLCHAINS_ROOT:-/workspace/agentscope-toolchains}/go:/opt/toolchains/go:ro
+      - ${AGENTSCOPE_TOOLCHAINS_ROOT:-/workspace/agentscope-toolchains}/node:/opt/toolchains/node:ro
